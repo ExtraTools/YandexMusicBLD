@@ -30,14 +30,30 @@ fn numberId(id:str) -> bool {
     }
     true
 }
-// Track and album IDs can arrive together in an imported favourite. A
-// reference to an upload, a missing song or an unknown variant must never
-// turn into a catalogue request, or hide the other tracks in the response.
+// Track references can be opaque; account, album, artist, and playlist
+// identifiers remain strictly numeric. Standalone keys are safe as a path
+// component, a file stem, a batch member, and a quoted JSON value.
+fn musicTrackId(id:str) -> bool {
+    if numberId(id) { return true }
+    if id.len()<16 || id.len()>64 || !validKey(id) { return false }
+    let letter=false
+    let digit=false
+    for i in 0..id.len() {
+        let c=id.byte(i)
+        if c==45 || c==95 {
+            if i==0 || i+1==id.len() { return false }
+        } else if c>=48 && c<=57 { digit=true }
+        else { letter=true }
+    }
+    letter && digit
+}
+// An unknown reference must neither erase cached songs nor hide adjacent
+// tracks. For track:album references only the song key goes to /tracks.
 fn likeKey(s:str) -> str {
     let v=s.trim()
-    if numberId(v) { return v.clone() }
+    if musicTrackId(v) { return v.clone() }
     let parts=v.split(":")
-    if parts.len()==2 && numberId(parts[0]) && numberId(parts[1]) { return parts[0].clone() }
+    if parts.len()==2 && musicTrackId(parts[0]) && numberId(parts[1]) { return parts[0].clone() }
     ""
 }
 fn likedReference(row:std.json.Cursor) -> str {
@@ -69,7 +85,9 @@ fn likeRows(v:std.json.Cursor) -> str fails { std.json.Bad } {
     ids
 }
 fn averageColor(track:std.json.Cursor) -> str fails { std.json.Bad } {
-    let v=stringField(track.field("derivedColors")?,"average")
+    colorToken(stringField(track.field("derivedColors")?,"average"))
+}
+fn colorToken(v:str) -> str {
     if v.len()!=6 && v.len()!=7 { return "" }
     if v.len()==7 && !v.starts_with("#") { return "" }
     let start=v.len()-6
@@ -100,7 +118,7 @@ fn cutout(track:std.json.Cursor) -> str fails { std.json.Bad } {
 fn line(track:std.json.Cursor) -> str {
     let id = stringField(track,"id")
     let name = stringField(track,"title")
-    if !numberId(id) || name.is_empty() || !(track.bool_or("available",true) ?? true) { return "" }
+    if !musicTrackId(id) || name.is_empty() || !(track.bool_or("available",true) ?? true) { return "" }
     let artists = nameList(track) ?? ""
     let cover = stringField(track,"coverUri")
     let ms = track.u64_or("durationMs",0) ?? 0
@@ -118,9 +136,12 @@ fn line(track:std.json.Cursor) -> str {
     let hue=trackHue(track) ?? ""
     let avatar=portrait(track) ?? ""
     let face=cutout(track) ?? ""
-    if avg!="" || hue!="" || avatar!="" || face!="" {
+    let date=stringField(track,"pubDate")
+    let dated=date.len()>=10 && date.len()<=40 && !date.contains("|") && date.byte(4)==45 && date.byte(7)==45
+    if avg!="" || hue!="" || avatar!="" || face!="" || dated {
         if detail=="" { detail="\t" }
         detail.push("\t$avg|$hue|$avatar|$face")
+        if dated { detail.push("||$date") }
     }
     "$id\t$title\t$artists\t$cover\t$ms\t$tag\t$albumId\t$artistId$detail\n"
 }
@@ -135,14 +156,29 @@ fn readCatalog(kind:str, data:[u8]) -> str fails { std.json.Bad } {
     let result = ""
     match kind {
         "likes"=>{ return likeRows(v)? },
+        "topArtists"=>{ return topArtists(v)? },
         "artistSummary"=>{ return artistIdentity(v) },
+        "artistBrief"=>{ return artistBrief(v) },
         "artistRelease"=>{ return releaseCard(v) },
         "artistPopular" | "artistStudio" | "artistMixes" | "artistComps" | "artistSimilar"=>{ return blockCards(v) },
         "people"=>{ return trackPeople(v) },
         "searchInfo"=>{ return searchInfo(v) },
         "searchSections"=>{ return searchSections(v) },
-        "block" | "concerts" | "playlistsByKey"=>{ return blockCards(v) },
+        "block" | "concerts" | "playlistsByKey" | "allPodcasts" | "blockEntities"=>{ return blockCards(v) },
+        "blockSongs"=>{ return blockSongs(v) },
+        "panes"=>{ return blockPanes(v) },
+        "pair"=>{ return recentPair(v) },
+        "promoAlbums"=>{ return promoAlbums(v) },
+        "editorial"=>{ return editorialBanner(v) },
         "skeleton"=>{ return skeleton(v)? },
+        "albumTabs" | "playlistTabs"=>{ return collectionTabs(kind,v)? },
+        "bookPage"=>{
+            let title=stringField(v,"title")
+            let rows=cards("albumCards",v.field("entities")?)?
+            return "@tab\t$title\n$rows"
+        },
+        "categoryKeys"=>{ return categoryKeys(v)? },
+        "albumBatch"=>{ return blockRows(v,"album_item")? },
         "tagKeys"=>{ return tagKeys(v)? },
         "chart" | "episodes" | "artistAlbums" | "artistAlso" | "artistPage" | "discography" |
         "artistFriends" | "shelf" | "shelfRecent" | "findShows" | "findEpisodes" | "familiar" |
@@ -163,6 +199,7 @@ fn readCatalog(kind:str, data:[u8]) -> str fails { std.json.Bad } {
         if numberId(id) { return id }
         return ""
     }
+    if kind=="timeline" { return dayRows(v)? }
     if kind == "history" { return historyTracks(v)? }
     if kind == "stationOptions" { return tuner(v) }
     if kind == "stationLast" { return rememberedSeeds(v)? }
@@ -247,7 +284,7 @@ fn readCatalog(kind:str, data:[u8]) -> str fails { std.json.Bad } {
             let model = line(track)
             if (kind=="sharedList" || kind=="playlist" || kind=="uuidList") && model=="" && stringField(track,"title")=="" {
                 let key=stringField(r,"id")
-                if numberId(key) { result.push("@id\t$key\n") }
+                if musicTrackId(key) { result.push("@id\t$key\n") }
             } else { result.push(model) }
         }
     }
@@ -329,4 +366,22 @@ test "optional mobile track appearance is validated independent of sound" {
     assert rows.len()==2 && rows[0].contains("\t0AaCC0|27.5")
     assert rows[0].ends_with("|avatars.yandex.net/data/%%|avatars.yandex.net/face/%%")
     assert rows[1].split("\t").len()==8
+}
+
+test "opaque track keys survive sync but cannot be used as account names or snippets" {
+    let k="a02d4ed2-67f3-4afd-8612-12c345678901"
+    assert musicTrackId(k) && !numberId(k)
+    for value in ["../bad012345678901234","0?a012345678901234","1000000000000000000000000","-123456789012345z","a,b12345678901234","a:'12345678901234","__x1","xyzzy","bad\t12345678901234"] {
+        assert !musicTrackId(value)
+    }
+    assert dispatch("op\tlikesBatches\norder\t42,$k,42,$k\nknown\t42\n")==k
+    assert dispatch("op\trequest\nkind\ttracks\nid\t42,$k\n")=="POST\t/tracks\ttrack-ids\t42,$k"
+    assert dispatch("op\trequest\nkind\tstream\nid\t$k\nts\t1234\n").contains("trackId\t$k")
+    assert dispatch("op\trequest\nkind\tlikes\nuid\t$k\n")==""
+    assert dispatch("op\trequest\nkind\tartist\nid\t$k\n")==""
+    assert dispatch("op\trequest\nkind\talbum\nid\t$k\n")==""
+    let refs=r#"{"result":{"library":{"tracks":[{"id":"a02d4ed2-67f3-4afd-8612-12c345678901:15"},{"id":"i-bad"},{"id":"4"}]}}}"#
+    assert decode("likes",refs)?=="$k\n4\n@skipped\t1\n"
+    let batch=r#"{"result":[{"id":"a02d4ed2-67f3-4afd-8612-12c345678901","title":"Море","artists":[{"name":"Лучи"}]}]}"#
+    assert decode("tracks",batch)?.starts_with("$k\tМоре\tЛучи")
 }

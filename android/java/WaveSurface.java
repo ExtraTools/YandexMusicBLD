@@ -15,12 +15,13 @@ import static app.local.yandexmusicbld.Core.*;
  * field function as RS. Software canvases use the first-frame gradients. */
 final class WaveSurface extends View {
     private static final long ORIGIN=SystemClock.uptimeMillis();
-    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
+    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Rect visible=new Rect();
     private final boolean login,wide,motion,oled;
     private static long firstIdle;
     private long stillAt,origin;
     private boolean running;
+    private int windowTop,windowHeight;
     void transport(){
         long now=SystemClock.uptimeMillis();
         boolean playing=Playback.playing();
@@ -34,9 +35,9 @@ final class WaveSurface extends View {
     private final float[] tones=new float[18];
     private final Runnable frame=this::invalidate;
     private final Shader orange=new RadialGradient(0,0,1,
-        new int[]{0xffed743e,0xffa11b49,0x94450d32,0x00220917},new float[]{0,.343f,.657f,1},Shader.TileMode.CLAMP);
+        new int[]{0xffed743e,0xffa11b49,0x94450d32,0x00220917},new float[]{0,.24f/.7f,.46f/.7f,1},Shader.TileMode.CLAMP);
     private final Shader violet=new RadialGradient(0,0,1,
-        new int[]{0xde7d31ec,0x6b681dd9,0x004f13ed},new float[]{0,.418f,1},Shader.TileMode.CLAMP);
+        new int[]{0xde7d31ec,0x6b681dd9,0x004f13ed},new float[]{0,.28f/.67f,1},Shader.TileMode.CLAMP);
     private Shader shade,header;
     private Renderer renderer;
     private boolean tried;
@@ -95,20 +96,30 @@ final class WaveSurface extends View {
     }
     @Override protected void onSizeChanged(int w,int h,int ow,int oh){
         if(h<=0)return;
+        Main host=(Main)getContext();
+        windowTop=host.root.getPaddingTop();
+        windowHeight=Math.max(h,host.root.getHeight());
+        if(login&&windowHeight==h)windowTop=0;
+        h=windowHeight;
         shade=oled?new LinearGradient(0,0,0,h,new int[]{0xff000000,0x14000000,0x28000000,0xff000000},
             new float[]{0,.23f,.35f,.56f},Shader.TileMode.CLAMP)
             :new LinearGradient(0,0,0,h,new int[]{0xbd030105,0x16030105,0x54030105,0x00030105},
             new float[]{0,.22f,.52f,1f},Shader.TileMode.CLAMP);
-        header=new LinearGradient(0,0,0,dp(102),new int[]{0xbe040107,0xa6040107,0x00040107},new float[]{0,.54f,1},Shader.TileMode.CLAMP);
+        header=new LinearGradient(0,0,0,windowTop+dp(102),new int[]{0xbe040107,0xa6040107,0x00040107},new float[]{0,.54f,1},Shader.TileMode.CLAMP);
     }
     @Override protected void onDraw(Canvas c){
-        int w=getWidth(),h=getHeight();if(w<=0||h<=0)return;
+        int w=getWidth(),h=windowHeight;if(w<=0||h<=0)return;
+        final int save=c.save();if(login)c.translate(0,-windowTop);
         long now=SystemClock.uptimeMillis();
         boolean enabled=motion&&ValueAnimator.areAnimatorsEnabled();
         boolean moving=enabled&&now<stillAt&&isShown()&&hasWindowFocus()&&getWindowVisibility()==VISIBLE&&getLocalVisibleRect(visible);
         float time=enabled?((Math.min(stillAt,now)-origin)%6283185L)*.0005f:0;
         c.drawColor(0xff030105);
         float center=wide?Math.min(dp(600),w*.52f)*.5f:w*.5f;
+        if(login&&w>=dp(540)&&w>h){
+            int rail=w>=dp(600)&&h>=dp(300)?dp(88):0;
+            center=rail+Math.min(dp(600),(w-rail)*.52f)*.5f;
+        }
         if(!tried&&Build.VERSION.SDK_INT>=33&&c.isHardwareAccelerated()){
             tried=true;
             try{renderer=new Gpu(getContext(),tones,login?-.11f:-.225f);}
@@ -121,11 +132,12 @@ final class WaveSurface extends View {
             float scale=Math.min(dp(1050),Math.max(dp(440),Math.min(h*1.15f,w*1.8f)));
             float y=h*(login?.39f:.26f);
             float drift=(float)Math.sin(time*.73),turn=(float)Math.cos(time*.58);
-            drawGlow(c,orange,center-scale*(.09f-.042f*drift),y+scale*.035f*turn,scale*.64f,scale*.43f);
-            drawGlow(c,violet,center+scale*(.115f+.038f*turn),y-scale*.042f*drift,scale*.46f,scale*.36f);
+            drawGlow(c,orange,center-scale*(.04f-.042f*drift),y+scale*.035f*(turn-1),scale*.49497475f,scale*.43557778f);
+            drawGlow(c,violet,center+scale*(.0896f+.038f*(turn-1)),y+scale*(.0075f-.042f*drift),scale*.3032074f,scale*.3553212f);
         }
         if(!gpu||oled){p.setShader(shade);c.drawRect(0,0,w,h,p);}
-        p.setShader(header);c.drawRect(0,0,w,dp(102),p);p.setShader(null);
+        if(!login){p.setShader(header);c.drawRect(0,0,w,windowTop+dp(102),p);}
+        p.setShader(null);c.restoreToCount(save);
         if(moving){removeCallbacks(frame);postOnAnimationDelayed(frame,interval);}
     }
     private void drawGlow(Canvas c,Shader shader,float x,float y,float a,float b){

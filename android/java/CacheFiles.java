@@ -32,8 +32,6 @@ final class CacheFiles {
             if(f.delete()){expired.accept(f.getName());bytes-=len;}
         }
     }
-    private static final java.util.regex.Pattern PRIVATE_SONG=
-        java.util.regex.Pattern.compile("[0-9]{1,22}\\.data");
     // Only completed downloads in the current private account directory.
     // Paused transfers keep their .part and .meta sidecars.
     static int clearDownloads(File dir){
@@ -41,7 +39,7 @@ final class CacheFiles {
         if(files==null)return dir.exists()?1:0;
         int failed=0;
         for(File f:files){
-            if(!PRIVATE_SONG.matcher(f.getName()).matches()||!f.isFile())continue;
+            if(TrackKey.completed(f.getName()).isEmpty()||!f.isFile())continue;
             if(!f.delete()&&f.exists())failed++;
         }
         return failed;

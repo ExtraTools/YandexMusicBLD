@@ -30,7 +30,7 @@ final class DownloadStore extends SQLiteOpenHelper {
         final LinkedHashMap<String,Track> pending=new LinkedHashMap<>(),errors=new LinkedHashMap<>();
         int total;
         void add(Track t,boolean error){
-            if(!Store.numeric(t.id)||!t.source.equals("ym:"+t.id)||!t.format.startsWith("save:"))return;
+            if(!Store.trackKey(t.id)||!t.source.equals("ym:"+t.id)||!t.format.startsWith("save:"))return;
             (error?errors:pending).put(t.id,t);
         }
     }

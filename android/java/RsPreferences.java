@@ -20,116 +20,143 @@ final class RsPreferences {
     private LinearLayout group;
     private final int span,gutter,surface;
     private final boolean profile;
+    private final String onPage;
     static boolean accepts(String page){
         switch(page){
             case "profile":case "settings":case "opt":case "storage":case "appearance":
-            case "releaseSettings":case "journal":case "equalizer":case "playback":
+            case "releaseSettings":case "releaseMore":case "journal":case "equalizer":case "playback":
             case "quality":case "about":case "transfers":case "navigation":return true;
             default:return false;
         }
     }
     RsPreferences(Main host){
         m=host;profile=m.page.equals("profile");
-        gutter=16+Math.max(0,(m.contentWidth()-600)/2);
+        showCredits="about".equals(m.page)&&m.prefPanel!=null&&m.prefPanel.showCredits;
+        onPage=host.page;
+        boolean same=m.prefPanel!=null&&onPage.equals(m.prefPanel.onPage);
+        switches=same?m.prefPanel.switches:new HashMap<>();
+        activeChoices=same?m.prefPanel.activeChoices:new HashMap<>();
+        gutter=16+Math.max(0,(m.contentWidth()-680)/2);
         span=m.contentWidth()-gutter*2;
-        surface=m.page.equals("settings")||m.page.equals("storage")||m.page.equals("journal")?
-            (light?0xffffffff:on("amoled")?0xff101014:0xff0d0d10):PANEL;
+        surface=PANEL;
     }
     void reset(){group=null;}
     private <T extends View>T block(T v,int height,int before,int after){
         m.add(m.body,v,F,height);
         ((LinearLayout.LayoutParams)v.getLayoutParams()).setMargins(dp(gutter),dp(before),dp(gutter),dp(after));return v;
     }
+    private boolean afterFeature,showCredits;
     private LinearLayout card(){
         if(group==null){
-            group=block(m.col(),W,0,0);
+            group=block(m.col(),W,afterFeature?4:0,0);afterFeature=false;
             group.setBackground(rounded(surface,dp(18)));
             group.setClipToOutline(true);
         }
         return group;
     }
-    private void rule(LinearLayout panel,int indent){
-        View line=m.add(panel,new View(m),F,1);line.setBackgroundColor(LINE);
-        LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)line.getLayoutParams();
-        lp.height=Math.max(1,dp(.65f));lp.setMargins(dp(indent),0,dp(16),0);
+    private void rule(LinearLayout row,int indent){
+        // A divider belongs to the row. Giving it a layout slot, even
+        // with a negative margin, changes the section offsets on Android.
+        LayerDrawable rule=new LayerDrawable(new Drawable[]{new ColorDrawable(LINE)});
+        rule.setLayerGravity(0,Gravity.TOP|Gravity.FILL_HORIZONTAL);
+        rule.setLayerHeight(0,Math.max(1,dp(1)));
+        rule.setLayerInset(0,dp(indent),0,dp(16),0);
+        row.setBackground(rule);
     }
     void header(String[] spec){
         m.inset(m.header,4,0);
-        if(!spec[2].isEmpty())m.add(m.header,m.icon(spec[2],spec[2],"Назад",PAPER,22),46,46);
-        else m.spacer(m.header,46);
-        TextView title=m.add(m.header,m.one(spec[1],24,800,PAPER),0,F,1);
-        title.setLetterSpacing(-.024f);title.setGravity(Gravity.CENTER);
-        title.setAutoSizeTextTypeUniformWithConfiguration(15,24,1,TypedValue.COMPLEX_UNIT_DIP);
+        if(!spec[2].isEmpty())m.add(m.header,m.icon(spec[2],spec[2],"Назад",PAPER,22),48,48);
+        else m.spacer(m.header,48);
+        TextView title=m.add(m.header,m.one(spec[1],Math.min(22,m.contentWidth()/16f),800,PAPER),0,F,1);
+        title.setLetterSpacing(0);title.setGravity(Gravity.CENTER);
+        title.setAutoSizeTextTypeUniformWithConfiguration(15,Math.min(22,Math.max(16,m.contentWidth()/16)),1,TypedValue.COMPLEX_UNIT_DIP);
         if("raise".equals(spec[3]))m.navigation.raise();
-        else if("account".equals(spec[3]))m.add(m.header,m.icon("logout","account","Выйти из аккаунта",PAPER,23),46,46);
-        else if(!spec[3].isEmpty())m.add(m.header,m.icon(spec[3],spec[3],"Настройки",PAPER,23),46,46);
-        else m.spacer(m.header,46);
+        else if("account".equals(spec[3]))m.add(m.header,m.icon("logout","account","Выйти из аккаунта",PAPER,23),48,48);
+        else if(!spec[3].isEmpty())m.add(m.header,m.icon(spec[3],spec[3],"Настройки",PAPER,23),48,48);
+        else m.spacer(m.header,48);
     }
+    /** Measure both caches and the log with the same scale. The fractional
+     * width is evaluated in onDraw, including the first frame after resize. */
+    private static final class MeterBar extends View {
+        private final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int tint=MARK,track=(PAPER&0xffffff)|0x17000000;
+        private float fraction;
+        MeterBar(Context c){super(c);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        void amount(double value){fraction=(float)Math.max(0,Math.min(1,value));invalidate();}
+        @Override protected void onDraw(Canvas c){
+            float w=getWidth(),h=getHeight(),r=h*.5f;
+            brush.setColor(track);c.drawRoundRect(0,0,w,h,r,r,brush);
+            if(fraction>0){brush.setColor(tint);c.drawRoundRect(0,0,w*fraction,h,r,r,brush);}
+        }
+    }
+    private final class Meter {
+        final TextView amount,ratio;
+        final MeterBar progress;
+        Meter(){
+            FrameLayout box=m.add(card(),new FrameLayout(m),F,62);
+            amount=m.layer(box,m.one("",16,600,PAPER),Math.max(30,span-90),22,Gravity.LEFT|Gravity.TOP,16,6);
+            ratio=m.layer(box,m.one("",15,700,MARK),54,22,Gravity.LEFT|Gravity.TOP,span-70,6);
+            ratio.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+            progress=m.layer(box,new MeterBar(m),Math.max(1,span-32),8,Gravity.LEFT|Gravity.TOP,16,38);
+        }
+        void bind(String description,long bytes,int limit){
+            double value=Math.min(1,Math.max(0,bytes)/(Math.max(1,limit)*1000000.));
+            amount.setText(description);ratio.setText(Math.round(value*100)+"%");
+            progress.amount(value);
+        }
+    }
+    private int logTicket;
+    private Meter logMeter;
+    private TextView logData;
     void journal(){
         m.spacer(m.body,12);
         item("toggle:diagnostics","Записывать события","Запуск, экраны, плеер, сеть, загрузки, кэш, обновления и ошибки","queue");
-        LinearLayout store=m.add(card(),m.col(),F,W);
-        store.setPadding(dp(16),dp(6),dp(16),dp(16));
-        LinearLayout title=m.add(store,m.row(),F,26);
-        TextView amount=m.add(title,m.one("Лимит 100 МБ",16,800,PAPER),0,F,1);
-        TextView ratio=m.add(title,m.one("",14,800,MARK),W,F);
-        m.spacer(store,8);
-        FrameLayout progress=m.add(store,new FrameLayout(m),F,8);
-        progress.setBackground(rounded(light?0xffe6e6ea:0xff232327,dp(4)));
-        View fill=m.layer(progress,new View(m),8,8,Gravity.LEFT,0,0);
-        fill.setBackground(rounded(ACCENT,dp(4)));fill.setVisibility(View.INVISIBLE);
+        logMeter=new Meter();logMeter.amount.setText("Лимит 100 МБ");
         reset();
-        TextView help=block(m.txt("Старые записи заменяются новыми. Журнал хранится на устройстве. Токены, названия треков и поисковые запросы не записываются.",14,520,DIM),W,12,12);
+        TextView help=block(m.txt("Старые записи заменяются новыми. Журнал хранится на устройстве. Токены, названия треков и поисковые запросы не записываются.",14,500,DIM),W,12,12);
         help.setLineSpacing(dp(1),1);
         LinearLayout actions=block(m.col(),W,0,12);
         journalFiles(actions,false);
         section("Последние события");
-        block(m.txt("До 100 записей · время UTC · экспорт в TXT",14,520,DIM),W,0,12);
+        block(m.txt("До 100 записей · время UTC",14,500,DIM),W,0,12);
         LinearLayout filters=block(m.row(),52,0,12);
         LinearLayout reload=block(m.row(),52,0,12);
-        TextView data=block(m.txt("Читаем журнал…",13,560,PAPER),W,0,10);
-        data.setLineSpacing(dp(1),1);data.setTextIsSelectable(true);
-        data.setTag("rs-journal-preview");
-        journalButtons(filters,amount,ratio,progress,fill,data);
-        journalButton(reload,"Обновить список",false,()->journalRead(amount,ratio,progress,fill,data));
+        logData=block(m.txt("Читаем журнал…",14,500,STRONG),W,0,12);
+        logData.setTextIsSelectable(true);
+        logData.setTag("rs-journal-preview");
+        journalButtons(filters);
+        journalButton(reload,"Обновить список",false,this::journalRead);
     }
-    private int logTicket;
-    private void journalRead(TextView amount,TextView ratio,FrameLayout progress,View fill,TextView data){
+    private void journalRead(){
         int request=++logTicket;
         Journal.preview(m.issuesOnly,true,(size,rows)->{
-            if(request!=logTicket||m.isDestroyed()||data.getParent()!=m.body)return;
-            int percent=(int)Math.min(100L,size/1_000_000L);
-            String units=size<1_000_000L?(size==0?"0":Long.toString(Math.max(1,size/1000)))+" КБ":
-                String.format(Locale.ROOT,"%.1f",size/1_000_000.0).replace('.',',')+" МБ";
-            amount.setText(units+" из 100 МБ");
-            ratio.setText(percent+"%");
-            progress.setContentDescription(amount.getText());
-            fill.setVisibility(size>0?View.VISIBLE:View.INVISIBLE);
-            progress.post(()->{
-                if(request!=logTicket||data.getParent()!=m.body)return;
-                ViewGroup.LayoutParams lp=fill.getLayoutParams();
-                lp.width=Math.max(dp(8),progress.getWidth()*percent/100);fill.setLayoutParams(lp);
-            });
-            data.setText(rows);
+            if(request==logTicket)bindLog(size,rows);
         });
     }
-    private void journalButtons(LinearLayout filters,TextView amount,TextView ratio,FrameLayout progress,View fill,TextView data){
+    void bindLog(long size,String rows){
+        if(logData==null||m.isDestroyed()||logData.getParent()!=m.body||m.prefPanel!=this)return;
+        logTicket++;
+        String units=size<1_000_000L?(size==0?"0":Long.toString(Math.max(1,size/1000)))+" КБ":m.mb(size);
+        logMeter.bind(units+" из 100 МБ",size,100);
+        logData.setText(rows);
+    }
+    private void journalButtons(LinearLayout filters){
         filters.removeAllViews();
         for(int i=0;i<2;i++){
             boolean problems=i==1;
             TextView option=journalButton(filters,problems?"Проблемы":"Все события",problems==m.issuesOnly,()->{
-                if(m.issuesOnly!=problems){m.issuesOnly=problems;journalButtons(filters,amount,ratio,progress,fill,data);}
+                if(m.issuesOnly!=problems){m.issuesOnly=problems;journalButtons(filters);}
             });
             option.setSelected(problems==m.issuesOnly);
         }
-        journalRead(amount,ratio,progress,fill,data);
+        journalRead();
     }
     private void journalFiles(LinearLayout actions,boolean confirm){
         actions.removeAllViews();
         if(confirm)m.add(actions,m.txt("Удалить все записи с устройства?",15,650,PAPER),F,36);
         LinearLayout buttons=m.add(actions,m.row(),F,52);
         if(!confirm){
-            journalButton(buttons,"Весь журнал",true,()->m.act("export"));
+            journalButton(buttons,"Сохранить TXT",true,()->m.act("export"));
             journalButton(buttons,"Очистить",false,()->journalFiles(actions,true));
         }else{
             journalButton(buttons,"Отмена",false,()->journalFiles(actions,false));
@@ -184,13 +211,23 @@ final class RsPreferences {
         m.hit(surface,member?"site:account":"login",member?"Яндекс ID · "+who:"Войти через Яндекс");
     }
     void brand(){
-        FrameLayout hero=block(new FrameLayout(m),153,9,3);
-        hero.setBackground(rounded(0xff121118,dp(20)));hero.setClipToOutline(true);
-        m.layer(hero,new RsGlow(m,true),F,F,0,0,0);
-        LinearLayout info=m.layer(hero,m.col(),F,F,0,18,0);info.setGravity(Gravity.CENTER_VERTICAL);
-        m.add(info,new Art(m,"burst",ACCENT,44),46,46);
-        m.add(info,m.one("Яндекс Музыка BLD",22,800,WHITE),F,37);
-        m.add(info,m.one("Версия "+Updates.version,16,600,0xdfffffff),F,24);
+        FrameLayout hero=block(new RsLibrary.Rounded(m),120,8,0);
+        hero.setBackground(rounded(0xff111116,dp(18)));hero.setClipToOutline(true);
+        int size=span<286?52:68;
+        m.layer(hero,new Art(m,"burst",ACCENT,size),size,size,Gravity.CENTER_VERTICAL,span-size-22,0);
+        LinearLayout info=m.layer(hero,m.col(),span-size-50,F,0,20,0);
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        TextView word=m.add(info,m.one("Музыка BLD",30,800,ACCENT),F,40);
+        word.setAutoSizeTextTypeUniformWithConfiguration(16,30,1,TypedValue.COMPLEX_UNIT_DIP);
+        m.spacer(info,4);
+        m.add(info,m.one("Версия "+Updates.version,16,500,WHITE),F,23);
+        m.hit(hero,"updates","Обновления, версия "+Updates.version);
+    }
+    void feature(String glyph,String text){
+        LinearLayout row=block(m.row(),W,0,14);row.setGravity(Gravity.TOP);afterFeature=true;
+        row.setPadding(dp(4),0,0,0);
+        m.add(row,new Art(m,glyph,MARK,22),22,22);m.spacer(row,12);
+        m.add(row,m.txt(text,15,400,PAPER),0,W,1).setLetterSpacing(0);
     }
     void shortcuts(){
         LinearLayout bar=block(m.row(),80,12,12);
@@ -205,16 +242,22 @@ final class RsPreferences {
             word.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,TypedValue.COMPLEX_UNIT_DIP);
         }
     }
-    void section(String s){
-        TextView title=block(m.txt(s,19,800,PAPER),W,0,0);
-        title.setMinHeight(dp(48));title.setPadding(dp(4),dp(15),dp(4),dp(6));title.setLetterSpacing(-.018f);
+    void section(String s){section(s,"");}
+    void section(String s,String anchor){
+        TextView title=block(m.txt(s,19,700,PAPER),W,0,0);
+        if(!anchor.isEmpty())title.setTag("section:"+anchor);
+        title.setMinHeight(dp(48));title.setPadding(dp(4),dp(17),dp(4),dp(4));title.setGravity(Gravity.TOP);title.setLetterSpacing(0);
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
     }
     void text(String s){
-        TextView hint=block(m.txt(s,13,520,DIM),W,5,11);
+        if("navigation".equals(onPage)){
+            TextView detail=block(m.txt(s,14,400,DIM),W,10,0);
+            detail.setLineSpacing(dp(1),1);return;
+        }
+        TextView hint=block(m.txt(s,14,500,DIM),W,5,11);
         hint.setLineSpacing(dp(2),1);
     }
-    private static void checked(View v,boolean yes){
+    static void checked(View v,boolean yes){
         v.setSelected(yes);
         v.setAccessibilityDelegate(new View.AccessibilityDelegate(){
             @Override public void onInitializeAccessibilityNodeInfo(View view,AccessibilityNodeInfo info){
@@ -223,48 +266,130 @@ final class RsPreferences {
             }
         });
     }
+    private final Map<String,Boolean> switches;
+    private final Map<String,Integer> activeChoices;
+    SwitchFace toggle(String key,boolean next){
+        Boolean was=switches.put(key,next);
+        return new SwitchFace(m,next,was!=null&&was!=next&&RsStrip.effects());
+    }
     static final class SwitchFace extends View{
-        final boolean yes;final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
-        SwitchFace(Context c,boolean enabled){super(c);yes=enabled;setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        final boolean yes;
+        final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int active,off;
+        private float fraction;
+        private boolean play;
+        private android.animation.ValueAnimator movement;
+        SwitchFace(Context c,boolean enabled){this(c,enabled,false);}
+        SwitchFace(Context c,boolean enabled,boolean animate){
+            super(c);yes=enabled;active=ACCENT;off=Main.mix(PANEL,PAPER,.22f);
+            play=animate;fraction=yes!=play?1f:0f;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        @Override protected void onAttachedToWindow(){
+            super.onAttachedToWindow();
+            if(!play)return;
+            play=false;
+            movement=android.animation.ValueAnimator.ofFloat(fraction,yes?1f:0f);
+            movement.setDuration(150);movement.setInterpolator(RsStrip.EASE);
+            movement.addUpdateListener(v->{fraction=(Float)v.getAnimatedValue();invalidate();});
+            movement.start();
+        }
+        @Override protected void onDetachedFromWindow(){
+            if(movement!=null){movement.cancel();movement=null;fraction=yes?1f:0f;}
+            super.onDetachedFromWindow();
+        }
         @Override protected void onDraw(Canvas c){
             float w=getWidth(),h=getHeight(),r=h*.5f;
-            brush.setColor(yes?ACCENT:light?0xffc7c7cc:0xff414143);
+            brush.setColor(Main.mix(off,active,fraction));
             c.drawRoundRect(0,0,w,h,r,r,brush);
-            brush.setColor(yes?0xff18181b:WHITE);c.drawCircle(yes?w-r:r,r,r-dp(3),brush);
+            brush.setColor(yes?0xff171717:WHITE);c.drawCircle(r+(w-h)*fraction,r,r-dp(3),brush);
         }
     }
+    void navigation(String[] option){
+        boolean included="1".equals(option[4]);
+        String id=option[1],label=option[2];
+        LinearLayout list=card();
+        LinearLayout row=m.add(list,m.row(),F,W);row.setMinimumHeight(dp(56));m.inset(row,16,12);
+        m.add(row,new Art(m,Navigation.glyph(option[1],option[3]),included?MARK:DIM,24),24,24);m.spacer(row,12);
+        m.add(row,m.txt(label,16,560,PAPER),0,W,1);m.spacer(row,12);
+        m.add(row,toggle("section:"+id,included),48,28);
+        m.hit(row,"",label);checked(row,included);row.setOnClickListener(v->m.navigation.edit(id,"toggle"));
+        // Keep fine-grained reordering available on a hold without inserting
+        // small arrow targets into every switch row.
+        boolean up="1".equals(option[5]),down="1".equals(option[6]);
+        if(included&&(up||down))row.setOnLongClickListener(v->{
+            ArrayList<String> names=new ArrayList<>(),actions=new ArrayList<>();
+            if(up){names.add("Переместить выше");actions.add("up");}
+            if(down){names.add("Переместить ниже");actions.add("down");}
+            new RsPrompt(m).setTitle(label).setItems(names.toArray(new String[0]),(d,i)->m.navigation.edit(id,actions.get(i))).show();
+            return true;
+        });
+    }
+    void action(String id,String caption){
+        TextView link=block(m.txt(caption,16,760,MARK),W,8,2);
+        link.setPadding(dp(12),dp(10),dp(12),dp(10));link.setMinHeight(dp(52));link.setGravity(Gravity.CENTER);
+        m.hit(link,id,caption);
+    }
+    void files(){
+        LinearLayout row=block(m.row(),52,0,0);
+        journalButton(row,"Открыть патч",false,()->m.act("manualPatch"));
+        journalButton(row,"Открыть APK",false,()->m.act("manualApk"));
+    }
     void item(String id,String title,String desc,String symbol){
-        boolean url=id.startsWith("site:"),hasIcon=profile||url;
+        if("quality".equals(onPage)&&"downloadQuality".equals(id)){
+            TextView button=journalButton(block(m.row(),52,4,0),title,false,()->m.act(id));
+            button.setTag("jump:"+id);
+            if(!desc.isEmpty())button.setContentDescription(title+". "+desc);
+            return;
+        }
+        boolean url=id.startsWith("site:"),hasIcon=profile||url&&!onPage.equals("about")&&!onPage.equals("settings");
         boolean option=id.startsWith("theme:")||id.startsWith("quality:");
         boolean toggle=id.startsWith("toggle:")||id.equals("fadeSwitch")||id.equals("artStorage");
         boolean danger=id.equals("clearAudio")||id.equals("cancelDownload")||id.equals("clearLog");
         LinearLayout list=card();
-        if(list.getChildCount()>0)rule(list,hasIcon?52:16);
-        LinearLayout row=m.add(list,m.row(),F,W);row.setMinimumHeight(dp(56));m.inset(row,16,12);
+        LinearLayout row=m.add(list,m.row(),F,W);
+        if(list.getChildCount()>1)rule(row,hasIcon?52:16);
+        row.setMinimumHeight(dp(56));m.inset(row,16,12);
         m.hit(row,id,title);row.setTag("jump:"+id);
         if(hasIcon){
             m.add(row,new Art(m,"settings".equals(symbol)?"eqsmall":symbol,DIM,23),24,30);
             m.spacer(row,12);
         }
         LinearLayout text=m.add(row,m.col(),0,W,1);
-        TextView caption=m.add(text,m.txt(title,16,560,danger?DANGER:PAPER),F,W);caption.setMinHeight(dp(22));
+        TextView caption=m.add(text,m.txt(title,16,560,danger?DANGER:PAPER),F,W);caption.setMinHeight(dp(19));
         if(!desc.isEmpty()){
-            m.spacer(text,3);
-            TextView detail=m.add(text,m.txt(desc,14,500,DIM),F,W);
-            detail.setLineSpacing(dp(1),1);detail.setMinHeight(dp(19));
+            // Android rounds both baselines outward. At the stock font size a
+            // two-line row is 63 dp, with each wrapped line adding 16 dp.
+            // Keep the 3 dp gap at larger accessibility scales.
+            int spacing=m.getResources().getConfiguration().fontScale>1.05f?3:2;
+            m.spacer(text,spacing);
+            TextView detail=m.add(text,m.txt(desc,14,400,DIM),F,W);
+            detail.setLineSpacing(dp(1),1);detail.setMinHeight(dp(17));
             if(id.equals("eqPick"))detail.setTag("tone-preset");
+            if(id.equals("forgetDownloads")){
+                int epoch=Net.epoch,left=Transfers.left(),errors=Transfers.errors();
+                row.setOnClickListener(v->{
+                    if(!m.active||!v.isAttachedToWindow()||epoch!=Net.epoch||Transfers.self!=null||
+                        left!=Transfers.left()||errors!=Transfers.errors())return;
+                    if(v.isSelected()){v.setEnabled(false);m.act("cancelDownload");return;}
+                    v.setSelected(true);
+                    caption.setText("Убрать все задания?");
+                    detail.setText("Нажми ещё раз для подтверждения");
+                    v.setContentDescription(caption.getText()+". "+detail.getText());
+                });
+            }
         }
-        m.spacer(row,toggle?12:6);
+        if(id.equals("downloadInfo")||id.equals("stillWave")){
+            row.setOnClickListener(null);row.setClickable(false);row.setForeground(null);
+            row.setContentDescription(title+". "+desc);
+            return;
+        }
+        if(toggle||id.equals("downloadQuality")||url||option)m.spacer(row,toggle?12:id.equals("downloadQuality")?10:6);
         if(toggle){
             boolean yes=id.equals("fadeSwitch")?number("fade",0)>0:id.equals("artStorage")?artBudget()>0:on(id.substring(7));
             checked(row,yes);
-            SwitchFace sw=m.add(row,new SwitchFace(m,yes),48,28);
-            if(id.equals("fadeSwitch")&&yes){
-                row.setOnClickListener(v->m.act("fadeTime"));
-                sw.setOnClickListener(v->m.act("fadeSwitch"));
-                sw.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-                sw.setContentDescription("Выключить плавный переход");
-            }
+            m.add(row,toggle(id,yes),48,28);
+            if(id.equals("fadeSwitch"))row.setOnLongClickListener(v->{m.act("fadeTime");return true;});
         }else if(option){
             boolean active=id.startsWith("theme:")?selectedTheme().equals(id.substring(6)):get("quality").equals(id.substring(8));
             row.setSelected(active);row.setContentDescription(title+(desc.isEmpty()?"":". "+desc)+(active?". Выбрано":""));
@@ -273,40 +398,60 @@ final class RsPreferences {
         }else if(id.equals("downloadQuality")){
             Art action=m.add(row,new Art(m,"download",ON_ACCENT,20),38,38);
             action.setBackground(rounded(ACCENT,dp(19)));
-        }else m.add(row,new Art(m,url?"external":"right",DIM,url?22:18),url?24:18,32);
+        }else if(url)m.add(row,new Art(m,"external",DIM,24),24,32);
+        else m.add(row,new Art(m,"chevron",DIM,24),24,32).setTranslationX(dp(6));
+        if(id.equals("licenses")&&onPage.equals("about")){
+            TextView detail=m.add(list,m.txt("Авторы и история изменений указаны в README. Интерфейс и плеер работают на Blood и Android. Нажми, чтобы открыть тексты лицензий.",15,400,DIM),F,W);
+            detail.setPadding(dp(16),0,dp(16),dp(16));detail.setLetterSpacing(0);
+            m.hit(detail,"licenses","Открыть тексты лицензий");
+            detail.setVisibility(showCredits?View.VISIBLE:View.GONE);
+            row.setSelected(showCredits);
+            row.setOnClickListener(v->{
+                showCredits=!showCredits;v.setSelected(showCredits);
+                detail.setVisibility(showCredits?View.VISIBLE:View.GONE);
+            });
+            row.setOnLongClickListener(v->{m.act("licenses");return true;});
+        }
     }
     static String selectedTheme(){
         return on("amoled")?"amoled":get("theme").isEmpty()?"dark":get("theme");
     }
     void themes(){
-        HorizontalScrollView bar=block(new HorizontalScrollView(m),102,0,12);
-        bar.setHorizontalScrollBarEnabled(false);
-        LinearLayout row=m.row();bar.addView(row,new FrameLayout.LayoutParams(W,F));
-        int width=Math.max(75,Math.min(105,(span-24)/4)),i=0;
-        String[] titles={"Системная","Светлая","Тёмная","AMOLED","Blood"};
-        for(String id:new String[]{"system","light","dark","amoled","blood"}){
-            String action="theme:"+id;
-            if(i>0)m.spacer(row,8);
-            boolean selected=selectedTheme().equals(id),isBlood=id.equals("blood");
-            LinearLayout slot=m.add(row,m.col(),width,F);
-            slot.setGravity(Gravity.CENTER);
-            slot.setBackground(panel(surface,16,selected?MARK:LINE));
-            FrameLayout sample=m.add(slot,new FrameLayout(m),width-18,54);
-            int tint=id.equals("light")?0xfff1f1f5:id.equals("amoled")?Color.BLACK:isBlood?0xff28060f:0xff232328;
-            sample.setBackground(rounded(tint,dp(10)));sample.setClipToOutline(true);
-            if(id.equals("system")){
-                View half=m.layer(sample,new View(m),(width-18)/2,F,0,0,0);half.setBackgroundColor(0xffeeeeef);
+        LinearLayout grid=block(m.col(),152,0,0);
+        String[] ids={"system","light","dark","amoled"};
+        String[] titles={"Системная","Светлая","Тёмная","AMOLED"};
+        String current=selectedTheme();
+        for(int y=0;y<2;y++){
+            if(y!=0)m.spacer(grid,8);
+            LinearLayout row=m.add(grid,m.row(),F,72);
+            for(int x=0;x<2;x++){
+                int i=y*2+x;
+                if(x!=0)m.spacer(row,8);
+                boolean chosen=current.equals(ids[i]);
+                FrameLayout slot=m.add(row,new FrameLayout(m),0,F,1);
+                GradientDrawable bg=rounded(chosen?SELECTED:surface,dp(16));
+                bg.setStroke(Math.max(1,dp(chosen?2:1)),chosen?ACCENT:LINE);
+                slot.setBackground(bg);
+                FrameLayout sample=m.layer(slot,new FrameLayout(m),29,48,Gravity.CENTER_VERTICAL,12,0);
+                GradientDrawable edge=rounded(i==3?Color.BLACK:i==1?Color.WHITE:0xff282831,dp(6));
+                edge.setStroke(Math.max(1,dp(1)),0xff88888e);
+                sample.setBackground(edge);sample.setClipToOutline(true);
+                if(i==0)m.layer(sample,new View(m),14,F,0,0,0).setBackgroundColor(Color.WHITE);
+                Art play=m.layer(sample,new Art(m,"play",0xff101013,8),18,18,Gravity.CENTER_HORIZONTAL,0,7);
+                play.setBackground(rounded(ACCENT,dp(9)));
+                for(int line=0;line<2;line++)
+                    m.layer(sample,new View(m),line==0?19:13,2,0,5,31+line*6).setBackground(rounded(0xff8c8c99,dp(1)));
+                float size=Math.max(12f,Math.min(16f,(span-8)/21f));
+                TextView title=m.layer(slot,m.one(titles[i],size,chosen?700:500,PAPER),F,F,0,49,0);
+                title.setPadding(0,0,dp(6),0);title.setLetterSpacing(0);
+                if(chosen){
+                    Art check=m.layer(slot,new Art(m,"check",0xff121214,12),16,16,Gravity.RIGHT,0,6);
+                    ((FrameLayout.LayoutParams)check.getLayoutParams()).rightMargin=dp(6);
+                    check.setBackground(rounded(ACCENT,dp(8)));
+                }
+                m.hit(slot,"theme:"+ids[i],titles[i]+" тема"+(chosen?", выбрана":""));
+                slot.setSelected(chosen);
             }
-            int accent=isBlood?SCARLET:ACCENT;
-            Art play=m.layer(sample,new Art(m,"play",isBlood?WHITE:0xff141419,15),26,26,Gravity.CENTER,0,0);
-            play.setBackground(rounded(accent,dp(13)));
-            m.spacer(slot,4);
-            TextView label=m.add(slot,m.one(titles[i],13,700,selected?MARK:PAPER),F,23);
-            label.setGravity(Gravity.CENTER);m.inset(label,4,0);
-            label.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,TypedValue.COMPLEX_UNIT_DIP);
-            m.hit(slot,action,titles[i]);slot.setSelected(selected);
-            if(selected)bar.post(()->bar.scrollTo(Math.max(0,slot.getLeft()-dp(20)),0));
-            i++;
         }
     }
     static int artBudget(){return number("budget",128);}
@@ -323,9 +468,9 @@ final class RsPreferences {
     void limit(){
         m.spacer(m.body,12);LinearLayout panel=card();
         boolean enabled=on("limit");
-        int max=refresh(m),count=(max+14)/15;
-        int target=Math.max(15,Math.min(max,number("fps",30)));
-        LinearLayout head=m.add(panel,m.row(),F,74);m.inset(head,20,0);
+        int max=refresh(m);
+        int target=RateControl.effective(number("fps",30),max);
+        LinearLayout head=m.add(panel,m.row(),F,74);m.inset(head,span<310?14:20,0);
         m.hit(head,"toggle:limit","Лимит FPS");checked(head,enabled);
         Art check=m.add(head,new Art(m,enabled?"check":"",ON_ACCENT,15),22,22);
         check.setBackground(panel(enabled?ACCENT:surface,7,enabled?ACCENT:DIM));
@@ -334,35 +479,7 @@ final class RsPreferences {
         m.add(labels,m.one("Лимит FPS",16,780,PAPER),F,24);
         m.add(labels,m.one("Экран до "+max+" Гц",13,650,DIM),F,21);
         TextView value=m.add(head,m.one(enabled?target+" FPS":"Авто",18,800,enabled?MARK:DIM),W,34);
-        if(!enabled)return;
-        SeekBar slider=m.add(panel,new SeekBar(m),F,40);
-        slider.setContentDescription("Частота кадров");
-        m.inset(slider,30,0);slider.setSplitTrack(false);
-        slider.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        slider.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        slider.setProgressBackgroundTintList(ColorStateList.valueOf(light?0xffd0d0d6:0xff414144));
-        slider.setMax(Math.max(0,count-1));slider.setProgress((target+14)/15-1);
-        int labelsCount=Math.min(count,Math.max(2,(span-36)/34));
-        FrameLayout ruler=m.add(panel,new FrameLayout(m),F,36);
-        for(int i=0;i<labelsCount;i++){
-            int index=labelsCount<2?0:Math.round((float)i*(count-1)/(labelsCount-1));
-            int speed=Math.min(max,(index+1)*15);
-            TextView label=m.layer(ruler,m.one(Integer.toString(speed),12,780,speed==target?MARK:DIM),
-                34,24,0,13+Math.round(index*(span-60f)/Math.max(1,count-1)),0);
-            label.setGravity(Gravity.CENTER);label.setTag(speed);
-            label.setOnClickListener(v->slider.setProgress(index));
-        }
-        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            @Override public void onProgressChanged(SeekBar s,int i,boolean user){
-                int speed=Math.min(max,(i+1)*15);put("fps",Integer.toString(speed));
-                value.setText(speed+" FPS");
-                for(int n=0;n<ruler.getChildCount();n++){
-                    TextView tick=(TextView)ruler.getChildAt(n);tick.setTextColor((int)tick.getTag()==speed?MARK:DIM);
-                }
-            }
-            public void onStartTrackingTouch(SeekBar s){}
-            public void onStopTrackingTouch(SeekBar s){}
-        });
+        m.add(panel,new RateControl(m,value,max,target,span<310?14:20,enabled),F,76);
     }
     static void setCoverLimit(Main host,int value){
         if(value>0)put("lastArtLimit",""+value);
@@ -370,36 +487,78 @@ final class RsPreferences {
         Main.worker.execute(()->{Artwork.reduce();Offline.refresh();});
         host.changed();
     }
+    private void choices(String id,int[] values,int selected,java.util.function.IntConsumer listener){
+        LinearLayout row=m.add(card(),m.row(),F,48);m.inset(row,8,0);
+        boolean time=id.equals("fade");
+        Integer previous=activeChoices.put(id,selected);
+        boolean animate=previous!=null&&previous!=selected&&RsStrip.effects();
+        int fill=(PAPER&0xffffff)|0x17000000,ink=0xff161619;
+        for(int i=0;i<values.length;i++){
+            if(i!=0)m.spacer(row,4);
+            int value=values[i];
+            boolean chosen=selected==value;
+            String label=time?value+" с":value>=1024?value/1024+" ГБ":Integer.toString(value);
+            TextView control=m.add(row,m.one(label,15,600,chosen?ink:PAPER),0,F,1);
+            control.setSelected(chosen);control.setTag("choice:"+id+":"+value);
+            control.setGravity(Gravity.CENTER);control.setLetterSpacing(0);
+            control.setContentDescription(label+(!time&&value<1024?" МБ":"")+(chosen?", выбрано":""));
+            int max=Math.max(10,Math.min(15,(span-12-4*values.length)*10/(32*values.length)));
+            control.setAutoSizeTextTypeUniformWithConfiguration(9,max,1,TypedValue.COMPLEX_UNIT_DIP);
+            int color=chosen?ACCENT:fill;
+            GradientDrawable tile=rounded(color,dp(12));control.setBackground(tile);
+            control.setForeground(new RippleDrawable(ColorStateList.valueOf(0x24ffcf00),null,rounded(-1,dp(12))));
+            if(animate&&(chosen||value==previous)){
+                int from=chosen?fill:ACCENT;tile.setColor(from);
+                int initial=chosen?PAPER:ink,target=chosen?ink:PAPER;
+                control.setTextColor(initial);
+                control.post(()->{
+                    if(!control.isAttachedToWindow())return;
+                    android.animation.ValueAnimator v=android.animation.ValueAnimator.ofArgb(from,color);
+                    v.setDuration(140);v.setInterpolator(new android.view.animation.DecelerateInterpolator());
+                    v.addUpdateListener(a->{
+                        tile.setColor((int)a.getAnimatedValue());
+                        control.setTextColor(Main.mix(initial,target,a.getAnimatedFraction()));
+                    });
+                    v.start();
+                });
+            }
+            control.setOnClickListener(v->{
+                if(v.isAttachedToWindow()&&!chosen)listener.accept(value);
+            });
+        }
+    }
+    void fadeChoices(){
+        int time=number("fade",0);
+        if(time<=0)return;
+        choices("fade",new int[]{2,4,6,8,10},time,value->{
+            put("fade",""+value);put("priorFade",""+value);
+            if(Playback.self!=null)Playback.self.option("fade");
+            m.changed();
+        });
+        m.spacer(card(),10);
+    }
     void cache(String type){
         boolean art=type.equals("art");
         int limit=art?artBudget():number("audioMB",256);
         long bytes=art?Offline.art():Offline.stream();
-        LinearLayout pane=card();
-        LinearLayout info=m.add(pane,m.row(),F,40);m.inset(info,16,0);
-        m.add(info,m.one(m.mb(bytes),16,750,PAPER),0,F,1);
-        if(bytes>0){
-            String id=art?"clearArt":"clearStream";
-            TextView clear=m.add(info,m.one("Очистить",14,730,MARK),W,36);
-            m.hit(clear,id,art?"Очистить кэш обложек":"Очистить кэш музыки");
-        }
-        ProgressBar amount=m.add(pane,new ProgressBar(m,null,android.R.attr.progressBarStyleHorizontal),F,9);
-        m.inset(amount,16,0);
-        amount.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        amount.setProgressBackgroundTintList(ColorStateList.valueOf(light?0xffdddddf:0xff2b2b30));
-        amount.setMax(1000);amount.setProgress((int)Math.min(1000,bytes/(Math.max(1,limit)*1000L)));
-        LinearLayout controls=m.add(pane,m.row(),F,74);m.inset(controls,8,10);
-        int[] limits=art?new int[]{64,128,256,512}:new int[]{128,256,512,1024,2048};
-        for(int i=0;i<limits.length;i++){
-            if(i>0)m.spacer(controls,4);
-            int target=limits[i];boolean chosen=target==limit;
-            TextView option=m.add(controls,m.one(Integer.toString(target),14,760,chosen?ON_ACCENT:PAPER),0,48,1);
-            option.setBackground(rounded(chosen?ACCENT:MINI,dp(13)));option.setSelected(chosen);
-            option.setGravity(Gravity.CENTER);option.setContentDescription(target+" МБ");
-            option.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,TypedValue.COMPLEX_UNIT_DIP);
-            option.setOnClickListener(v->{
+        if(art||on("musicCache")){
+            new Meter().bind(m.mb(bytes),bytes,limit);
+            int[] limits=art?new int[]{64,128,256,512}:new int[]{128,256,512,1024,2048};
+            choices(art?"art":"stream",limits,limit,target->{
                 if(art)setCoverLimit(m,target);
                 else{put("audioMB",""+target);StreamCache.trim();m.changed();}
             });
+            if(art)m.spacer(card(),10);
+            else{
+                LinearLayout note=m.add(card(),m.col(),F,W);m.inset(note,16,12);
+                String units=limit>=1024?limit/1024+" ГБ":limit+" МБ";
+                m.add(note,m.txt("Лимит кэша · "+units,16,500,PAPER),F,W);
+                m.spacer(note,3);
+                TextView hint=m.add(note,m.txt("Записи удалятся через 7 дней без прослушивания или раньше, если нужно место.",14,500,DIM),F,W);
+                hint.setLineSpacing(dp(1),1);
+            }
         }
+        reset();
+        if(bytes>0)action(art?"clearArt":"clearStream",art?"Очистить кэш обложек":"Очистить кэш музыки");
     }
 }

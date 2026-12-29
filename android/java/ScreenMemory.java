@@ -13,10 +13,13 @@ final class ScreenMemory {
     private final Map<String,String> filters;
     private final String query,account,sections;
     private final LoginPanel login;
+    private final RsInlineLyrics.Memory lyrics;
+    private final News.Memory news;
     private final int epoch,next,pages;
     ScreenMemory(Main h){
         catalog=new Browse.Memory(h.browse);landing=new Landing.Memory(h.landing);
         matches=new ArrayList<>(h.matches);filters=new HashMap<>(h.listQueries);
+        lyrics=new RsInlineLyrics.Memory(h);news=new News.Memory(h.news);
         login=h.signIn;query=h.query;account=Net.uid();epoch=Net.epoch;next=h.searchPanel.next;pages=h.searchPanel.pages;sections=h.searchPanel.sections;
     }
     private static Bundle subset(Map<String,Integer> map){
@@ -52,6 +55,7 @@ final class ScreenMemory {
             ScreenMemory m=(ScreenMemory)retained;
             if(m.epoch==Net.epoch)h.signIn=m.login;
             if(m.epoch==Net.epoch&&m.account.equals(Net.uid())){
+                h.words.restore(m.lyrics);h.news.restore(m.news);
                 h.query=m.query;h.matches.addAll(m.matches);h.listQueries.putAll(m.filters);
                 h.searchPanel.next=m.next;h.searchPanel.pages=m.pages;h.searchPanel.sections=m.sections;
                 h.landing.restore(m.landing);h.browse.restore(m.catalog);

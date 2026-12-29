@@ -22,7 +22,7 @@ fn entityLayout(s:Map<str,str>) -> str {
     let size=if image { std.num.min(240,width-32) } else { 0 }
     let height=if image { 196+size } else { 188 }
     let cell=std.num.min((width-32)/4,96)
-    let heart=if kind=="playlist" { "edit\tsettings\tИзменить" } else { "favorite\tlike\tВ коллекцию" }
+    let heart="favorite\tlike\tВ коллекцию"
     "$height\t$size\t8\t$cell\t8\ndownload\tdownload\tСкачать\n$heart\nlisten\tplay\tСлушать\nshare\tshare\tПоделиться"
 }
 
@@ -32,7 +32,30 @@ test "entity artwork and control sizes stay within the page" {
     assert dispatch("${q}kind\talbum\nwidth\t246\nheight\t500").starts_with("508\t214\t96\t82\t0\n")
     assert dispatch("${q}kind\tartist\nwidth\t390\nheight\t700").starts_with("504\t0\t0\t93\t4\n")
     assert dispatch("${q}kind\tartist\nwidth\t840\nheight\t240").starts_with("288\t")
-    assert dispatch("${q}kind\tplaylist\nwidth\t390").contains("edit\tsettings\tИзменить")
+    assert dispatch("${q}kind\tplaylist\nwidth\t390").contains("favorite\tlike\tВ коллекцию")
     assert dispatch("op\tentityLayout\nkind\talbum\nwidth\t390").starts_with("284\t0\t96")
     assert dispatch("op\tentityLayout\nkind\tsharedList\nwidth\t320").starts_with("188\t0\t8\t72\t8\n")
+}
+
+// The visible heart and the hidden-artist control use different endpoints.
+// An album ID must never be treated as a playlist owner.
+fn entityReaction(s:Map<str,str>) -> str {
+    if !numberId(val(s,"id")) { return "" }
+    let add=yes(s,"add")
+    match val(s,"type") {
+        "artist"=>if add { "likeArtist" } else { "unlikeArtist" },
+        "muted"=>if add { "dislikeArtist" } else { "undislikeArtist" },
+        "album"=>if add { "likeAlbum" } else { "unlikeAlbum" },
+        "list"=>if !numberId(val(s,"owner")) { "" } else if add { "likeList" } else { "unlikeList" },
+        _=>"",
+    }
+}
+test "one tap applies to the correct library object" {
+    let v="op\tentityReaction\nid\t16\nadd\t1\n"
+    assert dispatch("$v\ntype\tartist")=="likeArtist"
+    assert dispatch("$v\ntype\tmuted")=="dislikeArtist"
+    assert dispatch("$v\ntype\talbum\nadd\t0")=="unlikeAlbum"
+    assert dispatch("$v\ntype\tlist")==""
+    assert dispatch("$v\ntype\tlist\nowner\t104")=="likeList"
+    assert dispatch("op\tentityReaction\ntype\talbum\nid\t../bad")==""
 }

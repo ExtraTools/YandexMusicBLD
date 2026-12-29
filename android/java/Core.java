@@ -31,7 +31,29 @@ final class Core {
     static final class Track {
         final String id,title,artist,source,cover,format,albumId,artistId;
         final int ms;
+        final long localBytes;
         private String searchable;
+        private String published;
+        private long relativeDay=Long.MIN_VALUE;
+        String episodeDate(){
+            java.time.LocalDate today=java.time.LocalDate.now();
+            if(relativeDay!=today.toEpochDay()){
+                published=episodeDay(look(5),today,java.time.ZoneId.systemDefault());
+                relativeDay=today.toEpochDay();
+            }
+            return published;
+        }
+        static String episodeDay(String raw,java.time.LocalDate today,java.time.ZoneId zone){
+            if(raw==null||raw.length()<10||raw.length()>40)return "";
+            try{
+                java.time.LocalDate date=raw.length()==10?java.time.LocalDate.parse(raw):
+                    java.time.OffsetDateTime.parse(raw).atZoneSameInstant(zone).toLocalDate();
+                if(date.equals(today))return "Сегодня";
+                if(date.equals(today.minusDays(1)))return "Вчера";
+                return date.format(java.time.format.DateTimeFormatter.ofPattern(
+                    date.getYear()==today.getYear()?"d MMMM":"d MMMM uuuu 'г.'",Locale.forLanguageTag("ru")));
+            }catch(java.time.DateTimeException bad){return "";}
+        }
         static String normalize(String text){
             return text.trim().toLowerCase(Locale.ROOT).replace('ё','е');
         }
@@ -78,6 +100,11 @@ final class Core {
         }
         Track(String id,String t,String a,String src,String c,String f,int d,String album,String artistKey,String type,String batch,int rank,int warning,String style){
             this.style=style;
+            long fileLength=0;
+            if(src.startsWith("content:")&&style.startsWith("||||")){
+                try{fileLength=Long.parseLong(look(4));}catch(NumberFormatException ignored){}
+            }
+            this.localBytes=Math.max(0,fileLength);
             this.queueRank=rank;
             boolean legacy=warning<0&&src.startsWith("ym:")&&t.endsWith(OLD_TAG);
             this.explicit=warning==1||legacy;
@@ -85,6 +112,10 @@ final class Core {
             this.type=type;this.batch=batch;
             this.albumId=album;this.artistId=artistKey;
             this.id=id; title=clean(t); artist=clean(a); source=src; cover=c;format=f;ms=d;
+        }
+        static Track document(String uri,String title,String artist,String label,int duration,long bytes){
+            // Preserve the on-disk row layout and read older document entries unchanged.
+            return new Track(uri,title,artist,uri,"",label,duration,"","","","",-1,0,bytes>0?"||||"+bytes:"");
         }
         boolean local(){return source.startsWith("content:");}
         boolean sameSong(Track t){
@@ -179,9 +210,8 @@ final class Core {
         queue.add(next?index+1:queue.size(),new Track(t.json()));
         saveQueue();
     }
-    static void removeQueued(Track t){
-        int at=queue.indexOf(t);
-        if(at<0||at==index)return;
+    static void removeQueued(Track t,int at){
+        if(at<0||at==index||at>=queue.size()||queue.get(at)!=t)return;
         queue.remove(at);if(at<index)index--;
         saveQueue();
     }
@@ -223,6 +253,9 @@ final class Core {
         selectOrdered(items,pos,radio,seek,source,false);
     }
     static void selectOrdered(List<Track> items,int pos,boolean radio,int seek,String source,boolean ordered){
+        selectQueue(items,pos,radio,seek,source,ordered,true);
+    }
+    static void selectQueue(List<Track> items,int pos,boolean radio,int seek,String source,boolean ordered,boolean autoplay){
         if(pos<0||pos>=items.size())return;
         boolean shuffle=!ordered&&!radio&&!source.equals("keep")&&on("shuffle")&&items.size()>1;
         List<Track> snapshot=shuffle?QueueOrder.permute(items,pos):new ArrayList<>(items);
@@ -232,6 +265,19 @@ final class Core {
         SharedPreferences.Editor state=prefs.edit();
         if(!"keep".equals(source))state.putString("origin",source);
         state.putString("index",String.valueOf(pos)).putString("elapsed",Integer.toString(Math.max(0,seek))).putString("wave",radio?"1":"0").apply();
+        if(autoplay)send("start");
+    }
+    // Do not reshuffle, rebuild the queue or replace the source when tapping
+    // a specific occurrence of a song (there may be duplicate IDs).
+    static void jumpTo(int at){
+        if(at<0||at>=queue.size())return;
+        if(index==at&&Playback.self!=null&&Playback.self.ready()){
+            Playback.seek(0);
+            if(!Playback.playing())send("toggle");
+            return;
+        }
+        Playback.discardSeek();index=at;playRevision++;
+        prefs.edit().putString("index",Integer.toString(index)).putString("elapsed","0").apply();
         send("start");
     }
     static void send(String action){

@@ -87,7 +87,7 @@ final class MixPanel {
         win.setGravity(wide?Gravity.CENTER:Gravity.BOTTOM);
         WindowManager.LayoutParams layout=win.getAttributes();layout.y=wide?0:dp(14);win.setAttributes(layout);
         show("show",0);
-        dialog.show();
+        RsPanel.motion(dialog.getWindow());dialog.show();
         win.setLayout(dp(Math.min(wide?710:418,Math.max(220,width-24))),W);
     }
     private static void fit(TextView item,int min,int max){

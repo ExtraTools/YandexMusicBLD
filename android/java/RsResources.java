@@ -57,14 +57,18 @@ final class RsResources {
         symbol(r,"search","ic_search_24");symbol(r,"play","ic_play_32");
         symbol(r,"pause","ic_pause_32");symbol(r,"like","ic_like_unactive_24");
         symbol(r,"liked","ic_like_active_24");symbol(r,"burst","ic_android_my_wibe");
-        symbol(r,"concert","ic_android_concerts_light_theme_default");
+        symbol(r,"landing","ic_landing_default");symbol(r,"concert","ic_android_concerts_light_theme_default");
         symbol(r,"collection","ic_android_my_music_test_default");symbol(r,"collapse","ic_arrow_mid_down_24");
         symbol(r,"queue","ui_kit_ic_list_24");symbol(r,"share","ic_share_new_24");
+        symbol(r,"playlist","ic_playlist_24");
         symbol(r,"menu","ic_more_24");symbol(r,"dislike","ic_dislike_24");
         symbol(r,"lyrics","ic_tracklyrics_24");symbol(r,"download","ui_kit_ic_download_24");
         symbol(r,"timer","ic_timer_24");symbol(r,"settings","ui_kit_ic_filter_24");
         symbol(r,"plus","ui_kit_ic_add_24");symbol(r,"right","ic_arrow_right_small");
         symbol(r,"check","ui_kit_ic_done_24");symbol(r,"sort","ic_sort_24");
+        symbol(r,"explicit","ui_kit_ic_explicit_16");symbol(r,"expand","ui_kit_ic_full_screen_24");
+        symbol(r,"listeners","ic_listeners_16");symbol(r,"attention","ui_kit_ic_circle_attention_outline_16");
+        symbol(r,"trailer","ic_trailer_24");symbol(r,"chart","ic_chart_crown_20");
         symbol(r,"book","ic_book_24");symbol(r,"kids","ui_kit_ic_kids_24");
         symbol(r,"podcast","ic_podcast_24");symbol(r,"clip","ic_clip_24");
         symbol(r,"bolt","ic_lightning_16");symbol(r,"album","ic_album_24");
@@ -79,17 +83,27 @@ final class RsResources {
             cached=new RsResources(resources);
         }catch(PackageManager.NameNotFoundException|RuntimeException absent){/* Optional. */}
     }
+    static boolean hasFonts(){
+        RsResources r=cached;
+        return r!=null&&r.normal!=null&&r.strong!=null;
+    }
     static Typeface type(int weight,boolean hero){
         RsResources r=cached;
-        if(r==null||Art.blood)return null;
+        if(Art.blood)return null;
+        if(r==null)return RsFonts.type(weight,hero);
         if(hero&&r.headline!=null)return r.headline;
         if(weight>=780&&r.display!=null)return r.display;
-        return weight>=640?r.strong:weight>=480?r.medium:r.normal;
+        Typeface match=weight>=640?r.strong:weight>=480?r.medium:r.normal;
+        return match!=null?match:RsFonts.type(weight,hero);
     }
     // Original RS Android glyphs. In particular the five player tools
     // use fixed paths and are independent of any installed applications.
     private static int bundled(String id){
         switch(id){
+            case "chevron":return R.drawable.rs_chevron;
+            case "toTop":return R.drawable.rs_to_top;
+            case "prevPage":return R.drawable.rs_prev_page;
+            case "landing":return R.drawable.rs_landing;
             case "album":return R.drawable.rs_album;
             case "bolt":return R.drawable.rs_bolt;
             case "book":return R.drawable.rs_book;
@@ -103,6 +117,12 @@ final class RsResources {
             case "dislike":return R.drawable.rs_dislike;
             case "download":return R.drawable.rs_download;
             case "external":return R.drawable.rs_external;
+            case "explicit":return R.drawable.rs_explicit;
+            case "expand":return R.drawable.rs_expand;
+            case "listeners":return R.drawable.rs_listeners;
+            case "attention":return R.drawable.rs_attention;
+            case "trailer":return R.drawable.rs_trailer;
+            case "chart":return R.drawable.rs_chart;
             case "kids":return R.drawable.rs_kids;
             case "like":return R.drawable.rs_like;
             case "liked":return R.drawable.rs_liked;
@@ -115,6 +135,7 @@ final class RsResources {
             case "podcast":return R.drawable.rs_podcast;
             case "prev":return R.drawable.rs_prev;
             case "profile":return R.drawable.rs_profile;
+            case "playlist":return R.drawable.rs_playlist;
             case "queue":return R.drawable.rs_queue;
             case "right":return R.drawable.rs_right;
             case "search":return R.drawable.rs_search;

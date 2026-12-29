@@ -56,7 +56,7 @@ final class SleepPanel {
             window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             window.setDimAmount(.60f);window.setGravity(Gravity.BOTTOM);
             standardLayout();
-            dialog.show();standardSize();return;
+            RsPanel.motion(dialog.getWindow());dialog.show();standardSize();return;
         }
         ScrollView scroll=new ScrollView(main);scroll.setVerticalScrollBarEnabled(false);
         LinearLayout shell=wide?main.row():main.col();
@@ -103,7 +103,7 @@ final class SleepPanel {
         win.setBackgroundDrawable(rounded(PANEL,dp(28)));win.setDimAmount(.64f);
         win.setGravity(wide?Gravity.CENTER:Gravity.BOTTOM);
         WindowManager.LayoutParams layout=win.getAttributes();layout.y=wide?0:dp(14);win.setAttributes(layout);
-        dialog.show();
+        RsPanel.motion(dialog.getWindow());dialog.show();
         win.setLayout(dp(Math.min(wide?660:398,Math.max(220,width-24))),W);
         refresh("show",0);
     }

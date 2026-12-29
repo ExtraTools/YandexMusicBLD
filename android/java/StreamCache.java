@@ -22,7 +22,7 @@ final class StreamCache extends MediaDataSource {
     static File folder(){return new File(app.getCacheDir(),"stream-"+Net.uid());}
     static long limit(){return Math.max(0,number("audioMB",256))*1000000L;}
     private static String key(Track t,String quality){
-        if(!Store.numeric(t.id))throw new IllegalArgumentException();
+        if(!Store.trackKey(t.id))throw new IllegalArgumentException();
         String q=quality.matches("lossless|high|normal|low")?quality:"normal";
         return t.id+"-"+q;
     }

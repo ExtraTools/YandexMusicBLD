@@ -29,7 +29,7 @@ public final class Smoke extends Instrumentation {
         if(cause.get()!=null)throw new AssertionError(cause.get());
     }
     private void await(String stage,BooleanSupplier criterion){
-        long end=SystemClock.uptimeMillis()+210000;
+        long end=SystemClock.uptimeMillis()+(catalogCheck?62000:210000);
         AtomicBoolean ok=new AtomicBoolean();
         do{
             ui(()->ok.set(criterion.getAsBoolean()));
@@ -72,7 +72,12 @@ public final class Smoke extends Instrumentation {
             View root=main.root;
             Bitmap bitmap=Bitmap.createBitmap(root.getWidth(),root.getHeight(),Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);root.draw(canvas);
-            if(label.startsWith("login-")&&Fixtures.holdLogin&&main.signIn!=null&&main.signIn.ready()){
+            if(main.lyricsPanel!=null&&main.lyricsPanel.isShowing()){
+                View popup=main.lyricsPanel.getWindow().getDecorView();
+                int[] base=new int[2],pt=new int[2];
+                root.getLocationOnScreen(base);popup.getLocationOnScreen(pt);
+                canvas.translate(pt[0]-base[0],pt[1]-base[1]);popup.draw(canvas);
+            }else if(label.startsWith("login-")&&Fixtures.holdLogin&&main.signIn!=null&&main.signIn.ready()){
                 View popup=main.signIn.dialog.getWindow().getDecorView();
                 int[] base=new int[2],pt=new int[2];
                 root.getLocationOnScreen(base);popup.getLocationOnScreen(pt);
@@ -486,6 +491,12 @@ public final class Smoke extends Instrumentation {
             expect(ToneControls.half(2)==value+1,"step");
             described(main.root,"Следующая частота").performClick();
             expect(main.activeBand==3,"band next");
+            if(!Art.blood){
+                View slider=((ViewGroup)graph).getChildAt(2);
+                expect(slider.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,null)
+                       &&ToneControls.half(2)==value+2,"accessible gain");
+                slider.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD,null);
+            }
             ToneControls.select(main,5);ToneControls.select(main,0);
             expect(ToneControls.half(2)==value+1&&ToneControls.half(5)==0,"custom EQ retained");
             ToneControls.select(main,6);
@@ -583,7 +594,20 @@ public final class Smoke extends Instrumentation {
                 main.onBackPressed();main.act("navigation");
             });
             shot("navigation");
-            ui(()->{main.onBackPressed();put("equalizer","1");main.act("equalizer");ToneControls.select(main,1);});
+            ui(()->{
+                main.onBackPressed();
+                main.act("updates");main.act("releaseSettings");
+                expect(contains(main.body,"Открыть патч")&&contains(main.body,"Открыть APK"),"update file choices");
+                expect(!Updates.expectedFile(Updates.PICK_APK,0x594d5031)&&!Updates.expectedFile(Updates.PICK_PATCH,0x504b0304),"do not mix patch and APK");
+                expect(Updates.expectedFile(Updates.PICK_PATCH,0x594d5031)&&Updates.expectedFile(Updates.PICK_APK,0x504b0304),"recognize both packages");
+                expect(!Updates.expectedFile(Updates.PICK_ANY,0x12345678),"reject unrelated inputs");
+                main.act("releaseMore");expect(contains(main.body,"Упрощённая установка"),"advanced options");
+                main.onBackPressed();main.onBackPressed();main.onBackPressed();
+                put("equalizer","0");main.act("equalizer");
+                ViewGroup graph=main.body.findViewWithTag("eq-plot");
+                expect(graph!=null&&graph.getChildCount()==10&&!graph.getChildAt(4).isEnabled(),"inactive bands");
+                main.act("toggle:equalizer");ToneControls.select(main,1);
+            });
             curveEditor();
             shot("equalizer");
             ui(()->main.act("eqPick"));
@@ -621,8 +645,19 @@ public final class Smoke extends Instrumentation {
     private void searchResults(){
         ui(()->{main.switchTab("home");put("tabs","");main.act("search");});
         await("explore-search",()->contains(main.root,"Сейчас слушают"));
-        await("trending-query",()->contains(main.body,"Море волн"));
-        ui(()->main.search.setText("Зеркала"));
+        await("trending-query",()->{
+            View suggestions=main.list==null?null:main.list.findViewWithTag("search-suggestions");
+            return suggestions!=null&&suggestions.isShown()&&contains(suggestions,"Море волн");
+        });
+        ui(()->{
+            expect(described(main.root,"Тренды")!=null,"search tabs");
+            described(main.root,"Тренды").performClick();
+        });
+        await("inline-tab",()->main.page.equals("search")&&described(main.root,"Тренды. Выбрано")!=null&&contains(main.root,"Сейчас слушают"));
+        ui(()->{
+            described(main.root,"Музыка").performClick();
+            main.search.setText("Зеркала");
+        });
         await("track-search",()->main.matches.size()==2&&main.searchPanel.pages==2);
         ui(()->{
             expect(main.searchPanel.sections.contains("Выпуски")&&main.searchPanel.sections.contains("Плейлисты")
@@ -640,7 +675,11 @@ public final class Smoke extends Instrumentation {
                 &&clip.height()>=row.getHeight()-1&&row.getTop()<=Art.dp(56);
         });
         shot("cloud-search");
-        ui(()->main.searchPanel.request(1));
+        ui(()->{
+            View intro=main.list.findViewWithTag("search-suggestions");
+            expect(intro==null||!intro.isShown(),"suggestions scrolled off results");
+            main.searchPanel.request(1);
+        });
         await("more-search",()->main.matches.size()==4&&main.searchPanel.next==2);
         int count=Collections.frequency(Fixtures.events,"/search");
         ui(()->{main.search.setText("https://music.yandex.ru/artist/91");main.searchRequest.run();});
@@ -650,6 +689,7 @@ public final class Smoke extends Instrumentation {
             described(main.root,"Очистить поиск").performClick();
             expect(main.query.isEmpty()&&main.searchPanel.sections.isEmpty(),"clear all search sections");
             main.hideKeyboard();
+            expect(!main.search.hasFocus()&&!main.search.isCursorVisible(),"no cursor after search closes");
         });
         ui(()->main.onBackPressed());
     }
@@ -675,6 +715,13 @@ public final class Smoke extends Instrumentation {
         }
         String before=String.join(",",likes);
         expect(before.equals("4,1,6,3,5,2"),"initial likes order");
+        String opaque=Fixtures.opaque;
+        expect(Store.trackKey(opaque)&&!Store.numeric(opaque)&&!Store.trackKey("i-file")&&
+            !Store.trackKey("bad/../path123456789"),"track-only key grammar");
+        List<Track> privateSong=Likes.resolve(opaque),survivor=Likes.resolve("2,"+opaque);
+        expect(privateSong.size()==1&&privateSong.get(0).id.equals(opaque),"opaque track model");
+        expect(survivor.size()==1&&survivor.get(0).id.equals("2"),"mixed batch fallback");
+        note("private-track-reference");
         Fixtures.customLikes="{\"result\":{\"library\":{\"tracks\":[{\"id\":\"1:33\"},{\"track\":{\"id\":4}},null,{\"id\":\"i-file\"},2]}}}";
         int requests=Collections.frequency(Fixtures.events,"/tracks");
         ui(main::syncLikes);
@@ -704,6 +751,231 @@ public final class Smoke extends Instrumentation {
         expect(!device.getJSONObject("capabilities").getBoolean("can_be_remote_controller")&&device.getJSONObject("volume_info").getDouble("volume")==0,"read-only session");
         note("device-read-only");
     }
+    // Real Android views, isolated account, duplicate song, no audio output required.
+    private void devicesCheck(){
+        String body="{\"active_device_id_optional\":\"desktop-1\",\"devices\":["+
+            "{\"info\":{\"device_id\":\"desktop-1\",\"title\":\"Студия\",\"type\":\"WEB_DESKTOP\"}},"+
+            "{\"info\":{\"device_id\":\"head-unit\",\"title\":\"Магнитола\",\"type\":\"ANDROID\"}},"+
+            "{\"is_offline\":true,\"info\":{\"device_id\":\"hidden\",\"title\":\"Недоступно\"}}]}";
+        RsDevices[] panel=new RsDevices[1];
+        ui(()->{
+            main.devices=new Devices(main);
+            Devices.State state=main.devices.parse(body);
+            expect(state.remote()&&state.options.size()==2,"reachable devices");
+            panel[0]=new RsDevices(main,main.devices);
+            panel[0].show(false);panel[0].ready(state);
+        });
+        String local="Этот телефон. Перенести воспроизведение",pc="Студия. Компьютер";
+        await("passive-device-selector",()->main.options!=null&&main.options.isShowing()&&
+            described(main.options.getWindow().getDecorView(),local)!=null&&
+            described(main.options.getWindow().getDecorView(),pc).isSelected()&&
+            !main.options.getWindow().getDecorView().isLayoutRequested());
+        shot("focus-devices");
+        ui(()->{
+            View popup=main.options.getWindow().getDecorView();
+            expect(!described(popup,local).isSelected()&&!contains(popup,"Недоступно"),"wrong device");
+            panel[0].ready(null);
+            expect(contains(popup,"Не удалось получить список устройств. Повторить"),"retry not offered");
+            panel[0].ready(new Devices.State());
+            expect(described(popup,"Этот телефон. Текущее устройство").isSelected(),"local selection");
+            main.options.dismiss();panel[0].ready(main.devices.parse(body));
+        });
+        await("device-dismiss",()->main.options==null);
+        note("device-stale-reply");
+    }
+    private void pullPlayer(int peak,int release,boolean cancel){
+        ui(()->{
+            int[] p=new int[2];main.header.getLocationInWindow(p);
+            float x=p[0]+main.header.getWidth()/2f,y=p[1]+main.header.getHeight()/2f;
+            long time=SystemClock.uptimeMillis();
+            int[] travel={0,peak,release};
+            for(int i=0;i<3;i++){
+                int kind=i==0?MotionEvent.ACTION_DOWN:i==1?MotionEvent.ACTION_MOVE:
+                    cancel?MotionEvent.ACTION_CANCEL:MotionEvent.ACTION_UP;
+                MotionEvent e=MotionEvent.obtain(time,time+i*40,kind,x,y+Art.dp(travel[i]),0);
+                try{main.dispatchTouchEvent(e);}finally{e.recycle();}
+            }
+        });
+    }
+    private void focusCheck(){
+        ui(()->{
+            put("theme","dark");put("amoled","0");put("offline","0");put("family","0");
+            put("resume","1");put("elapsed","14000");put("plainLyrics","0");put("motion","0");
+            Track song=library.lookup("2");
+            queue.clear();queue.add(song);queue.add(library.lookup("3"));queue.add(song);index=0;
+            main.switchTab("home");
+            main.menu(song);
+        });
+        await("focus-list-options",()->main.options!=null&&main.options.isShowing()&&
+            described(main.options.getWindow().getDecorView(),"Слушать следующим")!=null&&
+            described(main.options.getWindow().getDecorView(),"Скачать")!=null&&
+            described(main.options.getWindow().getDecorView(),"Трейлер альбома")==null);
+        ui(()->main.options.dismiss());
+        await("focus-list-closed",()->main.options==null);
+        ui(()->main.act("player"));
+        await("focus-player",()->main.page.equals("player")&&described(main.header,"Очередь")!=null);
+        await("player-layout",()->main.header.getWidth()>0&&main.root.getTranslationY()==0);
+        pullPlayer(146,24,false);
+        await("player-pull-reversed",()->main.page.equals("player")&&main.root.getTranslationY()==0);
+        pullPlayer(155,155,true);
+        await("player-pull-cancelled",()->main.page.equals("player")&&main.root.getTranslationY()==0);
+        pullPlayer(97,97,false);
+        await("player-pull-short",()->main.page.equals("player")&&main.root.getTranslationY()==0);
+        pullPlayer(145,145,false);
+        await("player-pull-close",()->main.page.equals("home")&&index==0);
+        ui(()->main.switchTab("likes"));
+        await("list-before-pull",()->main.list!=null&&main.list.getChildCount()>1);
+        ui(()->main.act("player"));
+        await("list-player-layout",()->main.header.getWidth()>0&&main.root.getTranslationY()==0);
+        pullPlayer(155,155,false);
+        await("player-pull-to-list",()->main.page.equals("likes")&&main.list!=null&&main.list.getChildCount()>1&&index==0);
+        ui(()->{main.switchTab("home");main.act("player");});
+        await("player-reopen",()->main.page.equals("player")&&main.root.getTranslationY()==0);
+        devicesCheck();
+        ui(()->described(main.header,"Очередь").performClick());
+        await("focus-queued",()->main.immersiveQueue()&&main.visible.size()==2&&
+            described(main.header,"Свернуть очередь")!=null&&contains(main.body,"Сейчас играет"));
+        shot("focus-queue");
+        ui(()->{
+            expect(main.visible.get(0)==queue.get(1)&&main.visible.get(1)==current()&&index==0,"queue duplicate identity");
+            expect(main.visible.get(0)!=current(),"now playing is before the upcoming window");
+            main.onBackPressed();
+        });
+        await("focus-back",()->main.page.equals("player")&&described(main.body,"Текст песни")!=null);
+        ui(()->described(main.body,"Текст песни").performClick());
+        await("focus-words",()->main.words.onCover()&&contains(main.body,"Глава 2")&&
+            described(main.body,"Развернуть текст песни")!=null);
+        shot("focus-inline");
+        ui(()->described(main.body,"Развернуть текст песни").performClick());
+        await("focus-expand",()->main.lyricsPanel!=null&&main.lyricsPanel.isShowing()&&
+            main.lyricsPanel.getWindow().getDecorView().getWidth()>1&&
+            contains(main.lyricsPanel.getWindow().getDecorView(),"Глава 2"));
+        shot("focus-full");
+        Application app=main.getApplication();Observer observer=new Observer();
+        app.registerActivityLifecycleCallbacks(observer);
+        try{
+            recreate(observer,"focus-landscape",()->main.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            await("focus-reopen",()->main.lyricsPanel!=null&&main.lyricsPanel.isShowing()&&main.words.onCover());
+            ui(()->main.lyricsPanel.dismiss());
+            await("focus-wide-inline",()->main.lyricsPanel==null&&main.words.onCover()&&contains(main.body,"Глава 2"));
+            recreate(observer,"focus-portrait",()->main.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+        }finally{app.unregisterActivityLifecycleCallbacks(observer);}
+        await("focus-collapse",()->main.lyricsPanel==null&&main.words.onCover()&&described(main.body,"Показать обложку")!=null);
+        ui(()->described(main.body,"Показать обложку").performClick());
+        await("focus-cover",()->main.albumArt!=null&&!main.words.onCover()&&!main.root.isLayoutRequested());
+        ui(()->main.scroll.scrollTo(0,99999));
+        await("focus-more",()->contains(main.body,"Похожие треки")&&
+                described(main.body,"Исполнитель · Контуры")!=null&&described(main.body,"Добавить в Ночь")!=null);
+        ui(()->main.scroll.scrollTo(0,99999));
+        await("focus-sticky",()->described(main.root,"Вернуться к плееру.")!=null);
+        shot("focus-related");
+        ui(()->described(main.root,"Вернуться к плееру.").performClick());
+        await("focus-top",()->main.scroll.getScrollY()==0);
+        AtomicInteger confirmed=new AtomicInteger();
+        ui(()->{
+            main.options=new RsPrompt(main).setTitle("Добавить в плейлист")
+                .setMessage("Море волн  ·  Контуры")
+                .setPositiveButton("Добавить",(dialog,id)->confirmed.incrementAndGet())
+                .setNegativeButton("Отмена",null).show();
+        });
+        await("focus-dialog",()->main.options.isShowing()&&main.options.findViewById(android.R.id.button1)!=null&&
+            main.options.findViewById(android.R.id.button1).getWidth()>1);
+        shot("focus-prompt");
+        ui(()->main.options.findViewById(android.R.id.button1).performClick());
+        await("focus-confirm",()->!main.options.isShowing()&&confirmed.get()==1);
+        ui(()->{
+            main.options=null;
+            Dialog other=new RsPrompt(main).setTitle("Удалить загрузку?")
+                .setPositiveButton("Удалить",(dialog,id)->confirmed.incrementAndGet())
+                .setNegativeButton("Отмена",null).show();
+            other.cancel();
+        });
+        expect(confirmed.get()==1,"cancellation cannot confirm");
+        note("focus-cancel");
+        spokenChecks();
+    }
+    private void spokenChecks(){
+        java.time.LocalDate date=java.time.LocalDate.of(2026,1,1);
+        java.time.ZoneId zone=java.time.ZoneId.of("Europe/Moscow");
+        expect(Track.episodeDay("2025-12-31T23:10:22Z",date,zone).equals("Сегодня"),"timezone on episode date");
+        expect(Track.episodeDay("2025-12-31",date,zone).equals("Вчера"),"yesterday across years");
+        expect(Track.episodeDay("2025-01-40",date,zone).isEmpty(),"invalid episode date");
+        ui(()->main.browse.listing("album","209","","Подкаст"));
+        await("podcast-tracks",()->main.entityHero!=null&&main.list!=null&&described(main.body,"2 выпуска")!=null);
+        ui(()->{
+            expect(main.visible.size()==2&&main.visible.get(0).episodeDate().contains("2023"),"podcast published");
+            expect(main.visible.get(1).episodeDate().isEmpty(),"malformed podcast date");
+            described(main.body,"О подкасте").performClick();
+        });
+        await("podcast-credits",()->main.list==null&&main.browse.record.showAbout&&contains(main.body,main.browse.record.about())&&main.browse.record.about().contains("Издатели: Студия, Орбита"));
+        ui(()->{
+            String text=main.browse.record.about();
+            expect(text.contains("Космос и его звуки.")&&text.contains("18+")&&!text.contains("<b>"),"podcast text");
+            expect(main.body.findViewWithTag("series-about").isSelected(),"spoken tab selection");
+            described(main.body,"2 выпуска").performClick();
+        });
+        await("podcast-return",()->main.list!=null&&main.visible.size()==2&&!main.browse.record.showAbout);
+    }
+    private void deviceCheck(){
+        // Same titles are not proof that two files have the same recording.
+        // external and external_primary aliases reference a single physical file.
+        ui(()->{
+            put("theme","dark");put("amoled","0");put("motion","0");
+            put("offline","1");put("sort.saved","0");
+            String prefix="content://media/external/audio/media/";
+            Track a=Track.document(prefix+"72","Лёд","ATLAS","FLAC",94000,3*1048576);
+            Track b=Track.document(prefix+"73","Ночная дорога","Белая ночь","AAC",113000,4*1048576);
+            Track c=Track.document(prefix+"74","Лёд","ATLAS","FLAC",137000,5*1048576);
+            Track alias=Track.document(prefix.replace("external","external_primary")+"72","Лёд","ATLAS","FLAC",94000,3*1048576);
+            expect(new Track(c.json()).localBytes==5*1048576,"size stored");
+            ArrayList<Track> data=new ArrayList<>(Arrays.asList(b,c,a,alias));
+            Offline.Totals total=Offline.deviceRows(data);
+            expect(data.size()==3&&total.bytes==12*1048576L&&total.copies==0,"distinct files and aliases");
+            library.clear();library.addAll(data);
+            main.savedOnly=true;main.switchTab("likes");
+        });
+        String hint="Поиск по скачанным";
+        await("device-input",()->main.list!=null&&described(main.body,hint)!=null&&main.visible.size()==3);
+        ui(()->{
+            expect(main.visible.get(0).artist.equals("ATLAS")&&main.visible.get(2).artist.equals("Белая ночь"),"device sort");
+            expect(main.list.getHeaderViewsCount()==0,"saved controls stay mounted");
+        });
+        shot("device-all");
+        AtomicReference<android.widget.EditText> input=new AtomicReference<>();
+        ui(()->{
+            android.widget.EditText field=(android.widget.EditText)described(main.body,hint);
+            input.set(field);field.requestFocus();field.setText("лЕд");field.setSelection(2);
+            main.changed();
+            expect(main.visible.size()==2&&main.visible.get(1).artist.equals("ATLAS"),"ё and е filter");
+            expect(described(main.body,hint)==field&&field.getSelectionStart()==2,"retain text and selection");
+            field.setText("Несуществующее");
+        });
+        await("device-empty",()->main.visible.isEmpty()&&contains(main.list,"Ничего не найдено"));
+        shot("device-zero");
+        ui(()->{
+            described(main.body,"Очистить поиск").performClick();
+            expect(main.visible.size()==3&&input.get().length()==0,"clear");
+            input.get().setText("ночь дорога");main.rsSaved.hide();
+        });
+        await("device-combined",()->main.visible.size()==1&&main.visible.get(0).artist.equals("Белая ночь"));
+        shot("device-result");
+        Application app=main.getApplication();Observer observer=new Observer();
+        app.registerActivityLifecycleCallbacks(observer);
+        try{
+            recreate(observer,"device-landscape",()->main.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            await("device-wide",()->main.savedOnly&&main.visible.size()==1&&described(main.body,hint)!=null&&
+                "ночь дорога".equals(((android.widget.EditText)described(main.body,hint)).getText().toString()));
+            shot("device-wide");
+            ui(()->described(main.body,"Очистить поиск").performClick());
+            recreate(observer,"device-portrait",()->main.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+            await("device-clear-portrait",()->main.visible.size()==3&&main.list!=null);
+        }finally{app.unregisterActivityLifecycleCallbacks(observer);}
+        ui(()->{
+            library.clear();main.changed();
+            expect(main.visible.isEmpty()&&described(main.body,hint)!=null,"empty library keeps scan and search");
+        });
+        note("device-empty-library");
+    }
     private void cloud()throws Exception{
         expect(main.checkSelfPermission("android.permission.INTERNET")!=0,"fixture must not have Internet access");
         expect(News.allowed("<p>Волна <b>тут</b></p>"),"news formatting");
@@ -729,7 +1001,23 @@ public final class Smoke extends Instrumentation {
         await("six-likes",()->likes.size()==6&&library.size()==6&&!Likes.updating());
         ui(()->expect(library.lookup("2")!=null&&library.deviceCount()==0,"remote lookup"));
         expect(library.lookup("3").explicit&&!library.lookup("3").title.contains("🅴"),"mapped warning");
+        Track warning=library.lookup("3");
+        List<Track> policy=Arrays.asList(library.lookup("1"),warning,warning,library.lookup("2"));
+        expect(QueueOrder.playable(policy,1,1,false,true,false)==3&&QueueOrder.playable(policy,2,-1,false,true,false)==0,
+            "skip a run of flagged tracks in both directions");
+        expect(QueueOrder.playable(policy,4,1,true,true,false)==0&&QueueOrder.playable(policy,-1,-1,true,true,false)==3,
+            "repeat filter wraps at the correct edge");
+        expect(QueueOrder.playable(Arrays.asList(warning,warning),1,1,true,true,false)==-1&&
+            QueueOrder.playable(policy,1,1,false,false,false)==1&&policy.size()==4,
+            "an all-filtered queue stops and disabling the filter restores the previous order");
+        note("explicit-queue-policy");
         note("indexed-library");
+        if(actionCheck){actionChecks();return;}
+        if(catalogCheck){catalogueChecks();return;}
+        if(newsCheck){newsChecks();return;}
+        if(deviceCheck){deviceCheck();return;}
+        if(focus){focusCheck();return;}
+        if(parity){compareMobileRs();return;}
         if(libraryCheck){accountRegression();return;}
         if(searchOnly){
             ui(()->main.switchTab("likes"));
@@ -785,9 +1073,11 @@ public final class Smoke extends Instrumentation {
         await("prepared-first",FirstWave::primed);
         ui(()->{
             expect(!Playback.playing()&&current()==null,"preparing never starts playback");
+            expect(FirstWave.preview()!=null&&"2".equals(FirstWave.preview().id)&&!FirstWave.loading(),"wave preview mirrors prepared first track");
             main.wave("");
         });
         await("wave-filter-and-stream",()->current()!=null&&current().id.equals("2")&&Playback.playing()&&Playback.elapsed()>0);
+        expect(FirstWave.preview()==null,"selection consumes wave preview");
         expect(Collections.frequency(Fixtures.events,"/rotor/session/new")==1,"one wave request");
         expect(Collections.frequency(Fixtures.events,"/get-file-info")==1,"one source request");
         note("shared-first-request");
@@ -816,7 +1106,8 @@ public final class Smoke extends Instrumentation {
         await("paused-measurement-kept",()->Playback.self==null&&Playback.formatFor(current()).contains("44,1 кГц")&&Playback.signal(current(),true).contains("Без потерь"));
         ui(()->main.menu(current()));
         await("track-actions",()->main.options!=null&&main.options.isShowing()&&!main.options.getWindow().getDecorView().isLayoutRequested()&&
-            described(main.options.getWindow().getDecorView(),"Слушать следующим")!=null&&
+            described(main.options.getWindow().getDecorView(),"Слушать следующим")==null&&
+            (current().albumId.isEmpty()||described(main.options.getWindow().getDecorView(),"Трейлер альбома")!=null)&&
             described(main.options.getWindow().getDecorView(),"Скачать")!=null);
         shot("track-menu");
         ui(()->main.options.dismiss());
@@ -829,12 +1120,12 @@ public final class Smoke extends Instrumentation {
         });
         await("signal-measured",()->main.signalPanel!=null&&main.signalPanel.dialog.isShowing()&&
             !signalDecor().isLayoutRequested()&&signalDecor().getWidth()>80&&contains(signalDecor(),"44,1 кГц")&&
-            includes(signalDecor(),"Стерео")&&contains(signalDecor(),"Без потерь")&&contains(signalDecor(),"Из сети")&&
+            includes(signalDecor(),"Стерео")&&described(signalDecor(),"Без потерь.")!=null&&contains(signalDecor(),"Из сети")&&
             contains(signalDecor(),"Предпочитаемое качество")&&contains(signalDecor(),"Превосходное"));
         shot("cloud-signal");
         ui(()->described(signalDecor(),"Оптимальное").performClick());
         await("signal-choice-keeps-source",()->"normal".equals(get("quality"))&&contains(signalDecor(),"FLAC")&&
-            contains(signalDecor(),"Без потерь")&&described(signalDecor(),"Оптимальное").isSelected());
+            described(signalDecor(),"Без потерь.")!=null&&described(signalDecor(),"Оптимальное").isSelected());
         ui(()->described(signalDecor(),"Превосходное").performClick());
         await("signal-restore",()->"lossless".equals(get("quality"))&&described(signalDecor(),"Превосходное").isSelected());
         ui(()->described(signalDecor(),"Закрыть").performClick());
@@ -850,7 +1141,10 @@ public final class Smoke extends Instrumentation {
             contains(main.lyricsPanel.getWindow().getDecorView(),"Глава 2"));
         ui(()->{
             View line=find(main.lyricsPanel.getWindow().getDecorView(),"Глава 2");
-            ((android.widget.ListView)line.getParent()).performItemClick(line,1,1);
+            android.widget.ListView lyrics=(android.widget.ListView)line.getParent();
+            int position=lyrics.getPositionForView(line);
+            expect(position==lyrics.getHeaderViewsCount()+1,"lyric row index");
+            lyrics.performItemClick(line,position,lyrics.getItemIdAtPosition(position));
         });
         await("lyrics-stage-paused-seek",()->Playback.self==null&&!Playback.playing()&&Playback.elapsed()==14000);
         ui(()->main.act("play"));
@@ -891,9 +1185,9 @@ public final class Smoke extends Instrumentation {
         await("save-choices",()->main.options!=null&&main.options.isShowing()&&!main.options.getWindow().getDecorView().isLayoutRequested());
         ui(()->{
             View root=main.options.getWindow().getDecorView();
-            expect(contains(root,"Скачать трек"),"deduplicated");
-            described(root,"MP3 до 192").performClick();
-            expect(described(root,"MP3 до 192").isSelected()&&Transfers.left()==0,"no implicit enqueue");
+            expect(contains(root,"Качество загрузок")&&contains(root,"1 трек · примерный размер"),"deduplicated");
+            described(root,"Оптимальное").performClick();
+            expect(described(root,"Оптимальное").isSelected()&&Transfers.left()==0,"no implicit enqueue");
             main.options.cancel();
         });
         await("save-dismiss",()->main.options==null&&Transfers.left()==0);
@@ -902,7 +1196,7 @@ public final class Smoke extends Instrumentation {
         shot("save-sheet");
         ui(()->{
             View root=main.options.getWindow().getDecorView();
-            expect(described(root,"FLAC").isSelected(),"cancel restored quality");
+            expect(described(root,"Без потерь").isSelected(),"cancel restored quality");
             described(root,"В очередь").performClick();
         });
         await("save-confirmed",()->Transfers.left()==1&&main.options==null);
@@ -911,17 +1205,22 @@ public final class Smoke extends Instrumentation {
         await("wait-network",()->Transfers.left()==1&&Transfers.status.equals("Ждём сеть"));
         ui(()->{Fixtures.network=1;Transfers.policyChanged();});
         await("wait-wifi",()->Transfers.left()==1&&Transfers.status.equals("Ждём Wi-Fi"));
-        ui(()->Transfers.order("pause"));
+        ui(()->main.go("settings"));
+        await("settings-active-transfer",()->main.page.equals("settings")&&described(main.root,"Приостановить скачивание")!=null&&
+            described(main.root,"Отменить скачивание")!=null);
+        ui(()->described(main.root,"Приостановить скачивание").performClick());
         await("download-manual-pause",()->Transfers.self==null&&Transfers.left()==1&&Transfers.status.equals("На паузе"));
+        await("settings-paused-transfer",()->described(main.root,"Продолжить скачивание")!=null);
         ui(()->{
             Track more=pl.tracks.get(2);
             Transfers.enqueue(Collections.singletonList(more),"lossless","likes");
             expect(Transfers.self==null&&Transfers.left()==2&&Transfers.pending(more)&&Transfers.status.equals("На паузе"),"auto-like respects pause");
             expect(Transfers.remove(more,false)&&Transfers.left()==1&&Transfers.pending(sample),"cancel second item");
-            Transfers.order("resume");
+            described(main.root,"Продолжить скачивание").performClick();
         });
         await("download-user-resume",()->Transfers.left()==1&&Transfers.status.equals("Ждём Wi-Fi"));
         ui(()->{
+            main.onBackPressed();
             put("musicCache","0");Fixtures.streamError=451;
             Fixtures.network=2;Transfers.policyChanged();
         });
@@ -942,9 +1241,13 @@ public final class Smoke extends Instrumentation {
         ui(()->main.listing("artist","105","Север"));
         await("artist-open",()->main.browse.entity.equals("artist")&&main.visible.size()==3);
         await("artist-release",()->main.browse.hasArtist()&&main.browse.artist.profile.sub.contains("за месяц")
-            &&main.browse.artist.blocks.get(2).items.size()==3
+            &&main.browse.artist.blocks.stream().anyMatch(group->group.uri.equals("artistPopular")&&group.items.size()==3)
             &&described(main.root,"Новый релиз, Чистый свет")!=null);
         shot("cloud-artist");
+        ui(()->main.catalog.biography());
+        await("artist-biography",()->main.page.equals("browse")&&contains(main.header,"Об исполнителе")&&contains(main.body,"Группа из Перми"));
+        ui(()->main.onBackPressed());
+        await("artist-from-biography",()->main.page.equals("listing")&&main.browse.hasArtist()&&described(main.root,"Все треки исполнителя")!=null);
         ui(()->described(main.root,"Все треки исполнителя").performClick());
         await("artist-entire-list",()->main.browse.entity.equals("artist")&&!main.browse.hasArtist()&&main.visible.size()==3);
         ui(()->main.onBackPressed());
@@ -985,9 +1288,16 @@ public final class Smoke extends Instrumentation {
         });
         await("recovered-section",()->contains(main.body,"Для тебя"));
         expect(Collections.frequency(Fixtures.events,"/landing-blocks/fixture-0")==1,"do not download successful shelves twice");
+        ui(()->{
+            expect(contains(main.header,"Что послушать"),"overview title");
+            View a=described(main.body,"Тренды"),b=described(main.body,"Подкасты");
+            expect(a!=null&&b!=null&&a.getParent()==b.getParent()&&b.getLeft()>a.getLeft(),"one shortcut strip");
+        });
         shot("cloud-overview");
         ui(()->main.navigation.open("concerts","Концерты"));
-        await("concerts",()->contains(main.body,"Концерты для тебя"));
+        await("concerts",()->contains(main.header,"Концерты рядом")&&contains(main.body,"Концерты для вас")&&
+            contains(main.body,"Казань")&&contains(main.body,"янв")&&contains(main.body,"сб"));
+        expect(RsShelves.date("bad")==null&&RsShelves.date("2025-02-29")==null,"invalid concert dates");
         searchResults();
         String sealed=get("access");
         String activeId=current().id;
@@ -1191,11 +1501,21 @@ public final class Smoke extends Instrumentation {
         ui(()->{main.act("quality:high");main.act("downloadQuality");});
         await("quality-choices",()->main.options!=null&&main.options.isShowing()&&!main.options.getWindow().getDecorView().isLayoutRequested());
         shot("download-quality");
-        ui(()->described(main.options.getWindow().getDecorView(),"Экономичное").performClick());
+        ui(()->{
+            View panel=main.options.getWindow().getDecorView();
+            String pref=get("downloadQuality");
+            described(panel,"Экономичное").performClick();
+            expect(pref.equals(get("downloadQuality"))&&main.options.isShowing(),"profile choice stays draft");
+            described(panel,"Сохранить").performClick();
+        });
         await("separate-qualities",()->main.options==null&&get("downloadQuality").equals("low")&&get("quality").equals("high"));
         ui(()->{main.act("quality:lossless");main.act("downloadQuality");});
         await("reopen-quality",()->main.options!=null&&main.options.isShowing());
-        ui(()->described(main.options.getWindow().getDecorView(),"Как при прослушивании").performClick());
+        ui(()->{
+            View panel=main.options.getWindow().getDecorView();
+            described(panel,"Как при прослушивании").performClick();
+            described(panel,"Сохранить").performClick();
+        });
         await("inherited-quality",()->main.options==null&&get("downloadQuality").isEmpty()&&Transfers.preferredQuality().equals("lossless"));
         ui(()->main.switchTab("home"));
     }
@@ -1270,6 +1590,236 @@ public final class Smoke extends Instrumentation {
         await("timer-track",()->main.sleep==null&&Playback.sleepEnd&&Playback.sleepAt==0);
         ui(()->{Playback.timer(0);put("timerChoice","30");});
     }
+    private View newsView(String tag){
+        Dialog d=main.news.dialog();
+        return d==null?null:d.getWindow().getDecorView().findViewWithTag(tag);
+    }
+    private boolean sheetText(String title){
+        return main.options!=null&&main.options.isShowing()&&contains(main.options.getWindow().getDecorView(),title);
+    }
+    private void actionChecks(){
+        ui(()->{
+            put("theme","dark");put("amoled","0");put("offline","0");put("motion","0");put("listSort","0");
+            TrackSheet.about(main,library.lookup("2"));
+            expect(sheetText("О треке")&&sheetText(library.lookup("2").title),"instant credits");
+        });
+        await("track-credits",()->sheetText("Вокал")&&sheetText("Север, Декабрь")&&sheetText("Май"));
+        ui(()->{
+            main.options.dismiss();TrackSheet.about(main,library.lookup("3"));
+        });
+        await("blank-credits",()->sheetText("Нет данных об участниках записи")&&!sheetText("Вокал"));
+        ui(()->{
+            main.options.dismiss();main.browse.choose(library.lookup("2"));
+            expect(sheetText("Добавить в плейлист"),"instant picker");
+        });
+        await("writable-lists",()->sheetText("Ночь")&&sheetText("3 трека")&&sheetText("На повторе"));
+        ui(()->{
+            main.options.dismiss();
+            RsInfoSheets.pick(main,library.lookup("2"),Arrays.asList(
+                new Browse.Entry("sharedList","9","713","Чужой",""),new Browse.Entry("@tab","","","Мои",""),
+                new Browse.Entry("playlist","..","","Неверный","")));
+            expect(sheetText("Нет плейлистов")&&sheetText("Создать плейлист")&&!sheetText("Чужой"),"empty pick");
+            main.options.dismiss();
+            TrackSheet.about(main,library.lookup("2"));
+            main.options.dismiss();
+            expect(RsInfoSheets.artists(main,Arrays.asList(
+                new Browse.Entry("artist","105","","Север",""),new Browse.Entry("artist","102","","Контуры",""),
+                new Browse.Entry("album","202","","Альбом",""),new Browse.Entry("artist","105","","Повтор",""))),"artists");
+        });
+        await("artists-only",()->sheetText("Исполнители")&&sheetText("Контуры")&&!sheetText("Альбом")&&!sheetText("Повтор"));
+        ui(()->find(main.options.getWindow().getDecorView(),"Север").performClick());
+        await("artist-picked",()->main.page.equals("listing")&&main.browse.hasArtist()&&main.browse.entityId.equals("105")&&
+            (main.options==null||!main.options.isShowing()));
+        await("artist-reaction-ready",()->main.entityHero!=null&&"artistWave".equals(main.listAction()[1])&&
+            main.body.findViewWithTag("entity-hide")!=null&&main.body.findViewWithTag("entity-hide").isSelected()&&
+            !main.body.findViewWithTag("entity-favorite").isSelected());
+        ui(()->{
+            View heart=main.body.findViewWithTag("entity-favorite");
+            heart.performClick();heart.performClick();
+        });
+        String route="/users/"+Fixtures.user+"/likes/artists/";
+        await("artist-liked-once",()->main.body.findViewWithTag("entity-favorite").isSelected()&&
+            !main.body.findViewWithTag("entity-hide").isSelected()&&
+            java.util.Collections.frequency(Fixtures.events,route+"add-multiple")==1);
+        ui(()->main.body.findViewWithTag("entity-favorite").performClick());
+        await("artist-like-removed",()->!main.body.findViewWithTag("entity-favorite").isSelected()&&
+            java.util.Collections.frequency(Fixtures.events,route+"remove")==1);
+    }
+    private void catalogueChecks(){
+        ui(()->{
+            put("theme","dark");put("amoled","0");put("offline","0");put("motion","0");put("listSort","0");put("eco","0");
+            put("tabs","home,overview,concerts,collection,likes,playlists,favoriteAlbums,history,favoriteArtists,blocked");
+            main.switchTab("likes");
+            main.root.findViewWithTag("nav-extra").performClick();
+            expect(sheetText("Любимые исполнители")&&sheetText("Дизлайки"),"extra tab labels");
+            View mine=described(main.options.getWindow().getDecorView(),"Мне нравится");
+            expect(mine!=null&&mine.isSelected(),"active overflow row");
+            main.options.dismiss();put("tabs","");
+            main.switchTab("collection");
+        });
+        await("collection-top",()->contains(main.root,"3 · 2 часа")&&contains(main.root,"Север")&&contains(main.body,"Ваши дизлайки"));
+        ui(()->{
+            expect(!contains(main.body,"Мои волны"),"no duplicate section tiles");
+            described(main.root,"Разделы коллекции").performClick();
+        });
+        await("extra-library-tools",()->sheetText("История прослушивания")&&sheetText("На устройстве"));
+        ui(()->{
+            main.options.dismiss();
+            main.navigation.open("playlists","Плейлисты");
+        });
+        await("lists-own",()->main.page.equals("browse")&&main.list!=null&&contains(main.root,"Побережье 1")&&
+            described(main.root,"Создал")!=null&&described(main.root,"Сортировка.")!=null);
+        ui(()->described(main.root,"Понравились").performClick());
+        await("lists-liked",()->main.browse.catalogTab==1&&contains(main.root,"На повторе 1")&&!contains(main.root,"Побережье 1"));
+        ui(()->described(main.root,"Сортировка.").performClick());
+        await("lists-sort",()->main.options!=null&&main.options.isShowing());
+        ui(()->described(main.options.getWindow().getDecorView(),"Недавно обновлённые").performClick());
+        await("lists-reordered",()->number("listSort",0)==1&&main.browse.catalogTab==1&&
+            main.list!=null&&main.list.getAdapter().getCount()>1&&
+            ((Browse.Entry)main.list.getAdapter().getItem(main.list.getHeaderViewsCount())).title.equals("На повторе 5"));
+        ui(()->{put("listSort","0");main.navigation.open("favoriteAlbums","Альбомы");});
+        await("records-grid",()->main.page.equals("browse")&&main.list!=null&&contains(main.root,"Побережье 1")&&
+            contains(main.root,"Побережье 2")&&described(main.root,"Ожидаются")!=null);
+        ui(()->described(main.root,"Ожидаются").performClick());
+        await("records-tab",()->contains(main.root,"На повторе 1")&&main.browse.catalogTab==1);
+        ui(()->described(main.root,"На повторе 1").performClick());
+        await("records-open",()->main.page.equals("listing")&&main.browse.hasRecord()&&main.browse.entityId.equals("205"));
+        ui(()->main.onBackPressed());
+        await("records-return",()->main.page.equals("browse")&&contains(main.root,"На повторе 1")&&main.browse.catalogTab==1);
+        ui(()->main.browse.browse("shelf",""));
+        await("books-liked",()->main.page.equals("browse")&&contains(main.header,"Моя полка")&&contains(main.root,"Дом"));
+        ui(()->described(main.root,"Слушал недавно").performClick());
+        await("books-recent",()->contains(main.root,"Остров")&&!contains(main.root,"Дом"));
+        ui(()->main.navigation.open("history","История"));
+        await("history-days",()->main.page.equals("browse")&&main.list!=null&&contains(main.header,"История")&&
+            contains(main.root,"2026-03-10")&&contains(main.root,"2026-03-09")&&contains(main.root,"Медленные волны")&&
+            main.list.getAdapter().getCount()-main.list.getHeaderViewsCount()==4);
+        ui(()->described(main.root,"Медленные волны").performClick());
+        await("history-source",()->main.page.equals("listing")&&main.browse.entityId.equals("205"));
+        ui(()->main.onBackPressed());
+        await("history-restore",()->main.page.equals("browse")&&contains(main.root,"2026-03-10"));
+        ui(()->main.navigation.open("blocked","Дизлайки"));
+        await("disliked-tracks",()->main.browse.hiddenTrackList()&&main.visible.size()==2&&
+            main.visible.get(0).id.equals("2")&&contains(main.header,"Ваши дизлайки")&&described(main.body,"Исполнители")!=null);
+        ui(()->described(main.body,"Исполнители").performClick());
+        await("disliked-artists",()->!main.browse.hiddenTrackList()&&contains(main.root,"Звёздный шум"));
+        ui(()->described(main.body,"Треки").performClick());
+        await("disliked-return",()->main.browse.hiddenTrackList()&&main.visible.size()==2);
+        ui(()->main.navigation.open("overview","Обзор"));
+        await("one-shortcut-strip",()->contains(main.header,"Что послушать")&&described(main.body,"Подкасты")!=null&&
+            described(main.body,"Тренды").getParent()==described(main.body,"Подкасты").getParent());
+        await("weekly-preview",()->described(main.root,"Просмотреть все · Чарт недели")!=null&&
+            described(main.root,"Просмотреть все · Альбомы недели")!=null&&contains(main.body,"10")&&!contains(main.body,"11"));
+        ui(()->described(main.root,"Просмотреть все · Чарт недели").performClick());
+        await("weekly-full",()->main.page.equals("browse")&&main.list!=null&&main.visible.size()==6&&
+            main.browse.rank(0)==6&&main.browse.rank(5)==11&&contains(main.root,"6")&&contains(main.header,"Чарт недели"));
+        ui(()->main.onBackPressed());
+        await("weekly-return",()->main.page.equals("overview")&&described(main.body,"Просмотреть все · Альбомы недели")!=null);
+        ui(()->described(main.root,"Просмотреть все · Альбомы недели").performClick());
+        await("full-grid",()->{
+            if(!main.page.equals("browse")||main.list==null||!contains(main.root,"Альбом 1"))return false;
+            Browse.Cursor cursor=new Browse.Cursor(main.browse,"browse");
+            return cursor.cards.size()==13&&cursor.cards.get(12).title.equals("Альбом 13");
+        });
+        ui(()->main.landing.visit("landing/main/1","Тренды"));
+        await("paired-likes-and-history",()->contains(main.body,"122 трека")&&contains(main.body,"Свет, Море"));
+        await("wave-header",()->described(main.body,"Сет волны · Бег")!=null&&described(main.body,"Дома")!=null);
+        ui(()->described(main.body,"Дома").performClick());
+        await("wave-changed",()->described(main.body,"Дома").isSelected()&&
+            described(main.body,"Сет волны · Вечер")!=null&&!contains(main.body,"Бег"));
+        await("release-date",()->contains(main.body,"сингл • 30 октября")&&contains(main.body,"Полетели"));
+        await("genre-shelves",()->contains(main.body,"Юность")&&described(main.body,"Джаз")!=null);
+        ui(()->described(main.body,"Джаз").performClick());
+        await("genre-changed",()->contains(main.body,"Первые лучи")&&!contains(main.body,"Юность")&&
+            described(main.body,"Сет волны · Вечер")!=null);
+        await("compact-mixes",()->contains(main.body,"Подборки музыки")&&!contains(main.body,"Скрытые клипы"));
+        ui(()->main.landing.visit("tag/evening","Вечер"));
+        await("tag-playlist-grid",()->main.list!=null&&contains(main.list,"День")&&contains(main.list,"Вечер")&&
+            main.list.getCount()==2);
+        ui(()->main.browse.openEntry(new Browse.Entry("category","dialogs","","Диалоги","")));
+        await("podcast-category",()->main.page.equals("browse")&&contains(main.root,"Голоса")&&
+            contains(main.root,"Разговор")&&main.list!=null);
+        ui(()->main.navigation.open("concerts","Концерты"));
+        await("dated-concerts",()->contains(main.header,"Концерты рядом")&&contains(main.body,"Концерты для вас")&&
+            contains(main.body,"Казань")&&contains(main.body,"янв")&&contains(main.body,"сб"));
+        preferenceChecks();
+    }
+    private void preferenceChecks(){
+        String old=get("fade"),prior=get("priorFade");
+        try{
+            ui(()->{put("fade","0");put("priorFade","6");main.go("settings");});
+            await("inline-fade-disabled",()->main.body.findViewWithTag("jump:fadeSwitch")!=null&&
+                main.body.findViewWithTag("choice:fade:6")==null);
+            ui(()->main.body.findViewWithTag("jump:fadeSwitch").performClick());
+            await("inline-fade-active",()->{
+                View choice=main.body.findViewWithTag("choice:fade:6");
+                return choice!=null&&choice.isSelected()&&choice.getHeight()==Art.dp(48)&&main.mix==null;
+            });
+            ui(()->main.body.findViewWithTag("choice:fade:8").performClick());
+            await("inline-fade-picked",()->number("fade",0)==8&&main.body.findViewWithTag("choice:fade:8").isSelected());
+            ui(()->main.body.findViewWithTag("jump:fadeSwitch").performClick());
+            await("inline-fade-closed",()->number("fade",0)==0&&main.body.findViewWithTag("choice:fade:8")==null);
+            ui(()->main.body.findViewWithTag("jump:fadeSwitch").performClick());
+            await("inline-fade-restored",()->number("fade",0)==8&&main.body.findViewWithTag("choice:fade:8")!=null);
+            ui(()->main.act("about"));
+            await("about-brief",()->main.page.equals("about")&&main.body.findViewWithTag("jump:licenses")!=null);
+            ui(()->main.body.findViewWithTag("jump:licenses").performClick());
+            await("about-credits",()->main.body.findViewWithTag("jump:licenses").isSelected()&&
+                described(main.body,"Открыть тексты лицензий").getVisibility()==View.VISIBLE);
+            ui(()->main.body.findViewWithTag("jump:licenses").performClick());
+            await("about-collapsed",()->!main.body.findViewWithTag("jump:licenses").isSelected()&&
+                main.page.equals("about"));
+        }finally{ui(()->{put("fade",old);put("priorFade",prior);});}
+    }
+    private void newsChecks()throws Exception{
+        bulletins();
+        String previous=get("announcements"),read=get("readNews"),hidden=get("hideNews");
+        try{
+            ui(()->{
+                put("readNews","");put("hideNews","");put("announcements","1");
+                main.news.accept(VisualParity.bulletins());
+                expect(main.news.count()==2&&main.news.unread(),"two articles ready");
+                main.switchTab("home");
+                main.go("updates");
+            });
+            await("archive-entry",()->main.body.findViewWithTag("news-row")!=null&&!main.root.isLayoutRequested());
+            // Navigating away during the 650 ms grace period must win.
+            SystemClock.sleep(710);
+            ui(()->{
+                expect(main.news.dialog()==null,"news stole focus outside home");
+                main.switchTab("home");
+            });
+            await("news-shown-once",()->newsView("news-card")!=null&&newsView("news-card").getHeight()>0);
+            ui(()->{
+                expect(contains(newsView("news-card"),"Поиск без сети"),"first title");
+                expect(newsView("news-hide")==null,"home dismissal must not hide an article");
+                newsView("news-next").performClick();
+                expect(contains(newsView("news-card"),"Подборки"),"second title");
+                newsView("news-prev").performClick();
+                newsView("news-close").performClick();
+            });
+            await("news-return",()->main.news.dialog()==null&&!main.news.unread()&&main.root.findViewWithTag("news-bell")!=null);
+            ui(()->main.root.findViewWithTag("news-bell").performClick());
+            await("news-reopen",()->newsView("news-open")!=null);
+            ui(()->newsView("news-open").performClick());
+            await("news-updates",()->main.page.equals("updates")&&main.news.dialog()==null&&main.body.findViewWithTag("news-row")!=null);
+            ui(()->main.news.reveal(true));
+            await("news-archive-hide",()->newsView("news-hide")!=null);
+            ui(()->newsView("news-hide").performClick());
+            await("news-archive-smaller",()->main.news.dialog()==null&&main.news.count()==1);
+            ui(()->{
+                main.news.accept(VisualParity.bulletins());
+                expect(main.news.count()==1&&main.news.name().equals("Подборки"),"hidden id must stay excluded");
+                main.news.hideOnly();
+                expect(main.news.count()==0,"dismiss only item");
+            });
+            note("news-dismissed");
+        }finally{
+            ui(()->{
+                main.news.destroy();put("readNews",read);put("hideNews",hidden);put("announcements",previous);
+            });
+        }
+    }
     private void bulletins()throws Exception{
         String id="alpha-qa-internal";
         String prior=get("readNews");
@@ -1335,7 +1885,7 @@ public final class Smoke extends Instrumentation {
         ui(()->{
             View back=described(main.root,"Назад");
             expect(back instanceof Art&&((Art)back).shape!=null,"missing back icon");
-            for(String label:new String[]{"Весь журнал","Очистить","Все события","Проблемы","Обновить список"}){
+            for(String label:new String[]{"Сохранить TXT","Очистить","Все события","Проблемы","Обновить список"}){
                 android.widget.TextView button=(android.widget.TextView)described(main.root,label);
                 expect(button!=null&&button.getLayout()!=null&&button.getLayout().getEllipsisCount(0)==0,
                     "clipped journal button "+label);
@@ -1352,7 +1902,7 @@ public final class Smoke extends Instrumentation {
         ui(()->{described(main.root,"Очистить").performClick();
             expect(described(main.root,"Удалить")!=null,"missing clearing confirmation");
             described(main.root,"Отмена").performClick();
-            expect(described(main.root,"Весь журнал")!=null,"cancel clearing journal");});
+            expect(described(main.root,"Сохранить TXT")!=null,"cancel clearing journal");});
         ui(()->{main.act("toggle:diagnostics");expect(!on("diagnostics"),"logging disabled");
             Journal.event("test_hidden",443);main.act("toggle:diagnostics");});
         ok.set(null);Journal.save(android.net.Uri.parse("content://app.local.yandexmusicbld.qa/diagnostics"),ok::set);
@@ -1367,6 +1917,33 @@ public final class Smoke extends Instrumentation {
         text.set(null);Journal.recent(text::set);await("logs-final",()->text.get()!=null);
         expect(!text.get().contains("library_rows 491"),"previous events visible");
     }
+    private boolean parity,focus,deviceCheck,newsCheck,catalogCheck,sections,actionCheck;
+    private void compareMobileRs()throws Exception{
+        VisualParity probe=new VisualParity(main);
+        ui(probe::prepare);
+        note(RsResources.hasFonts()?"installed-fonts":RsFonts.type(500,false)==null?"offline-fonts":"web-fonts");
+        String base="wave wave-new player-paused files-dark settings profile updates upgrade upgrade-progress testing opt cache logs logs-issue long minilong player-long navigation equalizer quality about collection likes queue releaseSettings search files settings-light cache-light logs-light opt-oled opt-light equalizer-on player-bright startup login album playlist podcast podcast-about lyrics-inline player-modes same-history notice notice-open timer quality-sheet devices player-menu lyrics-full settings-playback settings-downloads settings-recommend settings-appearance list-menu saved-menu overview vibes release-cards editorial settings-fade concerts albums-grid artists-grid playlists bookshelf artist history dislikes muted-artists biography save-one save-options list-sort logout add-playlist track-about choose-artist search-results search-blank search-start collection-month more-tabs";
+        if(sections)base="settings-playback settings-recommend opt about startup login overview vibes release-cards editorial settings-fade concerts albums-grid artists-grid playlists bookshelf artist history dislikes muted-artists biography save-one save-options list-sort logout add-playlist track-about choose-artist search-results search-blank search-start collection-month more-tabs wave updates settings-appearance settings-downloads album podcast-about playlist player-menu list-menu saved-menu quality-sheet timer devices lyrics-full same-history notice-open";
+        String[] cases=matrixWidth>0?new String[]{matrixWidth+" "+matrixHeight+" "+base}:
+            new String[]{"390 842 "+base+" appearance transfers playback","320 680 wave player settings upgrade",
+                "720 340 wave player settings testing files-dark equalizer","800 480 player wave equalizer"};
+        for(String viewport:cases){
+            String[] words=viewport.split(" ");int width=Integer.parseInt(words[0]),height=Integer.parseInt(words[1]);
+            for(int i=2;i<words.length;i++){
+                String name=words[i],key="rs-"+width+"-"+name;
+                AtomicReference<Bitmap> frame=new AtomicReference<>();
+                ui(()->frame.set(probe.frame(name,width,height)));
+                Bitmap bitmap=frame.get();
+                try(FileOutputStream file=main.openFileOutput("qa-"+key+".png",0)){
+                    expect(bitmap.compress(Bitmap.CompressFormat.PNG,100,file),"PNG export");
+                }finally{bitmap.recycle();}
+                note(key);
+            }
+        }
+        ui(()->{put("theme","dark");put("amoled","0");put("eco","0");put("limit","0");put("preload","0");
+            put("profileName","");put("profileIcon","");});
+    }
+    private int matrixWidth,matrixHeight;
     private String runId="";
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
@@ -1374,8 +1951,15 @@ public final class Smoke extends Instrumentation {
         runId=b==null?"":b.getString("runId","");
         panels="panels".equals(mode);visual="visual".equals(mode);
         logs="logs".equals(mode);
+        if("sections".equals(mode)){matrixWidth=390;matrixHeight=842;sections=true;}
+        if("narrow".equals(mode)){matrixWidth=320;matrixHeight=680;}
+        if("landscape".equals(mode)){matrixWidth=720;matrixHeight=340;}
+        if("tablet".equals(mode)){matrixWidth=800;matrixHeight=480;}
+        if("phone".equals(mode)){matrixWidth=390;matrixHeight=842;}
+        parity="parity".equals(mode)||matrixWidth!=0;focus="focus".equals(mode);deviceCheck="device".equals(mode);
         libraryCheck="library".equals(mode);
-        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
+        newsCheck="news".equals(mode);catalogCheck="catalog".equals(mode);actionCheck="actions".equals(mode);
+        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
         start();
     }
     @Override public void onStart(){
@@ -1444,7 +2028,7 @@ public final class Smoke extends Instrumentation {
             await("next",()->current()==b&&Playback.playing()&&Playback.elapsed()>0);
             ui(()->{main.act("play");});
             await("re-pause",()->!Playback.playing());
-            ui(()->{main.act("queue");expect(main.visible.size()==2,"queue");main.switchTab("collection");});
+            ui(()->{main.act("queue");expect(main.visible.size()==(main.immersiveQueue()?queue.size()-1-index:queue.size()),"queue");main.switchTab("collection");});
             shot("collection");
             ui(()->{main.act("profile");main.act("updates");});
             shot("updates-mini");
@@ -1453,7 +2037,10 @@ public final class Smoke extends Instrumentation {
             ui(()->{
                 expect(history.size()==2&&history.get(0)==b,"recently played order");
                 Core.enqueue(a,true);expect(queue.size()==3&&queue.get(2).id.equals(a.id),"play-next");
-                Core.removeQueued(queue.get(2));expect(queue.size()==2&&current()==b,"queue remove");
+                Core.removeQueued(queue.get(2),0);
+                Core.removeQueued(b,1);
+                expect(queue.size()==3&&current()==b,"queue ignores moved and active rows");
+                Core.removeQueued(queue.get(2),2);expect(queue.size()==2&&current()==b,"queue remove");
                 List<Track> restored=new ArrayList<>();expect(Store.read(Store.userKey("queue"),restored)&&restored.size()==2,"save queue");
                 main.switchTab("home");main.act("profile");main.act("settings");main.act("equalizer");expect(main.page.equals("equalizer"),"EQ screen");
                 main.act("toggle:equalizer");

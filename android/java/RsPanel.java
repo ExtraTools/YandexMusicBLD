@@ -19,7 +19,7 @@ final class RsPanel {
     final LinearLayout root,content;
     final ScrollView scroll;
     final int width;
-    final View handle;
+    final View handle,collapse;
     final TextView label;
 
     RsPanel(Main host,String title,String close){
@@ -37,8 +37,8 @@ final class RsPanel {
         label=m.layer(top,m.one(title,19,760,PAPER),width-104,48,Gravity.CENTER_HORIZONTAL,0,18);
         label.setGravity(Gravity.CENTER);
         label.setAutoSizeTextTypeUniformWithConfiguration(13,19,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
-        Art collapse=m.layer(top,new Art(m,"collapse",PAPER,22),48,48,Gravity.START,width-54,18);
-        collapse.setContentDescription(close);collapse.setOnClickListener(v->dialog.dismiss());
+        collapse=m.layer(top,new Art(m,"collapse",PAPER,22),48,48,Gravity.START,width-54,18);
+        collapse.setContentDescription(close);collapse.setOnClickListener(v->dialog.cancel());
         top.setOnTouchListener(new Pull());
         scroll=m.add(root,new ScrollView(m),F,W,1);
         scroll.setVerticalScrollBarEnabled(false);
@@ -46,16 +46,42 @@ final class RsPanel {
         content=m.col();scroll.addView(content,new ScrollView.LayoutParams(F,W));
         content.setPadding(dp(12),0,dp(12),dp(20));
     }
+    // The title-only variant is used by SaveSheet, PickSheet and SortSheet.
+    void heading(){
+        collapse.setVisibility(View.GONE);
+        View top=(View)label.getParent();
+        top.getLayoutParams().height=dp(65);
+        label.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+        label.setTypeface(type(700));label.setTextSize(22);
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)label.getLayoutParams();
+        lp.width=dp(width-32);lp.height=dp(34);lp.topMargin=dp(29);
+        label.setLayoutParams(lp);
+        handle.setContentDescription("Закрыть");
+        handle.setOnClickListener(v->dialog.cancel());
+    }
+    void headingLeft(){
+        heading();
+        label.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        android.graphics.Typeface face=RsResources.type(700,true);
+        if(face!=null)label.setTypeface(face);
+    }
     void present(){
+        prepare();dialog.show();size(true);
+    }
+    void prepare(){
         dialog.setContentView(root);
         Window w=dialog.getWindow();
         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.setDimAmount(.60f);
         w.setGravity(Gravity.BOTTOM);
-        size(false);dialog.show();size(true);
+        motion(w);size(false);
+        w.setLayout(dp(width),WindowManager.LayoutParams.WRAP_CONTENT);
+    }
+    static void motion(Window w){
+        w.setWindowAnimations(RsStrip.effects()?R.style.RsSheetMotion:0);
     }
     void size(boolean attached){
         int height=m.viewport(true);
-        int max=dp(Math.max(144,height-Math.min(56,height*9/100)));
+        int max=dp(Math.max(144,height));
         root.measure(View.MeasureSpec.makeMeasureSpec(dp(width),View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(max,View.MeasureSpec.AT_MOST));
         if(attached)dialog.getWindow().setLayout(dp(width),Math.min(max,root.getMeasuredHeight()));
@@ -70,12 +96,13 @@ final class RsPanel {
                 case MotionEvent.ACTION_MOVE:
                     root.setTranslationY(delta);return true;
                 case MotionEvent.ACTION_UP:
-                    if(delta>=Math.min(dp(120),root.getHeight()*.25f)){dialog.dismiss();return true;}
+                    if(delta>=Math.min(dp(120),root.getHeight()*.25f)){dialog.cancel();return true;}
+                    if(Math.abs(event.getRawY()-start)<dp(5)&&v.hasOnClickListeners()){v.performClick();return true;}
                     break;
                 case MotionEvent.ACTION_CANCEL:break;
                 default:return true;
             }
-            if(on("motion")&&!on("eco"))root.animate().translationY(0).setDuration(150).start();
+            if(RsStrip.effects())root.animate().translationY(0).setDuration(200).setInterpolator(RsStrip.EASE).start();
             else root.setTranslationY(0);
             return true;
         }

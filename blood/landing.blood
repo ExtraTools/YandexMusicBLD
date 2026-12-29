@@ -22,7 +22,28 @@ fn landingPlan(s:Map<str,str>) -> str {
     match val(s,"kind") {
         "skeleton"=>if validKey(id) { "GET\t/landing/skeleton/$id\tshowWizard\tfalse" } else { "" },
         "concerts"=>"GET\t/concerts/feed",
+        "topArtists"=>"GET\t/personal/top/artists/month\tcount\t5",
+        "albumPreview"=>"GET\t/landing-blocks/collection/albums-liked-and-albums-presaved\tcount\t3",
+        "listPreview"=>"GET\t/landing-blocks/collection/playlists-liked-and-playlists-created\tcount\t3",
+        "albumTabs"=>"GET\t/landing-blocks/collection/albums-liked-and-albums-presaved\tcount\t500",
+        "playlistTabs"=>"GET\t/landing-blocks/collection/playlists-liked-and-playlists-created\tcount\t500",
         "block"=>if contentPath(id) { "GET\t$id" } else { "" },
+        "allChart"=>"GET\t/landing3/chart",
+        "allPodcasts"=>"GET\t/chart/podcasts",
+        "categoryKeys"=>if validKey(id) { "GET\t/non-music/category/$id/albums" } else { "" },
+        "albumBatch"=>{
+            let ids=id.split(",")
+            if ids.len()>100 || ids.is_empty() { return "" }
+            for key in ids { if !numberId(key) { return "" } }
+            "GET\t/albums\talbum-ids\t$id"
+        },
+        "blockEntities"=>{
+            if !contentPath(id) || !id.starts_with("/landing/block/") { return "" }
+            let parts=id.split("?")[0].split("/")
+            if parts.len()!=4 || !validKey(parts[3]) || parts[3]=="entities" { return "" }
+            let key=parts[3].clone()
+            "GET\t/landing/block/$key/entities\tpage\t0\tpageSize\t100"
+        },
         "tagKeys"=>if validKey(id) { "GET\t/tags/$id/playlist-ids" } else { "" },
         "playlistsByKey"=>{
             if id=="" || id.len()>4400 { return "" }
@@ -42,7 +63,9 @@ fn sectionDef(block:std.json.Cursor,index:str) -> str {
     let kind=stringField(block,"type")
     let title=stringField(data,"title")
     if !validKey(kind) || !contentPath(uri) { return "" }
-    "$index\t$kind\t$title\t$uri\n"
+    let more=data.field("viewAllAction") ?? { return "$index\t$kind\t$title\t$uri\n" }
+    let link=routeFromPath(stringField(more,"weblink"))
+    "$index\t$kind\t$title\t$uri\tmore\t$link\n"
 }
 fn skeleton(v:std.json.Cursor) -> str fails { std.json.Bad } {
     let out=""
@@ -76,6 +99,8 @@ fn imageUri(c:std.json.Cursor) -> str {
     let cover=c.field("cover") ?? c
     let uri=stringField(cover,"uri")
     if uri!="" { return uri }
+    let picture=stringField(cover,"imageUri")
+    if picture!="" { return picture }
     let entries=c.field("covers") ?? { return "" }
     let .Some(one)=entries.next_elem() ?? { return "" } else { return "" }
     let path=stringField(one,"uri")
@@ -87,11 +112,34 @@ fn withImage(row:str,c:std.json.Cursor) -> str {
     if row=="" || cover.is_empty() || cover.len()>1500 { return row.clone() }
     "$row\t$cover"
 }
-fn routeFromPath(link:str) -> str {
+// An editorial link may be relative or a full music URL. Strip a known
+// authority only and keep the path separate from its query string.
+fn feedPath(link:str) -> str {
+    if link.len()>1800 || link.contains("\\") || link.contains("..") { return "" }
+    if link.starts_with("/") && !link.starts_with("//") { return link.clone() }
+    let parts=link.split("/")
+    if parts.len()<4 || (parts[0]!="https:" && parts[0]!="http:") || parts[1]!="" { return "" }
+    let host=parts[2]
+    for zone in "ru,by,kz,com,uz".split(",") {
+        if host=="music.yandex.$zone" || host=="www.music.yandex.$zone" {
+            let from=parts[0].len()+2+host.len()
+            let path=link[from..].clone()
+            if !path.starts_with("//") { return path }
+        }
+    }
+    ""
+}
+fn routeFromPath(source:str) -> str {
+    let link=feedPath(source)
+    if link=="" { return "" }
     let p=link.split("?")[0].split("#")[0]
     if p=="/non-music/bookshelf" { return "jump\tshelf\t" }
     if p=="/non-music/bookshelf/new-episodes" { return "jump\tepisodes\t" }
     let parts=p.split("/")
+    if parts.len()==5 && parts[1]=="non-music" && parts[2]=="category" && validKey(parts[3]) && parts[4]=="albums" {
+        let category=parts[3]
+        return "category\t$category\t"
+    }
     if parts.len()>=3 && parts[0]=="" && validKey(parts[2]) {
         let id=parts[2]
         if parts[1]=="landing" { return "landing\t$id\t0" }
@@ -126,19 +174,34 @@ fn concertCard(raw:std.json.Cursor) -> str {
 }
 fn entityCard(raw:std.json.Cursor,kind:str) -> str {
     let data=raw.field("data") ?? raw
-    let t=if kind=="auto" { stringField(raw,"type") } else { kind.clone() }
+    let t=if kind=="auto" {
+        if stringField(data,"stationId")!="" { "wave_item" } else { stringField(raw,"type") }
+    } else { kind.clone() }
+    // The full podcast chart and parts of the album chart omit the
+    // item type. Only infer known nested entities, never an arbitrary URL.
+    if t=="" && kind=="auto" {
+        for name in "album,playlist,artist,track".split(",") {
+            let item=data.field(name) ?? { continue }
+            if stringField(item,"id")!="" || stringField(item,"kind")!="" {
+                t="${name}_item"
+                break
+            }
+        }
+    }
     if t=="concert_item" { return concertCard(data) }
+    if t=="promo_item" { return editorialBanner(data) }
     if t=="menu_item" || t=="mix_item" || t=="mix_card_item" || t=="mixes_grid_item" {
         let a=data.field("action") ?? data.field("viewAllAction") ?? data
         let route=routeFromPath(stringField(a,"weblink"))
         let title=stringField(data,"title")
         if route=="" || title=="" { return "" }
-        let row=withImage("$route\t$title\tПодборка",data)
+        let note=if t=="menu_item" { "Подборка" } else { "" }
+        let row=withImage("$route\t$title\t$note",data)
         return "$row\n"
     }
     let scope=match t {
         "playlist_item" | "liked_playlist_item" | "personal_playlist_item"=>"playlist",
-        "album_item" | "non_music_album_item"=>"album",
+        "album_item" | "non_music_album_item" | "chart_album_item"=>"album",
         "artist_item"=>"artist",
         "track_item"=>"track",
         "wave_item"=>"station",
@@ -155,14 +218,27 @@ fn entityCard(raw:std.json.Cursor,kind:str) -> str {
         let key=stringField(item,"kind")
         let total=stringField(item,"trackCount")
         if !numberId(uid) || !numberId(key) { return "" }
-        row="sharedList\t$key\t$uid\t$title\t$total"
+        if kind=="auto" {
+            let description=stringField(data,"description")
+            let hint=if description=="" { "" } else { "@$description" }
+            row="sharedList\t$key\t$uid\t$title\t$hint"
+        } else { row="sharedList\t$key\t$uid\t$title\t$total" }
     } else if scope=="station" {
         let station=stringField(item,"stationId")
         if !radioSeed(station) { return "" }
-        row="station\t$station\t\t$title\tВолна"
-    } else if numberId(id) {
+        let header=stringField(item,"header")
+        let subtitle=if header.is_empty() { "Волна" } else { header.clone() }
+        row="station\t$station\t\t$title\t$subtitle"
+        let url=stringField(item,"backgroundImageUrl")
+        if url!="" && url.len()<=1500 { return "$row\t$url\n" }
+    } else if numberId(id) || (scope=="track" && musicTrackId(id)) {
         let artist=nameList(item) ?? nameList(data) ?? ""
-        if scope=="artist" { row="artist\t$id\t\t$title\tИсполнитель" }
+        if scope=="artist" {
+            let goal=data.field("goal") ?? data
+            let detail=if kind=="artist_item" && t=="artist_item" { stringField(goal,"title") } else { "" }
+            if detail=="" { detail="Исполнитель" }
+            row="artist\t$id\t\t$title\t$detail"
+        }
         else if scope=="track" { row="tracks\t$id\t\t$title\t$artist" }
         else { row="album\t$id\t\t$title\t$artist" }
     } else { return "" }
@@ -180,13 +256,69 @@ fn blockRows(rows:std.json.Cursor,kind:str) -> str fails { std.json.Bad } {
     }
     out
 }
+// Track blocks carry full playback information. Reading just the title
+// and cover would make the five rows behave like individual playlists.
+fn blockSongs(data:std.json.Cursor) -> str {
+    let source=data.field("chart") ?? data
+    let rows=source.field("tracks") ?? { return "" }
+    let out=""
+    let playlist=data.field("playlist") ?? data
+    let owner=playlist.field("owner") ?? playlist
+    let user=stringField(owner,"uid")
+    let key=stringField(playlist,"kind")
+    if numberId(user) && numberId(key) { out.push("@playlist\t$user\t$key\n") }
+    let count:u64=0
+    loop {
+        let current=rows.next_elem() ?? { break }
+        let .Some(raw)=current else { break }
+        let track=raw.field("track") ?? raw
+        let text=line(track)
+        if text.is_empty() { continue }
+        let chart=raw.field("chart") ?? raw
+        let position=chart.u64_or("position",0) ?? 0
+        out.push("$position\t$text")
+        count+=1
+        if count>=500 || out.len()>400000 { break }
+    }
+    out
+}
+fn continuePlaying(data:std.json.Cursor) -> str fails { std.json.Bad } {
+    let source=data.field("lastPlayed")?.field("data")?
+    let album=source.field("album")?
+    let id=stringField(album,"id")
+    let track=source.field("track")?
+    let title=stringField(track,"title")
+    if !numberId(id) || title=="" { return "" }
+    let seconds=source.field("durationLeft") ?? source
+    let left=seconds.as_u64() ?? 0
+    let minutes=left/60+if left%60==0 { 0 } else { 1 }
+    let subtitle=timeUnit(minutes,false)
+    let row=withImage("album\t$id\t\t$title\t$subtitle",album)
+    "$row\n"
+}
+fn listeningLinks(data:std.json.Cursor) -> str {
+    let out=continuePlaying(data) ?? ""
+    for key in "bookshelf,newEpisodes".split(",") {
+        let card=data.field(key) ?? { continue }
+        let title=stringField(card,"title").trim()
+        if title=="" { continue }
+        let action=card.field("action") ?? card
+        let route=routeFromPath(stringField(action,"weblink"))
+        if route=="" { route=if key=="bookshelf" { "jump\tshelf\t" } else { "jump\tepisodes\t" } }
+        let row=withImage("$route\t$title\t",card)
+        out.push("$row\n")
+    }
+    out
+}
 fn blockCards(data:std.json.Cursor) -> str {
     let header=data.field("chart") ?? data
-    let out=""
-    for field in "concerts,items,releases,albumBanners,chartPositions,albums,artists,playlists,tracks".split(",") {
+    let out=listeningLinks(header)
+    for field in "concerts,items,newReleases,releases,albumBanners,chartPositions,albums,artists,playlists,tracks,promotions,donations".split(",") {
         let rows=header.field(field) ?? { continue }
         let kind=match field {
             "concerts"=>"concert_item",
+            "promotions"=>"promo_item",
+            "donations"=>"artist_item",
             "playlists"=>"playlist_item",
             "artists"=>"artist_item",
             "tracks"=>"track_item",
@@ -209,10 +341,35 @@ fn tagKeys(data:std.json.Cursor) -> str fails { std.json.Bad } {
     }
     std.text.join(out,",")
 }
+// Mobile RS keeps the four picks fixed. All links point at the same
+// skeleton/tab keys as the full catalogue, including the children's area.
+fn shortcuts() -> str {
+    "main/1\tТренды\tchart\tff2d7a\tff8a3d\nnon_music/0\tКниги\tbook\t2b8cff\t7ad3ff\nkids/0\tДетям\tkids\tff8a00\tffd03d\nnon_music/1\tПодкасты\tpodcast\t1fb54a\t9be85a"
+}
+// Width excludes a navigation rail. Compute spacing here, not from
+// Configuration.screenWidthDp (which also includes the rail and insets).
+fn coverGrid(s:Map<str,str>) -> str {
+    let width=capDp(n(s,"width"),220,8192)
+    let cols=capDp((width-20)/160,2,6)
+    let span=width-32-(cols-1)*12
+    let size=(span+cols/2)/cols
+    let h=if yes(s,"concert") { (span*14+cols*5)/(cols*10) } else { size }
+    "$cols\t$size\t$h"
+}
+test "concerts and album shelves match mobile RS with and without a rail" {
+    assert dispatch("op\tcoverGrid\nwidth\t390\nconcert\t1")=="2\t173\t242"
+    assert dispatch("op\tcoverGrid\nwidth\t712\nconcert\t1")=="4\t161\t225"
+    assert dispatch("op\tcoverGrid\nwidth\t390")=="2\t173\t173"
+    assert dispatch("op\tshortcuts").lines().len()==4
+    assert dispatch("op\tui\npage\toverview").contains("Что послушать")
+    assert dispatch("op\tui\npage\tconcerts").contains("Концерты рядом")
+}
+
 fn explore(s:Map<str,str>) -> str {
     let page=val(s,"page")
     let title=match page {
-        "overview"=>"Обзор", "concerts"=>"Концерты",
+        "overview"=>if appearance(s)=="blood" { "Обзор" } else { "Что послушать" },
+        "concerts"=>if appearance(s)=="blood" { "Концерты" } else { "Концерты рядом" },
         _=>val(s,"landingTitle"),
     }
     let ui=head(title,"back","search")
@@ -239,4 +396,213 @@ test "landing concert and playable cards" {
     assert routeFromPath("/artist?artistId=44")=="artist\t44\t"
     assert routeFromPath("https://example.net/album/23")==""
     assert decode("tagKeys",r#"{"result":{"ids":[{"uid":42,"kind":12},{"uid":13,"kind":15}]}}"#)?=="42:12,13:15"
+}
+
+test "the chart, open playlists and complete landing sections keep RS navigation" {
+    let chart=r#"{"result":{"chart":{"tracks":[{"track":{"id":8,"title":"Первый"},"chart":{"position":6}},{"track":{"id":10,"available":false,"title":"Скрытый"}},{"track":{"id":9,"title":"Следующий"},"chart":{"position":12}}]}}}"#
+    let rows=decode("blockSongs",chart)?
+    assert rows.starts_with("6\t8\tПервый\t") && rows.contains("12\t9\tСледующий\t") && !rows.contains("Скрытый")
+    assert decode("blockSongs",r#"{"result":{"playlist":{"owner":{"uid":87},"kind":51},"tracks":[{"id":7,"title":"Вечер"}]}}"#)?.starts_with("@playlist\t87\t51\n0\t7\t")
+    assert dispatch("op\trequest\nkind\tblockEntities\nid\t/landing/block/set-09?count=8\n")=="GET\t/landing/block/set-09/entities\tpage\t0\tpageSize\t100"
+    assert dispatch("op\trequest\nkind\tblockEntities\nid\t/landing/block/../../user\n")==""
+    assert dispatch("op\trequest\nkind\tblockEntities\nid\t/landing/block/set/foreign\n")==""
+    assert dispatch("op\trequest\nkind\tblockEntities\nid\thttps://example.invalid/x\n")==""
+    assert dispatch("op\trequest\nkind\tallChart\n")=="GET\t/landing3/chart"
+    assert dispatch("op\trequest\nkind\tallPodcasts\n")=="GET\t/chart/podcasts"
+    assert decode("skeleton",r#"{"result":{"blocks":[{"type":"GRID","data":{"title":"Ещё","source":{"uri":"/landing/block/set"},"viewAllAction":{"weblink":"/tag/jazz"}}}]}}"#)?.starts_with("head\tGRID\tЕщё\t/landing/block/set\tmore\ttag\tjazz")
+}
+
+// Keep the extra information about a shelf separate from the normal
+// six-column navigation records. A chip never becomes an album ID.
+fn releaseCards(rows:std.json.Cursor) -> str fails { std.json.Bad } {
+    let source=rows
+    let out=""
+    loop {
+        let .Some(raw)=source.next_elem()? else { break }
+        let album=raw.field("album") ?? { continue }
+        let id=stringField(album,"id")
+        let title=stringField(album,"title")
+        if !numberId(id) || title=="" { continue }
+        let artists=nameList(raw) ?? nameList(album) ?? ""
+        let primary=album.field("cover") ?? album
+        let photo=raw.field("cover") ?? raw
+        let thumbnail=imageUri(album)
+        let portrait=stringField(photo,"uri")
+        let color=colorToken(stringField(primary,"color"))
+        let bg=if color=="" { colorToken(stringField(photo,"color")) } else { color.clone() }
+        let albumType=stringField(album,"albumType")
+        let key=if albumType=="" { stringField(album,"type") } else { albumType.clone() }
+        let kind=match key {
+            "single"=>"сингл", "compilation"=>"сборник", "podcast"=>"подкаст",
+            "audiobook"=>"аудиокнига", _=>"альбом",
+        }
+        let date=stringField(raw,"releaseDate")
+        if thumbnail.len()<=1500 && portrait.len()<=1500 {
+            out.push("release\t$id\t$title\t$artists\t$thumbnail\t$portrait\t$bg\t$kind\t$date\n")
+        }
+        if out.len()>160000 { break }
+    }
+    out
+}
+fn paneRows(items:std.json.Cursor,waves:bool) -> str fails { std.json.Bad } {
+    let source=items
+    let out=""
+    loop {
+        let .Some(raw)=source.next_elem()? else { break }
+        if waves {
+            let item=raw.field("data") ?? raw
+            let id=stringField(item,"stationId")
+            let title=stringField(item,"title")
+            if title=="" || !radioSeed(id) { continue }
+            let header=stringField(item,"header")
+            let image=stringField(item,"backgroundImageUrl")
+            let colors=item.field("colors") ?? item
+            let bg=colorToken(stringField(colors,"average"))
+            let fg=colorToken(stringField(colors,"waveText"))
+            let art=if image.len()<=1500 { image.clone() } else { "" }
+            out.push("vibe\t$id\t$title\t$header\t$art\t$bg\t$fg\n")
+        } else {
+            out.push(entityCard(raw,"album_item"))
+        }
+        if out.len()>160000 { break }
+    }
+    out
+}
+fn blockPanes(root:std.json.Cursor) -> str {
+    let out=""
+    for field in "waves,inStyleTabs,newReleases".split(",") {
+        let it=root.field(field) ?? { continue }
+        if field=="newReleases" { return releaseCards(it) ?? "" }
+        loop {
+            let .Some(pane)=it.next_elem() ?? { break } else { break }
+            let items=pane.field("items") ?? { continue }
+            let cards=paneRows(items,field=="waves") ?? ""
+            if cards=="" { continue }
+            let title=stringField(pane,"title")
+            out.push("@tab\t$title\n")
+            out.push(cards)
+            if out.len()>160000 { break }
+        }
+        if out!="" { break }
+    }
+    out
+}
+test "wave sets keep individual titles, headers and approved stations for each tab" {
+    let raw=r##"{"result":{"waves":[{"title":"В пути","items":[{"stationId":"bad\nid","title":"bad"},{"title":"Бег","stationId":"activity:run","header":"Сет\tволны","backgroundImageUrl":"//a/b","colors":{"average":"#9010DC","waveText":"bad"}}]},{"title":"Пусто","items":[]},{"title":"Дома","items":[{"stationId":"genre:jazz","title":"Джаз"}]}]}}"##
+    assert decode("panes",raw)?=="@tab\tВ пути\nvibe\tactivity:run\tБег\tСет волны\t//a/b\t9010DC\t\n@tab\tДома\nvibe\tgenre:jazz\tДжаз\t\t\t\t\n"
+    assert decode("block",r#"{"result":{"items":[{"stationId":"genre:rock","title":"Рок","backgroundImageUrl":"a/10"}]}}"#)?=="station\tgenre:rock\t\tРок\tВолна\ta/10\n"
+}
+test "releases distinguish artist portraits from album covers" {
+    let raw=r#"{"result":{"newReleases":[{"album":{"id":21,"title":"Заря","albumType":"single","cover":{"uri":"disc","color":"332255"}},"cover":{"uri":"artist"},"artists":[{"name":"Тест"}],"releaseDate":"2026-10-29T21:00:00+00:00"}]}}"#
+    assert decode("panes",raw)?=="release\t21\tЗаря\tТест\tdisc\tartist\t332255\tсингл\t2026-10-29T21:00:00+00:00\n"
+    assert decode("block",raw)?=="album\t21\t\tЗаря\tТест\tdisc\n"
+    assert decode("panes",r#"{"result":{"inStyleTabs":[{"title":"Ночь","items":[{"data":{"album":{"id":5,"title":"Свет"}}}]}]}}"#)?=="@tab\tНочь\nalbum\t5\t\tСвет\t\n"
+}
+
+fn historySub(item:std.json.Cursor) -> str {
+    let source=item.field("subtitleElements") ?? { return "" }
+    let subtitle=""
+    loop {
+        let .Some(s)=source.next_elem() ?? { break } else { break }
+        let name=safe(s.as_str() ?? "")
+        if name!="" {
+            if subtitle!="" { subtitle.push(", ") }
+            subtitle.push(name)
+        }
+        if subtitle.len()>500 { break }
+    }
+    subtitle
+}
+fn recentPair(root:std.json.Cursor) -> str {
+    let out=""
+    for key in "favorites,history".split(",") {
+        let item=root.field(key) ?? { continue }
+        let liked=key=="favorites"
+        let action=if liked { "likes" } else { "history" }
+        let title=stringField(item,"title")
+        if title=="" { continue }
+        let count=item.field("count") ?? item
+        let sub=if liked { songCount(count.as_u64() ?? 0) } else { historySub(item) }
+        let url=imageUri(item)
+        if url=="" { url=firstTrackCover(item) ?? "" }
+        if url.len()>1500 { url="" }
+        out.push("jump\t$action\t\t$title\t$sub\t$url\n")
+    }
+    out
+}
+fn firstTrackCover(item:std.json.Cursor) -> str fails { std.json.Bad } {
+    let list=item.field("trackCovers")?
+    let .Some(first)=list.next_elem()? else { return "" }
+    stringField(first,"uri")
+}
+test "paired shortcuts keep safe destinations and actual track counts" {
+    let data=r#"{"result":{"favorites":{"title":"Нравится","count":122,"cover":{"uri":"fav"}},"history":{"title":"История","trackCovers":[{"uri":"song"}],"subtitleElements":["Тест","Море\nльда"]}}}"#
+    assert decode("pair",data)?=="jump\tlikes\t\tНравится\t122 трека\tfav\njump\thistory\t\tИстория\tТест, Море льда\tsong\n"
+}
+
+fn editorialBanner(value:std.json.Cursor) -> str {
+    if stringField(value,"advDisclaimer")!="" { return "" }
+    let theme=value.field("lightTheme") ?? value
+    let image=stringField(theme,"imageUrl")
+    if image=="" { image=stringField(value,"imageUrl") }
+    if image.len()>1500 { return "" }
+    let title=stringField(value,"title")
+    let detail=stringField(value,"subtitle")
+    let action=value.field("action") ?? value
+    let link=feedPath(stringField(action,"weblink"))
+    if title=="" || link=="" { return "" }
+    let to=routeFromPath(link)
+    // An unsupported route can still be opened in the browser, through
+    // a fixed HTTPS first-party host. Never treat it as an API endpoint.
+    if to=="" { to="musicWeb\t$link\t" }
+    "$to\t$title\t$detail\t$image\n"
+}
+fn promoAlbums(root:std.json.Cursor) -> str {
+    let rows=root.field("albumBanners") ?? { return "" }
+    releaseCards(rows) ?? ""
+}
+test "editorial routes keep the first party path and never dispatch a paid banner" {
+    assert routeFromPath("https://www.music.yandex.kz/tag/jazz?from=main")=="tag\tjazz\t"
+    assert routeFromPath("/non-music/category/comedy/albums")=="category\tcomedy\t"
+    assert routeFromPath("https://music.yandex.ru.example/album/1")==""
+    assert routeFromPath("https://music.yandex.ru//evil.invalid")==""
+    assert routeFromPath("/non-music/category/../albums")==""
+    assert decode("editorial",r#"{"result":{"title":"А","advDisclaimer":"Реклама","action":{"weblink":"/album/9"}}}"#)?==""
+    assert decode("editorial",r#"{"result":{"title":"А","action":{"weblink":"https://external.example/album/9"}}}"#)?==""
+    assert decode("editorial",r#"{"result":{"title":"А","subtitle":"Б","action":{"weblink":"/album/9"},"lightTheme":{"imageUrl":"image/%%"}}}"#)?=="album\t9\t\tА\tБ\timage/%%\n"
+    assert decode("block",r#"{"result":{"promotions":[{"title":"В","action":{"weblink":"/post/news"}}]}}"#)?=="musicWeb\t/post/news\t\tВ\t\t\n"
+    assert decode("promoAlbums",r#"{"result":{"albumBanners":[{"album":{"id":101,"title":"Свет","coverUri":"front"},"cover":{"uri":"back"}}]}}"#)?.starts_with("release\t101\tСвет\t\tfront\tback\t")
+}
+
+fn categoryKeys(root:std.json.Cursor) -> str fails { std.json.Bad } {
+    let source=root.field("albums")?
+    let keys=Vec.new<str>()
+    loop {
+        let .Some(item)=source.next_elem()? else { break }
+        let id=item.as_str() ?? num(item.as_u64() ?? { continue })
+        if numberId(id) { keys.push(id.clone()) }
+        if keys.len()>=10000 { break }
+    }
+    std.text.join(keys,",")
+}
+test "podcast category accepts album ids only" {
+    let route="op\trequest\nkind\tcategoryKeys\nid\tcomedy_funny_talks"
+    assert dispatch(route)=="GET\t/non-music/category/comedy_funny_talks/albums"
+    assert decode("categoryKeys",r#"{"result":{"albums":[2,"5","../x",null,7]}}"#)?=="2,5,7"
+    assert dispatch("op\trequest\nkind\talbumBatch\nid\t2,5")=="GET\t/albums\talbum-ids\t2,5"
+    assert dispatch("op\trequest\nkind\talbumBatch\nid\t2,...")==""
+    assert decode("albumBatch",r#"{"result":[{"id":2,"title":"Голоса","artists":[{"name":"Иван"}]}]}"#)?=="album\t2\t\tГолоса\tИван\n"
+}
+
+test "podcast charts decode typed previews and full positions, editorial captions stay attached" {
+    let chart=r#"{"result":{"items":[{"type":"chart_album_item","data":{"chart":{"position":1},"album":{"title":"Голоса","id":208,"cover":{"imageUri":"img"}},"likesCount":15}},{"type":"chart_album_item","data":{"chart":{"position":2},"album":{"id":209,"title":"Наука"}}}]}}"#
+    assert decode("block",chart)?=="album\t208\t\tГолоса\t\timg\nalbum\t209\t\tНаука\t\n"
+    let full=r#"{"result":{"chartPositions":[{"album":{"id":208,"title":"Голоса","cover":{"imageUri":"img"}},"chartPosition":{"position":1}}]}}"#
+    assert decode("block",full)?=="album\t208\t\tГолоса\t\timg\n"
+    let sample=r#"{"result":{"items":[{"data":{"album":{"id":117,"title":"Разговор","cover":{"imageUri":"img"}}}},{"type":"playlist_item","data":{"description":"В дорогу","playlist":{"owner":{"uid":24},"kind":76,"title":"Город"}}}]}}"#
+    assert decode("block",sample)?=="album\t117\t\tРазговор\t\timg\nsharedList\t76\t24\tГород\t@В дорогу\n"
+}
+test "continue listening uses album targets and rounds up partial minutes" {
+    let sample=r#"{"result":{"lastPlayed":{"data":{"track":{"title":"Глава 7"},"album":{"id":27,"cover":{"uri":"book"}},"durationLeft":61}},"bookshelf":{"title":"Моя\nполка","covers":[{"uri":"a"}]},"newEpisodes":{"title":"Эпизоды"}}}"#
+    assert decode("block",sample)?=="album\t27\t\tГлава 7\t2 минуты\tbook\njump\tshelf\t\tМоя полка\t\ta\njump\tepisodes\t\tЭпизоды\t\n"
 }

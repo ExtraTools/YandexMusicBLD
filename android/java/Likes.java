@@ -16,7 +16,7 @@ final class Likes {
     private static void hint(String s){Toast.makeText(app,s,Toast.LENGTH_SHORT).show();}
     private static String cloudIds(Collection<String> ids){
         StringJoiner joined=new StringJoiner(",");
-        for(String id:ids)if(Store.numeric(id))joined.add(id);
+        for(String id:ids)if(Store.trackKey(id))joined.add(id);
         return joined.toString();
     }
     static final class Snapshot {
@@ -32,7 +32,7 @@ final class Likes {
             Journal.event("likes_parse_error",body.length);throw invalid;
         }
         for(String key:raw.split("\n")){
-            if(Store.numeric(key))snapshot.order.add(key);
+            if(Store.trackKey(key))snapshot.order.add(key);
             else if(key.startsWith("@skipped\t")&&snapshot.skipped==0){
                 snapshot.skipped=Integer.parseInt(key.substring(9));
                 if(snapshot.skipped<=0)throw new IOException();
@@ -41,6 +41,21 @@ final class Likes {
         if(snapshot.order.isEmpty()&&!raw.isEmpty()||snapshot.order.size()>150000)throw new IOException();
         Journal.event("likes_snapshot",snapshot.order.size(),new TraceLine().n("bytes",body.length).n("skipped",snapshot.skipped));
         return snapshot;
+    }
+    // Some catalog servers reject a whole mixed request when a private
+    // upload is no longer available. Retry the ordinary IDs once and only
+    // for a client-side catalog rejection. Never retry auth or rate limits.
+    static List<Track> resolve(String group)throws Exception{
+        try{return Net.batch("tracks",group,"").tracks;}
+        catch(Net.Status bad){
+            if(bad.code!=400&&bad.code!=404&&bad.code!=422)throw bad;
+            StringJoiner plain=new StringJoiner(",");
+            for(String key:group.split(","))if(Store.numeric(key))plain.add(key);
+            if(plain.length()==group.length())throw bad;
+            if(plain.length()==0)return Collections.emptyList();
+            Net.guard();
+            return Net.batch("tracks",plain.toString(),"").tracks;
+        }
     }
     private static Snapshot fetch(List<Track> cached,boolean full)throws Exception{
         Snapshot snapshot=references(Net.bytes("likes","",""));
@@ -57,7 +72,7 @@ final class Likes {
             if(batches.isEmpty())continue;
             for(String group:batches.split("\n")){
                 Net.guard();
-                for(Track t:Net.batch("tracks",group,"").tracks)if(order.contains(t.id))models.put(t.id,t);
+                for(Track t:resolve(group))if(order.contains(t.id))models.put(t.id,t);
             }
         }
         for(String key:ids){
@@ -85,12 +100,12 @@ final class Likes {
             for(Track t:result)resolved.add(t.id);
             for(String key:snapshot.order)if(resolved.contains(key)||library.lookup(key)!=null)remote.add(key);
         }
-        if(snapshot.skipped>0)for(String id:before)if(Store.numeric(id))remote.add(id);
+        if(snapshot.skipped>0)for(String id:before)if(Store.trackKey(id))remote.add(id);
         if(before.equals(likes)){
             updated.addAll(remote);
         }else{
             // Bound the size of the three CSV fields entering one native call.
-            if(remote.size()<40000&&likes.size()<40000&&before.size()<40000){
+            if(remote.size()+likes.size()+before.size()<60000){
                 String rows=call("mergeLikes","before",cloudIds(before),"current",cloudIds(likes),"remote",cloudIds(remote));
                 if(!rows.isEmpty())Collections.addAll(updated,rows.split(","));
             }else{

@@ -23,6 +23,10 @@ final class Gestures {
         peakX=Math.max(peakX,Math.abs(e.getRawX()-x));
         peakY=Math.max(peakY,Math.abs(e.getRawY()-y));
     }
+    float drop(MotionEvent e){
+        float d=e.getRawY()-y;
+        return !multi&&d>slop&&d>peakX?d:0;
+    }
     String end(MotionEvent e,String area){
         if(state==GestureState.NONE)return "ignore";
         state=GestureState.NONE;move(e);
@@ -31,6 +35,8 @@ final class Gestures {
             "multi",multi?1:0,"momentum",momentum?1:0,"slop",slop*100/scale,
             "left",e.getRawX()<x?1:0,"down",e.getRawY()>y?1:0,
             "dx",Math.round(peakX*100/scale),"dy",Math.round(peakY*100/scale),
+            "end",1,"releaseX",Math.round(Math.abs(e.getRawX()-x)*100/scale),
+            "releaseY",Math.round(Math.abs(e.getRawY()-y)*100/scale),
             "ms",Math.max(0,e.getEventTime()-start));
     }
     static void protect(View v){
@@ -140,7 +146,7 @@ final class Gestures {
         }
     }
     static void animate(View area,String from,String to,boolean back){
-        String[] parts=call("motion","from",from,"to",to,"systemAnimation",android.animation.ValueAnimator.areAnimatorsEnabled()?1:0,
+        String[] parts=call("motion","blood",1,"from",from,"to",to,"systemAnimation",android.animation.ValueAnimator.areAnimatorsEnabled()?1:0,
             "transitions",get("transitions"),"eco",get("eco"),"return",back?1:0).split("\t");
         if(parts.length!=3)return;
         float offset=dp(Integer.parseInt(parts[2]));

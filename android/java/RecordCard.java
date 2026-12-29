@@ -10,10 +10,26 @@ import static app.local.yandexmusicbld.Main.W;
 
 /** Album, spoken series or playlist. Holds no Activity or View references. */
 final class RecordCard {
-    final String title,label,line,credit,artist,cover,description;
+    final String title,label,line,credit,artist,cover,description,publisher,restriction,likeCount;
+    boolean showAbout;
     RecordCard(String[] parts){
         title=parts[1];label=parts[2];line=parts[3];credit=parts[4];
-        artist=parts[5];cover=parts[6];description=parts[7];
+        artist=parts[5];cover=parts[6];description=parts[7];publisher=parts.length>8?parts[8]:"";restriction=parts.length>9?parts[9]:"";
+        likeCount=parts.length>10?parts[10]:"";
+    }
+    boolean spoken(){return label.equals("Подкаст")||label.equals("Сказка")||label.equals("Аудиокнига");}
+    String about(){
+        java.util.List<String> lines=new java.util.ArrayList<>();
+        String plain=description;
+        if(plain.indexOf('<')>=0||plain.indexOf('&')>=0){
+            // Convert markup to plain text. Android's null ImageGetter cannot load external images.
+            plain=android.text.Html.fromHtml(plain,android.text.Html.FROM_HTML_MODE_COMPACT).toString().replace("\ufffc","").trim();
+        }
+        if(!plain.isEmpty())lines.add(plain);
+        if(!credit.isEmpty())lines.add((credit.contains(", ")?"Чтецы: ":"Чтец: ")+credit);
+        if(!publisher.isEmpty())lines.add(publisher);
+        if(!restriction.isEmpty())lines.add(restriction);
+        return lines.isEmpty()?"Описания пока нет.":TextUtils.join("\n\n",lines);
     }
     void art(Main h,ImageView image,int size){
         String address=cover;
@@ -38,7 +54,7 @@ final class RecordCard {
     void listFavorite(Main h){
         Browse b=h.browse;if(b.unavailable())return;
         if(b.entity.equals("album")){b.favorite(false);return;}
-        String id=b.entityId,owner=b.owner;
+        String id=b.entityId,owner=b.ownList()?Net.uid():b.owner;
         if(!Store.numeric(owner)){h.toast("Нет данных о владельце плейлиста");return;}
         ChoiceSheet.showRows(h,title,"likeList\tВ коллекцию\nunlikeList\tУбрать из коллекции\n","",action->
             h.fetch(action,id,()->Net.api(action,id,owner),ok->h.toast(action.equals("likeList")?"Сохранено":"Убрано из коллекции")));

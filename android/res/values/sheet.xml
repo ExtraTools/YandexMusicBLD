@@ -1,0 +1,6 @@
+<resources>
+    <style name="RsSheetMotion" parent="@android:style/Animation.Dialog">
+        <item name="android:windowEnterAnimation">@anim/rs_sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/rs_sheet_exit</item>
+    </style>
+</resources>

@@ -14,25 +14,42 @@ final class Offline {
     private static final class Snapshot {
         String owner="";
         long audio,stream,art;
-        final Set<String> saved=new HashSet<>(),cached=new HashSet<>();
+        final Set<String> cached=new HashSet<>();
+        final Map<String,Long> saved=new HashMap<>();
+        final Map<String,String> exports=new HashMap<>();
+        void put(String id,long bytes){
+            Long old=saved.put(id,bytes);
+            audio+=bytes-(old==null?0:old);
+        }
+        void exports(){
+            String prefix="mediaCopy."+owner+".";
+            for(Map.Entry<String,?> entry:prefs.getAll().entrySet()){
+                String key=entry.getKey();
+                if(!key.startsWith(prefix)||!(entry.getValue() instanceof String))continue;
+                int end=key.indexOf('.',prefix.length());
+                if(end<=prefix.length())continue;
+                String id=key.substring(prefix.length(),end),uri=(String)entry.getValue();
+                if(Store.trackKey(id)&&uri.startsWith("content:"))exports.put(mediaKey(uri),id);
+            }
+        }
         void scan(File folder,boolean permanent){
             File[] files=folder.listFiles();
             if(files==null)return;
             for(File f:files){
                 String name=f.getName();
                 if(!name.endsWith(permanent?".data":".audio"))continue;
-                int end=name.indexOf(permanent?'.':'-');
+                int end=permanent?name.length()-5:name.lastIndexOf('-');
                 if(end<=0)continue;
-                String id=name.substring(0,end);
+                String id=permanent?TrackKey.completed(name):name.substring(0,end);
                 long bytes=f.length();
-                if(!Store.numeric(id)||bytes<=0||!permanent&&!CacheFiles.fresh(f,System.currentTimeMillis()))continue;
-                if(permanent){saved.add(id);audio+=bytes;}
+                if(!Store.trackKey(id)||bytes<=0||!permanent&&!CacheFiles.fresh(f,System.currentTimeMillis()))continue;
+                if(permanent)put(id,bytes);
                 else{cached.add(id);stream+=bytes;}
             }
         }
         boolean same(Snapshot other){
             return owner.equals(other.owner)&&audio==other.audio&&stream==other.stream&&art==other.art&&
-                saved.equals(other.saved)&&cached.equals(other.cached);
+                saved.equals(other.saved)&&cached.equals(other.cached)&&exports.equals(other.exports);
         }
     }
     private static volatile Snapshot latest=new Snapshot();
@@ -46,7 +63,7 @@ final class Offline {
             latest=new Snapshot();latest.owner=user;additions.clear();
         }
         additions.put(id,bytes);
-        if(latest.saved.add(id))latest.audio+=bytes;
+        latest.put(id,bytes);
         update();
     }
     static void refresh(){
@@ -60,21 +77,64 @@ final class Offline {
             if(ticket!=generation.get())return;
             Snapshot next=new Snapshot();next.owner=user;
             if(!user.isEmpty()){
-                next.scan(download,true);
+                next.scan(download,true);next.exports();
                 next.scan(cache,false);
             }
             next.art=Artwork.size(covers);
             Net.ui.post(()->{
                 if(ticket!=generation.get()||!user.equals(Net.uid()))return;
                 for(Map.Entry<String,Long> delta:additions.entrySet()){
-                    if(next.saved.add(delta.getKey()))next.audio+=delta.getValue();
+                    next.put(delta.getKey(),delta.getValue());
                 }
                 additions.clear();
                 if(!latest.same(next)){latest=next;update();}
             });
         });
     }
-    static boolean saved(Track t){return !t.local()&&latest.saved.contains(t.id);}
+    // MediaStore inserts into the primary volume. Library queries use the
+    // external aggregate. Both aliases represent the same MediaStore row.
+    private static String mediaKey(String uri){
+        String source="content://media/external_primary/audio/media/";
+        return uri.startsWith(source)?"content://media/external/audio/media/"+uri.substring(source.length()):uri;
+    }
+    static boolean saved(Track t){return !t.local()&&latest.saved.containsKey(t.id);}
+    static final class Totals {
+        long bytes;
+        int copies;
+        boolean incomplete;
+        String label(int count){
+            return call("deviceSummary","visible",count,"bytes",bytes,"copies",copies,"incomplete",incomplete?1:0);
+        }
+    }
+    // Merge only known exported copies. Two different recordings can have
+    // identical titles, artists and durations. Prefer the internal download.
+    static Totals deviceRows(ArrayList<Track> rows){
+        Snapshot view=latest;
+        Totals totals=new Totals();
+        HashSet<String> ids=new HashSet<>(),files=new HashSet<>();
+        for(Track t:rows)if(!t.local())ids.add(t.id);
+        int keep=0;
+        for(Track t:rows){
+            long bytes;
+            if(t.local()){
+                String file=mediaKey(t.id);
+                if(!files.add(file))continue;
+                bytes=t.localBytes;
+                String original=view.exports.get(file);
+                if(original!=null&&!ids.add(original)){
+                    totals.copies++;
+                    if(bytes==0||bytes>Long.MAX_VALUE-totals.bytes)totals.incomplete=true;
+                    else totals.bytes+=bytes;
+                    continue;
+                }
+            }else bytes=view.saved.getOrDefault(t.id,0L);
+            if(bytes==0||bytes>Long.MAX_VALUE-totals.bytes)totals.incomplete=true;
+            else totals.bytes+=bytes;
+            rows.set(keep++,t);
+        }
+        if(keep<rows.size())rows.subList(keep,rows.size()).clear();
+        return totals;
+    }
     static boolean playable(Track t){return t.local()||saved(t)||(on("musicCache")&&latest.cached.contains(t.id));}
     static long audio(){return latest.audio;}
     static long stream(){return latest.stream;}

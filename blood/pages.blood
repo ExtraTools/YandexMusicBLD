@@ -78,6 +78,20 @@ fn qualityView(s:Map<str,str>) -> str {
 }
 fn equalizer(s:Map<str,str>) -> str {
     let ui = head("Эквалайзер","back","")
+    if appearance(s)!="blood" {
+        let w=capDp(n(s,"width"),220,8192)
+        let h=capDp(n(s,"eqArea"),180,8192)
+        let columns=w>=488 && h<452
+        let compact=!columns && h<442
+        let options=if columns { std.num.min(244u64,(w*34+50)/100) } else { w }
+        let top=if columns { 4u64 } else { 134u64 }
+        let reset=if columns || compact { 0u64 } else { 62u64 }
+        let plot=capDp(lowered(h,top+120+reset),88,292)
+        let layout=if columns {"columns"} else if compact {"short"} else {"portrait"}
+        let title=if compact { "Эквалайзер" } else if yes(s,"equalizer") { val(s,"preset") } else { "Включить эквалайзер" }
+        ui.push("rsEq\t$layout\t$options\t$plot\t$title\n")
+        return ui
+    }
     ui.push(opt(s,"equalizer","Эквалайзер","wave"))
     if yes(s,"equalizer") {
         ui.push(item("eqPick","Пресет",val(s,"preset"),"settings"))

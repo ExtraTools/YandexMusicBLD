@@ -36,13 +36,22 @@ fn searchHint(s:Map<str,str>) -> str {
     }
     if yes(s,"loading") { return "text\tИщем треки…" }
     if yes(s,"error") && intent=="both" { return "retry\tПовторить поиск в каталоге" }
-    if n(s,"visible")==0 && !yes(s,"sections") { return "text\tНичего не найдено" }
+    if n(s,"visible")==0 && !yes(s,"sections") {
+        if yes(s,"rs") && intent=="both" {
+            let query=val(s,"q")
+            return "empty\tПо запросу «$query» ничего не нашлось"
+        }
+        return "text\tНичего не найдено"
+    }
+    if yes(s,"rs") && yes(s,"more") { return "expand\tЕщё треки" }
     if intent=="both" && n(s,"next")>0 && n(s,"next")<n(s,"pages") { return "next\tЕщё треки" }
     ""
 }
 test "pasting links, empty queries and offline search" {
     let p="op\tsearchHint\nsigned\t1\n"
     assert dispatch(p)=="explore"
+    assert dispatch("$p\nq\tМоре\nrs\t1")=="empty\tПо запросу «Море» ничего не нашлось"
+    assert dispatch("$p\nq\tМоре\nrs\t1\nvisible\t100\nmore\t1")=="expand\tЕщё треки"
     assert dispatch("$p\noffline\t1").starts_with("import")
     assert dispatch("$p\nq\thttps://music.yandex.ru/artist/32").starts_with("open")
     assert dispatch("$p\nq\thttps://example.invalid/track/1").starts_with("text")

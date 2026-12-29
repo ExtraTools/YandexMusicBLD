@@ -34,6 +34,7 @@ final class CatalogActions {
         if(host.browse.unavailable())return;
         switch(action){
             case "blocked":
+                if(!blood){host.browse.browse("dislikes","");break;}
                 new Menu("Не рекомендовать")
                     .item("Скрытые треки",()->host.listing("dislikedTracks","","Скрытые треки"))
                     .item("Скрытые исполнители",()->host.browse.browse("dislikedArtists","")).open();
@@ -55,7 +56,7 @@ final class CatalogActions {
                 if(!on("private"))discover.item("История поиска",()->host.act("recentSearch"));
                 discover.open();break;
             case "clearSearch":
-                new AlertDialog.Builder(host).setTitle("Очистить историю поиска?")
+                new RsPrompt(host).setTitle("Очистить историю поиска?")
                     .setMessage("Все запросы в этом аккаунте Яндекса будут удалены.")
                     .setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,i)->
                     host.fetch("clearSearch","",()->Net.api("clearSearch","",""),ok->{
@@ -75,16 +76,31 @@ final class CatalogActions {
     }
     void allowArtist(String id){
         host.fetch("undislikeArtist",id,()->Net.api("undislikeArtist",id,""),ok->{
+            RsFavorites.remember("muted",id,"",false);
             host.toast("Исполнитель снова в рекомендациях");
-            if(host.page.equals("browse")&&host.browse.section.equals("dislikedArtists"))host.browse.reload();
+            if(host.browse.onDislikes())host.browse.allowed(id,true);
+            else if(host.page.equals("browse")&&host.browse.section.equals("dislikedArtists"))host.browse.reload();
         });
     }
     private void mutate(String action,String id,String query,String feedback){
         if(host.browse.unavailable())return;
-        host.fetch(action,id,()->Net.api(action,id,query),ok->host.toast(feedback));
+        host.fetch(action,id,()->Net.api(action,id,query),ok->{
+            if(action.equals("likeArtist")||action.equals("unlikeArtist")||action.equals("dislikeArtist"))
+                host.details.cards.favoriteChanged(id,action.equals("likeArtist"));
+            String type=action.equals("dislikeArtist")?"muted":action.endsWith("Artist")?"artist":
+                action.endsWith("Album")?"album":"list";
+            RsFavorites.remember(type,id,query,!action.startsWith("unlike"));
+            host.rsLibrary.invalidate(type);
+            if(type.equals("list"))host.details.cards.invalidateLists();
+            updateTransport();
+            host.toast(feedback);
+        });
     }
     void biography(){
         if(host.browse.unavailable())return;
+        if(!blood&&host.browse.hasArtist()&&!host.browse.artist.bio.isEmpty()){
+            host.browse.biography(host.browse.artist.bio);return;
+        }
         String id=host.browse.entityId,name=host.browse.title;
         host.fetch("artistInfo",id,()->Net.decode("artistInfo",Net.bytes("artistInfo",id,"")),s->{
             if("listing".equals(host.page)&&"artist".equals(host.browse.entity)&&id.equals(host.browse.entityId))details(name,s);
@@ -138,7 +154,8 @@ final class CatalogActions {
         if(b.unavailable())return;
         String kind=b.entity,id=b.entityId,owner=b.owner,name=b.title;
         Menu menu=new Menu(name);
-        if(host.entityHero!=null&&!b.hasArtist())menu.item("Сортировка",()->host.act("sort")).item("Перемешать",()->host.act("random"));
+        if(host.entityHero!=null&&b.ownList())menu.item("Управление плейлистом",()->host.act("listSettings"));
+        if(host.entityHero!=null&&!b.hasArtist())menu.item("Поиск по списку",()->host.act("listFilter")).item("Сортировка",()->host.act("sort")).item("Перемешать",()->host.act("random"));
         boolean list=kind.equals("playlist")||kind.equals("sharedList");
         String scope=list?(kind.equals("playlist")?Net.uid():owner):kind;
         if("artist".equals(kind)){
@@ -178,7 +195,7 @@ final class CatalogActions {
             TextView part=host.add(form,host.txt(fields[1],16,600,PAPER),F,W);part.setTextIsSelectable(true);
             host.spacer(form,12);
         }
-        new AlertDialog.Builder(host).setTitle(title).setView(scroll).setPositiveButton("Готово",null).show();
+        new RsPrompt(host).setTitle(title).setView(scroll).setPositiveButton("Готово",null).show();
     }
     void people(Track t){
         if(t==null||t.local()||host.browse.unavailable())return;
@@ -187,9 +204,10 @@ final class CatalogActions {
         host.fetch("people",t.id,()->performers(t),people->{
             if(!host.active||ticket!=peopleRequest||!from.equals(host.page))return;
             if(people.isEmpty()){host.toast("Нет сведений об исполнителях");return;}
+            if(!blood&&RsInfoSheets.artists(host,people))return;
             ScrollView scroll=new ScrollView(host);LinearLayout content=host.col();
             host.inset(content,10,9);scroll.addView(content);
-            AlertDialog dialog=new AlertDialog.Builder(host).setTitle(t.title).setView(scroll).setNegativeButton("Закрыть",null).create();
+            android.app.Dialog dialog=new RsPrompt(host).setTitle(t.title).setView(scroll).setNegativeButton("Закрыть",null).create();
             for(Browse.Entry e:people){
                 LinearLayout line=host.add(content,host.row(),F,68);host.inset(line,9,6);
                 ImageView art=host.add(line,new CoverView(host),48,48);e.bind(art,144);
@@ -246,7 +264,8 @@ final class CatalogActions {
             return info.isEmpty()?credits:"Описание\t"+info+"\n"+credits;
         },s->details(t.title,s));
     }
-    void reset(){chips=null;sequence++;previous="";options=Collections.emptyList();}
+    void detachSuggestions(){chips=null;sequence++;}
+    void reset(){detachSuggestions();previous="";options=Collections.emptyList();}
     void suggestionList(LinearLayout view){
         chips=view;
         String text=host.query.trim();
@@ -255,7 +274,7 @@ final class CatalogActions {
         if(text.isEmpty())suggest(text);
     }
     void suggest(String term){
-        if(!Net.signed()||on("offline")||on("private")||chips==null||term.length()>200||term.contains("://"))return;
+        if(!Net.signed()||on("offline")||on("private")||chips==null||term.length()>200||term.contains("://")||(!blood&&!term.isEmpty()))return;
         if(previous.equals(term)&&!options.isEmpty()){drawSuggestions(options);return;}
         int request=++sequence,e=Net.epoch;
         Net.async(e,()->{
@@ -266,10 +285,13 @@ final class CatalogActions {
                 for(String item:data.split("\n"))if(!item.trim().isEmpty()&&!item.trim().equalsIgnoreCase(term)&&unique.size()<9)unique.add(item.trim());
                 Net.ui.post(()->{
                     if(e!=Net.epoch||host.isDestroyed()||!host.page.equals("search")||!term.equals(host.query.trim())||sequence!=request||on("private"))return;
-                    previous=term;options=new ArrayList<>(unique);drawSuggestions(options);
+                    suggestions(term,new ArrayList<>(unique));
                 });
             }catch(Exception ex){Journal.event("suggest_error",1);}
         });
+    }
+    void suggestions(String term,List<String> items){
+        previous=term;options=items;drawSuggestions(options);
     }
     private void drawSuggestions(List<String> labels){
         if(chips==null)return;
@@ -277,9 +299,27 @@ final class CatalogActions {
         View scroller=(View)chips.getParent();
         scroller.setVisibility(labels.isEmpty()?View.GONE:View.VISIBLE);scroller.scrollTo(0,0);
         for(String value:labels){
-            TextView v=host.add(chips,host.one(value,14,610,DIM),W,42);host.inset(v,10,2);
-            v.setMaxWidth(dp(230));
-            v.setOnClickListener(t->{if(host.search!=null){host.search.setText(value);host.search.setSelection(value.length());}});
+            TextView v;
+            if(blood){
+                v=host.add(chips,host.one(value,14,610,DIM),W,42);host.inset(v,10,2);
+                v.setMaxWidth(dp(230));
+            }else{
+                boolean first=chips.getChildCount()==0;
+                View rule=host.add(chips,new View(host),1,48);
+                if(!first)rule.setBackgroundColor((PAPER&0xffffff)|0x14000000);
+                v=host.add(chips,host.txt(value,17,500,PAPER),207,72);
+                v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                v.setGravity(Gravity.TOP|Gravity.START);v.setPadding(dp(11),dp(12),dp(4),dp(12));
+                host.spacer(chips,12);
+            }
+            v.setOnClickListener(t->{
+                if(host.search==null||!host.page.equals("search"))return;
+                host.search.setText(value);host.search.setSelection(host.search.length());
+                if(!blood){
+                    host.hideKeyboard();host.h.removeCallbacks(host.searchRequest);
+                    host.searchRequest.run();
+                }
+            });
         }
     }
 }

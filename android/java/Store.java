@@ -59,18 +59,15 @@ final class Store {
                     in.readUTF(),in.readInt(),in.readUTF(),in.readUTF(),version!=LEGACY?in.readUTF():"",version!=LEGACY?in.readUTF():"",
                     (version==ORDERED||version==MARKED||version==SHADED)?in.readInt():-1,
                     (version==MARKED||version==SHADED)?(in.readBoolean()?1:0):-1,version==SHADED?in.readUTF():"");
-                if(t.local()?t.id.equals(t.source):t.source.equals("ym:"+t.id)&&numeric(t.id))validated.add(t);
+                if(t.local()?t.id.equals(t.source):t.source.equals("ym:"+t.id)&&trackKey(t.id))validated.add(t);
             }
             Journal.event("library_rows",validated.size(),new TraceLine().n("removed",size-validated.size()));
             data.addAll(validated);return true;
         }catch(FileNotFoundException absent){return false;}
          catch(IOException corrupt){Journal.error("read_failed",corrupt);return false;}
     }
-    static boolean numeric(String id){
-        if(id.isEmpty()||id.length()>22)return false;
-        for(int i=0;i<id.length();i++)if(id.charAt(i)<'0'||id.charAt(i)>'9')return false;
-        return true;
-    }
+    static boolean numeric(String id){return TrackKey.numeric(id);}
+    static boolean trackKey(String id){return TrackKey.valid(id);}
     static String userKey(String prefix){return prefix+"."+(Net.signed()?Net.uid():"device");}
     static void writeUser(String prefix,List<Track> tracks){write(userKey(prefix),tracks);}
     static void saveLibrary(){

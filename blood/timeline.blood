@@ -1,0 +1,99 @@
+namespace bld
+
+// History is a sequence of listening sessions, not a set of track IDs.
+// The same title may appear several times, including on adjacent days.
+fn historySeed(data:std.json.Cursor) -> str {
+    let seeds=(data.field("itemId") ?? { return "" }).field("seeds") ?? { return "" }
+    let .Some(one)=seeds.next_elem() ?? { return "" } else { return "" }
+    let seed=one.as_str() ?? ""
+    if radioSeed(seed) { seed.clone() } else { "" }
+}
+fn sourceRow(context:std.json.Cursor) -> str {
+    let kind=stringField(context,"type")
+    let data=context.field("data") ?? context
+    let model=data.field("fullModel") ?? data
+    if kind=="wave" {
+        let w=model.field("wave") ?? model
+        let title=stringField(w,"title")
+        let subtitle=stringField(w,"header")
+        let seed=historySeed(data)
+        let art=stringField(model,"simpleWaveForegroundImageUrl")
+        let binding=if seed.is_empty() { "user:onyourwave" } else { seed.clone() }
+        let name=if title.is_empty() { "Моя волна" } else { title.clone() }
+        let sub=if subtitle.is_empty() { "Моя волна" } else { subtitle.clone() }
+        let cover=if art.len()>1500 { "" } else { art.clone() }
+        return "station\t$binding\t\t$name\t$sub\t$cover\n"
+    }
+    if kind=="album" { return entityCard(model,"album_item") }
+    if kind=="artist" {
+        let artist=model.field("artist") ?? model
+        let id=stringField(artist,"id")
+        let title=stringField(artist,"name")
+        if numberId(id) && title!="" {
+            let artistRow=withImage("artist\t$id\t\t$title\t",artist)
+            return "$artistRow\n"
+        }
+    }
+    if kind=="playlist" {
+        let list=model.field("playlist") ?? model
+        let owner=list.field("owner") ?? list
+        let uid=stringField(owner,"uid")
+        let key=stringField(list,"kind")
+        let title=stringField(list,"title")
+        if numberId(uid) && numberId(key) && title!="" {
+            let amount=stringField(model,"tracksCount")
+            let count=if amount.is_empty() { stringField(list,"trackCount") } else { amount.clone() }
+            let row=withImage("sharedList\t$key\t$uid\t$title\t$count",list)
+            return "$row\n"
+        }
+    }
+    ""
+}
+fn dayRows(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let days=v.field("historyTabs")?
+    let rows=""
+    let left:u64=1000
+    loop {
+        if left==0 { break }
+        let .Some(day)=days.next_elem()? else { break }
+        let date=stringField(day,"date")
+        let items=day.field("items") ?? { continue }
+        let printed=false
+        loop {
+            if left==0 { break }
+            let .Some(item)=items.next_elem()? else { break }
+            let tracks=item.field("tracks") ?? { continue }
+            let first=""
+            let valid=false
+            loop {
+                if left==0 { break }
+                let .Some(entry)=tracks.next_elem()? else { break }
+                left=left-1
+                if !first.is_empty() { continue }
+                let data=entry.field("data") ?? entry
+                let t=data.field("fullModel") ?? data
+                let id=stringField(t,"id")
+                let title=stringField(t,"title")
+                if musicTrackId(stringField(data,"itemId")) { valid=true }
+                if title.is_empty() || !musicTrackId(id) { continue }
+                valid=true
+                let artist=nameList(t) ?? ""
+                let row=withImage("tracks\t$id\t\t$title\t$artist",t)
+                first="$row\n"
+            }
+            if !valid { continue }
+            let source=sourceRow(item.field("context") ?? item)
+            if source.is_empty() && first.is_empty() { continue }
+            if !printed && date!="" { rows.push("@day\t$date\n")
+                printed=true }
+            if !source.is_empty() { rows.push(source) } else { rows.push(first) }
+        }
+    }
+    rows
+}
+test "day order, separate sessions, omitted contexts and waves in history" {
+    let text=r#"{"result":{"historyTabs":[{"date":"Пусто","items":[{"tracks":[]}]},{"date":"2026-03-10","items":[{"context":{"type":"album","data":{"fullModel":{"album":{"id":15,"title":"Край"},"artists":[{"name":"Соль"}]}}},"tracks":[{"data":{"itemId":78}}]},{"context":{"type":"wave","data":{"itemId":{"seeds":["artist:82"]},"fullModel":{"wave":{"title":"Лёд","header":"Радио"}}}},"tracks":[{"data":{"itemId":78}}]}]},{"date":"Вчера","items":[{"tracks":[{"data":{"fullModel":{"id":78,"title":"Пыль"}}}]}]}]}}"#
+    assert decode("timeline",text)?=="@day\t2026-03-10\nalbum\t15\t\tКрай\tСоль\nstation\tartist:82\t\tЛёд\tРадио\t\n@day\tВчера\ntracks\t78\t\tПыль\t\n"
+    assert dispatch("op\trequest\nkind\thistoryItems\nq\t{\"items\":[]}").starts_with("JSON\t/music-history/items\t")
+    assert dispatch("op\trequest\nkind\thistoryItems\nq\tbogus")==""
+}

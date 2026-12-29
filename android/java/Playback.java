@@ -88,7 +88,7 @@ public final class Playback extends Service {
         }
     }
     private static Measurement measurement;
-    private static void remember(Deck d){measurement=d!=null&&d.measured?new Measurement(d):null;}
+    static void remember(Deck d){measurement=d!=null&&d.measured?new Measurement(d):null;}
     static String formatFor(Track t){
         if(t==null)return "";
         if(self!=null&&self.front!=null&&self.front.track==t&&!actualFormat.isEmpty())return actualFormat;
@@ -354,8 +354,8 @@ public final class Playback extends Service {
     }
     private int candidate(){
         if(index<0||index>=queue.size()||queue.size()<2)return -1;
-        if(index+1<queue.size())return index+1;
-        return !on("wave")&&"all".equals(get("repeat"))?0:-1;
+        int pos=QueueOrder.playable(queue,index+1,1,!on("wave")&&"all".equals(get("repeat")),on("family"),false);
+        return pos==index?-1:pos;
     }
     private void endOverlap(){
         h.removeCallbacks(fadeComplete);h.removeCallbacks(manualFade);
@@ -493,28 +493,26 @@ public final class Playback extends Service {
             return;
         }
         if(cmd.equals("stop")){finishTrack();return;}
-        if(end&&next!=null&&next.ready&&candidate()>=0&&cmd.equals(String.valueOf(candidate()))&&queue.get(candidate())==next.track){
-            handOver(candidate(),0);return;
-        }
-        report(end?"finish":"dislike".equals(action)?"dislike":"skip");
-        if(cmd.equals("radio")){more(true);return;}
-        if(cmd.equals("more")){
-            if(Net.signed()&&!on("offline"))more();else finishTrack();
+        if(cmd.equals("radio")||cmd.equals("more")){
+            report(end?"finish":"dislike".equals(action)?"dislike":"skip");
+            if(cmd.equals("radio"))more(true);
+            else if(Net.signed()&&!on("offline"))more();
+            else finishTrack();
             return;
         }
-        int selected=Integer.parseInt(cmd);
-        if(on("offline")&&!Offline.playable(queue.get(selected))){
-            int d="prev".equals(action)?-1:1;
-            int attempts=0;
-            while(selected!=index&&!Offline.playable(queue.get(selected))&&attempts++<queue.size()){
-                selected+=d;
-                if(selected<0||selected>=queue.size()){
-                    if(!"all".equals(get("repeat"))){finishTrack();return;}
-                    selected=Math.floorMod(selected,queue.size());
-                }
-            }
-            if(selected==index&&!Offline.playable(queue.get(selected))){finishTrack();return;}
+        boolean prev="prev".equals(action);
+        int selected=QueueOrder.playable(queue,Integer.parseInt(cmd),prev?-1:1,
+            !on("wave")&&("all".equals(get("repeat"))||!prev&&get("origin").startsWith("local\t")),on("family"),on("offline"));
+        if(selected<0){
+            if(!prev&&on("wave")&&Net.signed()&&!on("offline")){
+                report(end?"finish":"skip");more();
+            }else finishTrack();
+            return;
         }
+        if(end&&next!=null&&next.ready&&selected==candidate()&&queue.get(selected)==next.track){
+            handOver(selected,0);return;
+        }
+        report(end?"finish":"dislike".equals(action)?"dislike":"skip");
         index=selected;put("index",Integer.toString(index));loadTrack(0);
     }
     void more(){more(false);}
@@ -553,9 +551,24 @@ public final class Playback extends Service {
         if(front!=null){front.close();front=null;}
         h.removeCallbacks(checkpoint);
     }
+    private boolean skipExplicit(boolean play){
+        int to=QueueOrder.playable(queue,index+1,1,!on("wave")&&"all".equals(get("repeat")),true,on("offline"));
+        discardSeek();put("elapsed","0");
+        if(to<0){
+            if(play&&on("wave")&&!on("offline")&&Net.signed())more();
+            else failed("Нет доступных треков. Включено скрытие контента 18+");
+            return false;
+        }
+        index=to;playRevision++;put("index",Integer.toString(to));
+        return true;
+    }
     void loadTrack(int from){
         drop();wants=true;regain=false;error="";lastOverlapMs=0;
         Track t=current();if(t==null){stopSelf();return;}
+        if(on("family")&&t.explicit){
+            if(!skipExplicit(true))return;
+            t=current();from=0;
+        }
         if(staged())from=stagedPosition;
         else if(from==0&&t.spoken()&&on("resume")&&!on("private"))from=number(Listening.positionKey(t),0);
         discardSeek();
@@ -608,6 +621,7 @@ public final class Playback extends Service {
         regain=false;
         if(released||current()==null)return;
         if(waitingMore){wants=true;state();return;}
+        if(on("family")&&current().explicit){loadTrack(0);return;}
         if(front==null||front.track!=current()){loadTrack(on("resume")?number("elapsed",0):0);return;}
         wants=true;
         if(!ready()){reopenPending();progressChanged();return;}
@@ -645,6 +659,15 @@ public final class Playback extends Service {
             case "equalizer":applyFx();return;
             case "saveArt":case "covers":publish(false);return;
             case "private":if(on("private"))listen=null;return;
+            case "family":
+                if(on("family")&&current()!=null&&current().explicit){
+                    boolean play=wants;
+                    drop();wants=regain=false;
+                    if(!skipExplicit(play))return;
+                    if(play)loadTrack(0);else{measurement=null;error="";state();}
+                    return;
+                }
+                break;
             case "offline":
                 publish(false);
                 if(on("offline")&&front!=null&&!front.local&&!front.track.local()&&!Offline.playable(front.track)){

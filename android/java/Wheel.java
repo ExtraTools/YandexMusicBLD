@@ -23,8 +23,7 @@ final class Wheel {
     private boolean running;
     private long checked;
     private int revision;
-    private int rsWidth,rsHeight;
-    private boolean rsStyle;
+    RsStations carousel;
     private static final String[][] standard={
         {"user:favorite","Любимые","Твои лайки","","#F32150","heart",""},
         {"","Настроить","Мою волну","","#C11D60","tune",""},
@@ -32,24 +31,29 @@ final class Wheel {
     };
     Wheel(Main screen){host=screen;}
     void clear(){
-        selection=owner="";running=false;checked=0;revision++;stations.clear();holder=null;bar=null;
+        selection=owner="";running=false;checked=0;revision++;stations.clear();holder=null;bar=null;carousel=null;
     }
     void render(){render(null,0,0,0,0);}
     void rs(FrameLayout parent,int left,int top,int width,int height){render(parent,left,top,width,height);}
     private void render(FrameLayout parent,int left,int top,int width,int height){
         if(!Net.signed()||on("offline"))return;
         if(!owner.equals(Net.uid())){clear();owner=Net.uid();}
-        int oldX=bar==null||rsStyle!=(parent!=null)||rsWidth!=width?0:bar.getScrollX();
-        rsStyle=parent!=null;rsWidth=width;rsHeight=height;
-        bar=rsStyle?host.layer(parent,new HorizontalScrollView(host),width,height,0,left,top):
-            host.add(host.body,new HorizontalScrollView(host),F,146);
-        bar.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        bar.setHorizontalScrollBarEnabled(false);
-        holder=host.row();bar.addView(holder);if(!rsStyle)host.inset(holder,14,2);
-        bind();
-        if(oldX>0){HorizontalScrollView page=bar;bar.post(()->{if(page==bar)page.scrollTo(oldX,0);});}
+        if(parent!=null){
+            if(height<76)return;
+            float old=carousel==null?1:carousel.position();
+            bar=null;holder=null;
+            carousel=host.layer(parent,new RsStations(host,width,height,left>0,old,this::bindTap),width,height,0,left,top);
+            bind();
+        }else{
+            int oldX=bar==null?0:bar.getScrollX();
+            carousel=null;
+            bar=host.add(host.body,new HorizontalScrollView(host),F,146);
+            bar.setOverScrollMode(View.OVER_SCROLL_NEVER);bar.setHorizontalScrollBarEnabled(false);
+            holder=host.row();bar.addView(holder);host.inset(holder,14,2);bind();
+            if(oldX>0){HorizontalScrollView page=bar;bar.post(()->{if(page==bar)page.scrollTo(oldX,0);});}
+        }
         String seed=on("wave")?get("station"):"";
-        if(seed.matches("[0-9]+"))seed="track:"+seed;
+        if(Store.trackKey(seed))seed="track:"+seed;
         if(seed.equals("favorites"))seed="user:favorite";
         if(on("private")||on("eco"))seed="";
         if(running||selection.equals(seed)&&checked!=0&&SystemClock.elapsedRealtime()-checked<180000)return;
@@ -74,18 +78,20 @@ final class Wheel {
                 if(e!=Net.epoch||host.isDestroyed()||!owner.equals(Net.uid())||on("offline"))return;
                 if(!fresh.isEmpty())stations=fresh;
                 if(!on("private"))for(String[] option:fresh)rememberName(option[0],option[1]);
-                if(host.page.equals("home")&&holder!=null&&bar!=null&&bar.getScrollX()==0)bind();
+                if(host.page.equals("home")&&!fresh.isEmpty()&&(carousel!=null||bar!=null&&bar.getScrollX()==0))bind();
             });
         });
     }
     private static final int[] swatches={0xfff61942,0xffcb2860,0xffd13228,0xffad1858};
     private void bind(){
+        if(carousel!=null){
+            carousel.bind(stations.isEmpty()?Arrays.asList(standard):stations,stations.isEmpty());return;
+        }
         holder.removeAllViews();
         if(stations.isEmpty())for(String[] item:standard)add(item,true);
         else for(String[] item:stations)add(item,false);
     }
     private void add(String[] item,boolean fallback){
-        if(rsStyle){rsItem(item,fallback);return;}
         String id=item[0],title=item[1],caption=item[2],uri=item[3],type=item[5];
         int column=Math.min(168,Math.max(108,(host.getResources().getConfiguration().screenWidthDp-33)/3));
         LinearLayout outer=host.add(holder,host.col(),column,142);host.inset(outer,4,0);
@@ -124,25 +130,15 @@ final class Wheel {
             else if(fallback&&"all".equals(type))host.act("stationDashboard");
             else host.wave(id);
         });
+        tile.setOnLongClickListener(null);tile.setLongClickable(false);
         if(!id.isEmpty()&&!call("waveActions","id",id).isEmpty())tile.setOnLongClickListener(v->{options(id,title,false);return true;});
-    }
-    private void rsItem(String[] item,boolean fallback){
-        int pos=holder.getChildCount();
-        int column=(pos+1)*rsWidth/3-pos*rsWidth/3;
-        int[] colors={0xff0992ae,0xffc90c46,0xff6a00db,0xff2263b3,0xffca7024};
-        int tint=colors[pos%colors.length];
-        if(!fallback&&item[4].matches("#?[A-Fa-f0-9]{6}"))
-            tint=Color.parseColor(item[4].startsWith("#")?item[4]:"#"+item[4]);
-        String type=item[5],glyph=!fallback?"burst":type.equals("heart")?"liked":type.equals("all")?"radio":"settings";
-        LinearLayout tile=host.add(holder,artTile(host,column,rsHeight,tint,item[1],
-            fallback||item[3].isEmpty()?null:item[3],glyph,"artist".equals(type)),column,rsHeight);
-        bindTap(tile,item,fallback);
     }
     static LinearLayout artTile(Main h,int width,int height,int color,String title,String cover,String glyph,boolean round){
         LinearLayout tile=h.col();tile.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         int size=Math.min(64,Math.min(width-13,Math.max(32,(height-28)/2)));
         int top=Math.max(0,Math.min(20,(height-size-51)/3));
-        tile.setBackground(new Halo(color,top+size/2));
+        StationLight light=new StationLight(h.getResources());
+        light.tint(StationLight.palette(color));light.top(dp(top+size/2),0);tile.setBackground(light);
         h.inset(tile,4,0);h.spacer(tile,top);
         if(cover!=null&&Artwork.visible()){
             ImageView image=h.add(tile,new CoverView(h),size,size);
@@ -160,37 +156,6 @@ final class Wheel {
         text.setGravity(Gravity.CENTER_HORIZONTAL);text.setMaxLines(2);text.setEllipsize(android.text.TextUtils.TruncateAt.END);
         text.setShadowLayer(dp(4),0,1,0x99000000);
         return tile;
-    }
-    // Rounded dome behind each station. The bottom dissolves into the
-    // black tab rail regardless of the aspect ratio or navigation mode.
-    private static final class Halo extends android.graphics.drawable.Drawable{
-        private final android.graphics.Paint ink=new android.graphics.Paint(3);
-        private final int tint,y;
-        private final android.graphics.Path shape=new android.graphics.Path();
-        private android.graphics.Shader border,sky,fall;
-        Halo(int tint,int start){this.tint=tint;this.y=dp(start);}
-        protected void onBoundsChange(android.graphics.Rect r){
-            if(r.width()==0||r.height()<=y)return;
-            float w=r.width(),h=r.height(),radius=Math.min(w*.5f,h-y);
-            shape.rewind();shape.moveTo(0,h);shape.lineTo(0,y+radius);
-            shape.cubicTo(0,y+.42f*radius,.23f*w,y,.5f*w,y);
-            shape.cubicTo(.77f*w,y,w,y+.42f*radius,w,y+radius);
-            shape.lineTo(w,h);shape.close();
-            sky=new android.graphics.LinearGradient(0,y,0,h,new int[]{Main.mix(tint,WHITE,.07f),Main.mix(tint,Color.BLACK,.49f),0xff08040b,Color.BLACK},
-                new float[]{0,.35f,.86f,1},android.graphics.Shader.TileMode.CLAMP);
-            border=new android.graphics.RadialGradient(w*.79f,y+.1f*(h-y),w*.69f,0x62ffffff,0x00ffffff,android.graphics.Shader.TileMode.CLAMP);
-            fall=new android.graphics.LinearGradient(0,0,w,0,0x88000000,0x00000000,android.graphics.Shader.TileMode.CLAMP);
-        }
-        public void draw(android.graphics.Canvas c){
-            if(sky==null)return;
-            ink.setShader(sky);c.drawPath(shape,ink);
-            ink.setShader(fall);c.drawPath(shape,ink);
-            ink.setShader(border);ink.setStyle(android.graphics.Paint.Style.STROKE);ink.setStrokeWidth(dp(1.3f));
-            c.drawPath(shape,ink);ink.setStyle(android.graphics.Paint.Style.FILL);
-        }
-        public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
-        public void setAlpha(int a){ink.setAlpha(a);}
-        public void setColorFilter(android.graphics.ColorFilter f){ink.setColorFilter(f);}
     }
     private static String key(String id){
         String[] parts=id.split(",");Arrays.sort(parts);
@@ -229,6 +194,6 @@ final class Wheel {
             options.add("Открепить");handlers.add(()->host.catalog.setPin(false,id,"station"));
         }
         if(options.isEmpty())return;
-        new AlertDialog.Builder(host).setTitle(name).setItems(options.toArray(new String[0]),(d,i)->handlers.get(i).run()).show();
+        new RsPrompt(host).setTitle(name).setItems(options.toArray(new String[0]),(d,i)->handlers.get(i).run()).show();
     }
 }

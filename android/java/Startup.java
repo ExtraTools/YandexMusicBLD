@@ -19,6 +19,7 @@ final class Startup {
     private int pos=-1;
     private Startup(){
         RsResources.read(Core.app);
+        if(!RsResources.hasFonts())RsFonts.restore(Core.app);
         if(!Store.read("device",songs)){
             load(songs,"library");songs.removeIf(t->!t.local());Store.write("device",songs);
         }

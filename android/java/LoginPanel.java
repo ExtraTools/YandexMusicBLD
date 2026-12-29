@@ -73,7 +73,7 @@ final class LoginPanel implements Net.Login {
         Main m=host;
         if(ended||m==null||!m.active||m.isFinishing()||m.isDestroyed())return;
         if(done&&failure.isEmpty()){
-            cancel();put("offline","0");Profile.fetchRecommendations();m.changed();m.toast("Вход выполнен");Likes.refresh(true);return;
+            cancel();put("offline","0");Profile.fetchRecommendations();m.changed();m.toast("Вход выполнен");Likes.refresh(true);RsFonts.prepare();return;
         }
         boolean waiting=challenge.isEmpty()&&!done;
         String[] copy=call("signIn","failed",done?1:0,"ready",waiting?0:1).split("\t");

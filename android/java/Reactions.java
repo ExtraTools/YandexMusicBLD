@@ -51,5 +51,5 @@ final class Reactions {
             }
         });
     }
-    static void clear(){inFlight.clear();}
+    static void clear(){inFlight.clear();RsFavorites.clear();}
 }

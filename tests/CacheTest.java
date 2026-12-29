@@ -49,7 +49,15 @@ final class CacheTest {
             File saved=Files.createDirectory(root.resolve("saved")).toFile();
             File ready=make(saved,"12.data",now), pause=make(saved,"15.data.part",now), validator=make(saved,"15.data.meta",now);
             File other=make(saved,"catalog.data",now);
+            String key="150a123f-0e22-4222-ae20-a01ff00222aa";
+            File uploaded=make(saved,key+".data",now), held=make(saved,key+".data.part",now);
+            File invalid=make(saved,key+".extra.data",now);
+            require(TrackKey.cover(key)&&TrackKey.cover("12")&&TrackKey.cover("art-aaaabbbbccccddddeeeeffff"));
+            require(!TrackKey.numeric(key)&&!TrackKey.cover("../"+key)&&!TrackKey.cover("99.data"));
+            require(!TrackKey.valid("1".repeat(23))&&!TrackKey.valid("a".repeat(36)));
+            require(TrackKey.completed(key+".data").equals(key)&&TrackKey.completed(key+".data.meta").isEmpty());
             require(CacheFiles.clearDownloads(saved)==0&&!ready.exists()&&pause.exists()&&validator.exists()&&other.exists()&&guarded.exists());
+            require(!uploaded.exists()&&held.exists()&&invalid.exists());
             require(CacheFiles.clearDownloads(saved)==0);
             System.out.println("PASS: audio TTL, paused transfers, scoped download clearing, cover replacement and 500 capacity-bound writes.");
         }finally{

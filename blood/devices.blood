@@ -92,7 +92,7 @@ fn remoteQueue(state:std.json.Cursor) -> str fails { std.json.Bad } {
     loop {
         let .Some(t)=list.next_elem()? else { break }
         let key=stringField(t,"playable_id")
-        if stringField(t,"playable_type")=="TRACK" && numberId(key) {
+        if stringField(t,"playable_type")=="TRACK" && musicTrackId(key) {
             if at==index { selected=songs.len() }
             songs.push(key)
         }
@@ -138,7 +138,7 @@ fn devicePlan(s:Map<str,str>) -> str {
     if op=="status" { return "{$envelope,\"update_playing_status\":{\"playing_status\":$status}}" }
     let seed=val(s,"station")
     let radio=yes(s,"wave") && active
-    let entity=if !radio { "" } else if numberId(seed) { "track:$seed" } else if radioSeed(seed) { seed.clone() } else { "user:onyourwave" }
+    let entity=if !radio { "" } else if musicTrackId(seed) { "track:$seed" } else if radioSeed(seed) { seed.clone() } else { "user:onyourwave" }
     let kind=if radio { "RADIO" } else { "VARIOUS" }
     let repeat=match val(s,"repeat") { "one"=>"ONE","all"=>"ALL",_=>"NONE" }
     let from=if active { "android-other-other-default" } else { "" }
@@ -147,7 +147,7 @@ fn devicePlan(s:Map<str,str>) -> str {
         if op!="send" { return "" }
         for song in val(s,"ids").split(",") {
             let pair=song.split(":")
-            if pair.len()==0 || pair.len()>2 || !numberId(pair[0]) || items.len()>=2000 { return "" }
+            if pair.len()==0 || pair.len()>2 || !musicTrackId(pair[0]) || items.len()>=2000 { return "" }
             let key=pair[0]
             let album=if pair.len()==2 && numberId(pair[1]) { pair[1].clone() } else { "" }
             items.push("{\"playable_id\":\"$key\",\"album_id_optional\":\"$album\",\"playable_type\":\"TRACK\",\"from\":\"$from\"}")

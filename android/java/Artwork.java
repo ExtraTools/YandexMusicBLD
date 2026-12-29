@@ -78,7 +78,7 @@ final class Artwork {
                 return data.length>12000000?null:data;
             }finally{r.release();}
         }
-        if(!t.id.matches("(?:[0-9]+|art-[0-9a-f]{24})")||t.cover.isEmpty())return null;
+        if(!TrackKey.cover(t.id)||t.cover.isEmpty())return null;
         File file=new File(folder(),t.id);
         if(file.isFile()&&file.length()>0&&file.length()<=4000000){
             long now=System.currentTimeMillis();
@@ -104,7 +104,9 @@ final class Artwork {
     }
     static void card(ImageView v,String address,int size,boolean round){
         try{
-            String url=address.replace("%%","200x200");
+            int tile=size<=200?200:size<=520?400:size<=800?600:1000;
+            String shape=address.contains("/get-music-feed-promotion/")?"m1000x1000":tile+"x"+tile;
+            String url=address.replace("%%",shape);
             if(url.startsWith("//"))url="https:"+url;
             if(!url.startsWith("https://"))url="https://"+url;
             String name=Net.url(url).getHost();

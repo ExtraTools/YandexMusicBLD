@@ -7,9 +7,17 @@ fn contact(s:Map<str,str>) -> str {
     let dx=n(s,"dx")
     let dy=n(s,"dy")
     if dx>100000 || dy>100000 { return "ignore" }
-    if val(s,"surface")=="art" {
-        if dy>86 && dy>dx*2 && yes(s,"down") { return "back" }
-        if dx>58 && dx>dy*2 { return if yes(s,"left") { "next" } else { "prev" } }
+    if val(s,"surface")=="strip" && dx>56 && dx>dy {
+        return if yes(s,"left") { "next" } else { "prev" }
+    }
+    let zone=val(s,"surface")
+    if zone=="art" || zone=="player" || zone=="artScrolled" {
+        // Use the displacement at release. A pull that has already returned
+        // to the start must neither dismiss the player nor activate a button.
+        let x=if yes(s,"end") { n(s,"releaseX") } else { dx }
+        let y=if yes(s,"end") { n(s,"releaseY") } else { dy }
+        if zone!="artScrolled" && y>120 && y>dx && yes(s,"down") { return "back" }
+        if zone!="player" && x>56 && x>dy { return if yes(s,"left") { "next" } else { "prev" } }
     }
     if dx>n(s,"slop") || dy>n(s,"slop") || n(s,"ms")>450 { return "ignore" }
     "tap"
@@ -19,6 +27,15 @@ fn motion(s:Map<str,str>) -> str {
     let from=val(s,"from")
     let to=val(s,"to")
     if from=="" || to==from { return "" }
+    if !yes(s,"blood") {
+        if from=="player" && to=="queue" || from=="queue" && to=="player" { return "" }
+        if to=="player" { return "rise\t280\t0" }
+        if from=="player" && yes(s,"return") { return "return\t280\t0" }
+        let source=tabNumber(from)
+        let target=tabNumber(to)
+        if yes(s,"return") || source>0 && target>0 && source>target {return "back\t170\t16"}
+        return "forward\t170\t16"
+    }
     if to=="player" { return "rise\t240\t32" }
     if from=="player" && yes(s,"return") { return "return\t150\t9" }
     let left=tabNumber(from)
@@ -52,7 +69,15 @@ test "gestures do not become track activations" {
     assert dispatch("$tap\nmomentum\t1\n")=="ignore"
     assert dispatch("$tap\ncancel\t1\n")=="ignore"
     assert dispatch("op\tcontact\nsurface\tart\ndx\t68\ndy\t7\nleft\t1\n")=="next"
-    assert dispatch("op\tcontact\nsurface\tart\ndx\t18\ndy\t100\ndown\t1\n")=="back"
+    let pull="op\tcontact\nsurface\tart\ndx\t18\ndown\t1\n"
+    assert dispatch("$pull\ndy\t120\n")=="ignore"
+    assert dispatch("$pull\ndy\t121\n")=="back"
+    assert dispatch("$pull\ndy\t180\nend\t1\nreleaseY\t21\n")=="ignore"
+    assert dispatch("op\tcontact\nsurface\tplayer\ndy\t121\ndown\t1\n")=="back"
+    assert dispatch("op\tcontact\nsurface\tplayer\ndx\t95\nleft\t1\n")=="ignore"
+    assert dispatch("op\tcontact\nsurface\tartScrolled\ndy\t127\ndown\t1\n")=="ignore"
+    assert dispatch("op\tcontact\nsurface\tartScrolled\ndx\t57\nleft\t1\n")=="next"
+    assert dispatch("op\tcontact\nsurface\tart\ndx\t95\nleft\t1\nend\t1\nreleaseX\t36\n")=="ignore"
 }
 test "reordering preserves current track" {
     let req="op\tqueueEdit\ncount\t4\nat\t2\n"
@@ -66,4 +91,17 @@ test "skip transitions when Android animations are off" {
     assert dispatch(nav)==""
     assert dispatch("$nav\nsystemAnimation\t1\n").starts_with("rise")
     assert dispatch("$nav\nsystemAnimation\t1\neco\t1\n")==""
+}
+
+test "RS strip and navigation match the mobile gesture thresholds" {
+    let a="op\tcontact\nsurface\tstrip\nslop\t8\n"
+    assert dispatch("${a}dx\t56\ndy\t1")=="ignore"
+    assert dispatch("${a}dx\t57\ndy\t43\nleft\t1")=="next"
+    assert dispatch("${a}dx\t59\ndy\t66")=="ignore"
+    assert dispatch("${a}dx\t70\ndy\t10\ncancel\t1")=="ignore"
+    let nav="op\tmotion\nfrom\thome\nsystemAnimation\t1\ntransitions\t1\n"
+    assert dispatch("${nav}to\tplayer")=="rise\t280\t0"
+    assert dispatch("${nav}to\tlikes")=="forward\t170\t16"
+    assert dispatch("${nav}to\tlikes\nreturn\t1")=="back\t170\t16"
+    assert dispatch("${nav}to\tplayer\nblood\t1")=="rise\t240\t32"
 }

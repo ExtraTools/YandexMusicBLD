@@ -22,18 +22,19 @@ final class RsUpdateHero extends Art {
     private static final float[] STOPS={0,.20f,.43f,.60f,.78f,.98f,1};
     private final Shader mask=new LinearGradient(0,0,0,1,MASK,STOPS,Shader.TileMode.CLAMP);
     private final Shader morning=new LinearGradient(0,0,0,1,new int[]{0x00ffffff,0x29ffffff,0xffffffff},new float[]{.76f,.83f,1},Shader.TileMode.CLAMP);
-    private final Shader red=glow(0x4dff5425),pink=glow(0x6bff2b96),dark=glow(0xad190619),spark=glow(0x78ff9026);
-    private final boolean moving,oled;
+    private final Shader red=glow(0x4dff5425,0xff4d1f),pink=glow(0x6bff2b96,0xff1a8b),dark=glow(0xad190619,0x100113),spark=glow(0x75ff9026,0xff9026);
+    private final boolean moving,oled,introEnabled;
     private final int delay;
-    private int scroll,highlight;
-    private static Shader glow(int color){return new RadialGradient(0,0,1,color,color&0xffffff,Shader.TileMode.CLAMP);}
+    private int scroll,highlight,top;
+    void topInset(int pixels){top=pixels;}
+    private static Shader glow(int color,int edge){return new RadialGradient(0,0,1,color,edge,Shader.TileMode.CLAMP);}
     RsUpdateHero(Context c){
         super(c,"updateArt",0,0);
         if(digits==null)digits=asset(c,"update-digits.png");
         if(wave==null)wave=asset(c,"update-wave.png");
-        oled=on("amoled");moving=on("motion")&&(!on("eco")||on("saveMotion"));
+        oled=on("amoled");moving=RsStrip.animationsAllowed();introEnabled=on("motion");
         delay=on("limit")?Math.max(0,1000/Math.max(15,number("fps",30))-7):0;
-        brush.setTypeface(type(700));
+        brush.setTypeface(type(650));
     }
     static Bitmap asset(Context c,String key){
         try(InputStream stream=c.getAssets().open(key)){
@@ -79,37 +80,37 @@ final class RsUpdateHero extends Art {
         brush.setShader(null);brush.setAlpha(255);c.restore();
     }
     @Override protected void onDraw(Canvas c){
-        int w=getWidth(),expanded=getHeight();if(w<1||expanded<1)return;
+        int w=getWidth(),expanded=getHeight()-top;if(w<1||expanded<1)return;
         long now=SystemClock.uptimeMillis();
         boolean animate=moving&&ValueAnimator.areAnimatorsEnabled()&&isShown()&&getWindowVisibility()==VISIBLE;
         long wait=Math.max(0,(Updates.checking?now:Updates.spinEnd)-check-220);
         long elapsed=now-check,tail=(wait+413)/414*414;
         boolean spin=animate&&check>0&&elapsed>=0&&elapsed-tail<1360;
-        boolean intro=animate&&!spin&&now-start<780&&check==0;
+        boolean intro=animate&&introEnabled&&!spin&&now-start<780&&check==0;
         boolean looking=Updates.checking||spin&&elapsed-tail<=1150&&!Updates.failed;
         float phase=spin?unit(elapsed/(1360f+tail)):intro?unit((now-start)/780f):1;
         float glide=1-(1-phase)*(1-phase);
         float move=spin?(float)Math.sin(glide*2*Math.PI):(glide-1)*.75f;
         float collapse=unit((float)scroll/Math.max(1,expanded-dp(64))),shrink=collapse*collapse*(3-2*collapse);
-        float h=expanded+(dp(64)-expanded)*collapse;
+        float h=top+expanded+(dp(64)-expanded)*collapse;
         c.save();c.clipRect(0,0,w,h);c.drawColor(Color.BLACK);
         if(wave!=null){
             float origin=-w*.21f*(.50f-.275f*move);
             dst.set(origin,0,origin+w*1.21f,h);c.drawBitmap(wave,null,dst,brush);
         }
-        shade(c,red,.05f*w,.32f*h,.49f*w,.49f*h,1);
-        shade(c,pink,.94f*w,.28f*h,.50f*w,.5f*h,1);
+        shade(c,red,.05f*w,.32f*h,.49f*RsGlow.axis(w,.05f*w),.49f*RsGlow.axis(h,.32f*h),1);
+        shade(c,pink,.94f*w,.28f*h,.5f*RsGlow.axis(w,.94f*w),.5f*RsGlow.axis(h,.28f*h),1);
         if(spin){
             float shine=(float)Math.sin(phase*Math.PI);
-            shade(c,spark,w*glide,h*(.46f+.18f*shine),w*.36f,h*.44f,shine);
+            shade(c,spark,w*(glide+.005f),h*(.465f+.18f*shine),w*.25668f,h*.31268f,shine);
         }
         shade(c,mask,0,0,w,h,1);
-        shade(c,dark,w*.5f,h*.54f,w*.55f,h*.55f,1);
+        shade(c,dark,w*.5f,h*.54f,.55f*RsGlow.axis(w,.5f*w),.55f*RsGlow.axis(h,.54f*h),1);
         c.drawARGB(Math.round(255*((oled?.17f:0)+shrink*.44f)),0,0,0);
         if(light)shade(c,morning,0,0,w,h,1);
         float large=Math.min(Math.min(dp(120),Math.max(dp(42),(expanded-dp(64))*.66f)),(w-dp(36))/Math.max(1.67f,version.length()*.71f-.46f));
         float size=large+(dp(16)-large)*shrink;
-        float cy=(expanded*.493f+dp(6))*(1-shrink)+dp(46)*shrink;
+        float cy=top+(expanded*.493f+dp(6))*(1-shrink)+dp(46)*shrink;
         float width=0;
         for(int i=0;i<version.length();i++)width+=version.charAt(i)=='.'?.25f:.71f;
         float x=(w-width*size)*.5f;
@@ -128,7 +129,7 @@ final class RsUpdateHero extends Art {
         if(opacity>0){
             String label=looking?"Проверяем обновления…":status;
             boolean icon=!looking&&!Updates.failed&&!Updates.staging&&(available||Updates.checked);
-            float line=expanded*.793f-shrink*dp(130);
+            float line=top+expanded*.793f-shrink*dp(130);
             brush.setTextSize(expanded<dp(184)?dp(14):dp(16));
             float max=w-dp(icon?58:32),tw=brush.measureText(label);
             if(tw>max){brush.setTextSize(brush.getTextSize()*max/tw);tw=brush.measureText(label);}

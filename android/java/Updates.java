@@ -33,9 +33,18 @@ final class Updates {
     private static volatile long verifiedCode;
     private static volatile HttpsURLConnection download;
     private static String installing="";
-    private static int percent;
+    static volatile int percent;
     static boolean checked,failed;
     static long spinEnd;
+    // The pinned release header already announces successful checks, transfers
+    // and installs. Preserve every other detail, even with an update available.
+    static boolean showDetail(){
+        if(staging||message.isEmpty())return false;
+        if(failed)return true;
+        if(next!=null&&message.equals("Доступна версия "+next.version))return false;
+        if(ready()&&message.equals("Можно установить "+verifiedVersion))return false;
+        return !message.equals("Установлена последняя версия");
+    }
     static boolean ready(){return !verifiedVersion.isEmpty()&&!verifiedDigest.isEmpty()&&(next==null||verifiedCode>=next.code);}
     static void cancel(){
         if(!cancellable)return;
@@ -61,12 +70,15 @@ final class Updates {
     }
     private static void progress(int current,int total){
         int share=total==0?0:(int)((long)current*100/total);
-        if(share<percent+10)return;
+        if(share<percent+2&&share!=100)return;
         percent=share;
         Net.ui.post(()->{
             if(staging&&cancellable&&!cancelled){
                 message="Загрузка · "+share+" %";
-                Main screen=host.get();if(screen!=null&&screen.active&&screen.page.equals("updates"))update();
+                Main screen=host.get();
+                if(screen!=null&&screen.active&&screen.page.equals("updates")){
+                    if(screen.releases!=null)screen.releases.progress(share);else update();
+                }
             }
         });
     }
@@ -78,6 +90,17 @@ final class Updates {
         String version,tag,apkDigest,patchDigest,notes;
         int code,bytes,delta;
         boolean available;
+        // A manual selection is tied to this exact published build. Do not
+        // change the automatic download policy or carry it over to a new tag.
+        private Boolean picked;
+        boolean choice(){return available&&bytes>0&&delta>0&&delta<bytes&&code==build()+1&&patchDigest.length()==64;}
+        void pick(boolean patch){if(choice())picked=patch;}
+        boolean usePatch(boolean manual){
+            if(!choice())return false;
+            boolean custom=manual&&picked!=null;
+            return "patch".equals(call("updateFile","apk",bytes,"patch",delta,"picked",custom&&picked?1:0,
+                "full",custom?!picked?1:0:on("fullUpdate")?1:0));
+        }
         Release(String version,int code,String notes){
             this.version=version;this.code=code;this.notes=notes;
             tag=apkDigest=patchDigest="";
@@ -197,7 +220,7 @@ final class Updates {
     }
     private static void finishCheck(boolean automatic,Runnable after){
         Runnable done=()->{checking=false;if(!automatic)spinEnd=SystemClock.uptimeMillis();update();if(after!=null)after.run();};
-        if(!automatic&&on("motion")&&!on("eco")){
+        if(!automatic&&RsStrip.animationsAllowed()&&(!Art.blood||on("motion"))){
             long elapsed=SystemClock.uptimeMillis()-lastSpin;
             Net.ui.postDelayed(done,Math.max(0,930-elapsed));
         }else done.run();
@@ -244,18 +267,32 @@ final class Updates {
         try{js.schedule(j);}catch(RuntimeException e){Journal.event("update_schedule_failed",0);}
     }
     static void action(Main main,String command,String title){
-        LinearLayout wrap=main.add(main.dock,main.col(),F,W);main.inset(wrap,16,9);
-        LinearLayout button=main.add(wrap,main.row(),F,blood?53:52);button.setBackground(primaryFill(dp(30)));button.setGravity(Gravity.CENTER);
+        if(main.releases!=null)title=main.releases.dock(command,title);
+        int page=Math.min(main.contentWidth(),600),space=page-32;
+        boolean pair=!blood&&"check".equals(command)&&next==null&&!staging&&!checking&&!ready();
+        int launch=pair?Math.round(Math.max(92,Math.min(144,space*.323f))):0;
+        int span=space-(pair?launch+10:0);
+        if(pair&&span<190)title=failed?"Повторить":"Проверить";
+        else if(pair)title=failed?"Повторить проверку":checked?"Проверить ещё раз":"Проверить обновления";
+        LinearLayout wrap=main.add(main.dock,main.row(),page,W);
+        ((LinearLayout.LayoutParams)wrap.getLayoutParams()).gravity=Gravity.CENTER_HORIZONTAL;
+        wrap.setPadding(dp(16),dp(10),dp(16),dp(6));
+        boolean quiet=!blood&&("busy".equals(command)||"cancelUpdate".equals(command));
+        LinearLayout button=main.add(wrap,main.row(),0,blood?53:52,1);
+        button.setBackground(quiet?rounded(light?0xfff0f0f4:0xff17171b,dp(26)):primaryFill(dp(30)));button.setGravity(Gravity.CENTER);
         if(!"busy".equals(command)){
             main.hit(button,command,title);
             String icon=command.equals("check")?"refresh":command.equals("cancelUpdate")?"pause":"download";
-            if(blood||!command.equals("check")){main.add(button,new Art(main,icon,ON_ACCENT,19),25,F);main.spacer(button,6);}
-        }else{
+            if(blood){main.add(button,new Art(main,icon,ON_ACCENT,19),25,F);main.spacer(button,6);}
+        }else if(blood){
             ProgressBar bar=main.add(button,new ProgressBar(main,null,android.R.attr.progressBarStyleSmall),20,20);
             bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ON_ACCENT));main.spacer(button,9);
         }
-        TextView label=main.add(button,main.one(title,16,800,ON_ACCENT),W,F);
-        label.setGravity(Gravity.CENTER);label.setMaxWidth(dp(Math.max(100,main.getResources().getConfiguration().screenWidthDp-93)));
+        TextView label=main.add(button,main.one(title,16,800,quiet?("busy".equals(command)?DIM:PAPER):ON_ACCENT),W,F);
+        label.setGravity(Gravity.CENTER);
+        label.setMaxWidth(dp(Math.max(64,span-(blood?48:18))));
+        label.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
+        if(pair)RsTesting.launch(main,wrap,launch);
     }
     static void drawTags(Main main){
         LinearLayout title=main.add(main.body,main.row(),F,55);main.inset(title,18,0);
@@ -270,7 +307,7 @@ final class Updates {
                     names.add(r.version+(r==next?"  ·  Доступна":""));positions.add(i);
                 }
                 names.add(version+"  ·  Установлена");positions.add(-1);
-                new AlertDialog.Builder(main).setTitle("История версий")
+                new RsPrompt(main).setTitle("История версий")
                     .setItems(names.toArray(new String[0]),(d,n)->{selected=positions.get(n);main.changed();}).show();
             });
         }
@@ -347,9 +384,8 @@ final class Updates {
         }
         return apk;
     }
-    private static File remote(Release r,File apk,File tmp)throws Exception{
+    private static File remote(Release r,File apk,File tmp,boolean usePatch)throws Exception{
         String origin=DOWNLOAD+r.tag+"/";
-        boolean usePatch="patch".equals(call("updateFile","apk",r.bytes,"patch",r.delta,"full",get("fullUpdate")));
         if(usePatch)try{
             fetch(origin+"YandexMusicBLD-"+build()+"-to-"+r.code+".ympatch",r.delta,r.patchDigest,tmp);
             rebuild(tmp,apk);MessageDigest digest=MessageDigest.getInstance("SHA-256");
@@ -361,31 +397,50 @@ final class Updates {
         fetch(origin+"YandexMusicBLD-"+r.version+"-arm64-v8a.apk",r.bytes,r.apkDigest,apk);
         return apk;
     }
-    private static File local(Uri uri,File apk,File tmp)throws Exception{
+    static final int PICK_ANY=88,PICK_APK=190,PICK_PATCH=191;
+    static boolean isPicker(int kind){return kind==PICK_ANY||kind==PICK_APK||kind==PICK_PATCH;}
+    static Intent fileIntent(int kind){
+        // Document providers disagree about the MIME type for .ympatch.
+        // Match it by content instead of hiding valid files in the picker.
+        return new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .setType(kind==PICK_APK?"application/vnd.android.package-archive":"*/*")
+            .addCategory(Intent.CATEGORY_OPENABLE);
+    }
+    static boolean expectedFile(int kind,int magic){
+        return magic==0x594d5031&&(kind==PICK_PATCH||kind==PICK_ANY)||
+               magic==0x504b0304&&(kind==PICK_APK||kind==PICK_ANY);
+    }
+    private static final class FileMismatch extends IOException{}
+    private static File local(Uri uri,File apk,File tmp,int kind)throws Exception{
         try(InputStream in=app.getContentResolver().openInputStream(uri);FileOutputStream dest=new FileOutputStream(tmp)){
             if(in==null)throw new IOException();byte[] buf=new byte[65536];int n,bytes=0;
             while((n=in.read(buf))!=-1){bytes+=n;if(bytes>UpdatePatch.MAX_APK)throw new IOException();dest.write(buf,0,n);}
         }
         int magic;try(DataInputStream s=new DataInputStream(new FileInputStream(tmp))){magic=s.readInt();}
+        if(!expectedFile(kind,magic))throw new FileMismatch();
         if(magic==0x594d5031)return rebuild(tmp,apk);
-        if(magic!=0x504b0304)throw new IOException();
         if(!tmp.renameTo(apk))throw new IOException();
         return apk;
     }
     static void start(Uri uri){start(uri,null);}
-    private static void start(Uri uri,Runnable after){
+    static void fromFile(Uri uri,int kind){
+        if(uri!=null&&isPicker(kind))start(uri,null,kind);
+    }
+    private static void start(Uri uri,Runnable after){start(uri,after,PICK_ANY);}
+    private static void start(Uri uri,Runnable after,int kind){
         if(staging||checking){if(after!=null)after.run();return;}
         final Release release=uri==null?next:null;
         if(release==null&&uri==null){if(after!=null)after.run();return;}
         if(release!=null&&on("offline")){message="Для обновления нужна сеть";update();if(after!=null)after.run();return;}
         long began=Journal.now();
         Journal.operation("update_fetch",uri==null?"remote":"file",release==null?0:release.code);
-        automaticStage=after!=null;networkAt=0;
+        final boolean usePatch=release!=null&&release.usePatch(after==null);
+        automaticStage=after!=null;networkAt=0;percent=0;
         cancelled=false;cancellable=uri==null;staging=true;message=uri==null?"Загрузка обновления":"Проверяем файл обновления";update();
         Net.io.execute(()->{
             File apk=new File(app.getCacheDir(),"update.apk"),tmp=new File(app.getCacheDir(),"import.tmp");
             try{
-                File ready=uri==null?remote(release,apk,tmp):local(uri,apk,tmp);
+                File ready=uri==null?remote(release,apk,tmp,usePatch):local(uri,apk,tmp,kind);
                 guard();
                 PackageManager pm=app.getPackageManager();
                 int signerFlags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
@@ -417,7 +472,9 @@ final class Updates {
             }catch(Exception ex){
                 if(cancelled)Journal.event("update_cancel",Journal.elapsed(began));
                 else Journal.error("update_error","verify",ex,began);
-                String reason=cancelled?"Загрузка отменена":ex instanceof SecurityException?"Нужна более новая сборка BLD с той же подписью":"Проверка файла не прошла";
+                String reason=cancelled?"Загрузка отменена":ex instanceof FileMismatch?
+                    (kind==PICK_APK?"Выбери установочный файл APK":kind==PICK_PATCH?"Выбери патч .ympatch":"Нужен APK или патч BLD"):
+                    ex instanceof SecurityException?"Нужна более новая сборка BLD с той же подписью":"Проверка файла не прошла";
                 Net.ui.post(()->{cancellable=false;staging=false;automaticStage=false;message=reason;update();
                     if(after!=null){if(!cancelled)notifyRelease();after.run();}
                 });
@@ -430,7 +487,7 @@ final class Updates {
         confirm(activity,f,verifiedVersion);
     }
     static void confirm(Main activity,File apk,String version){
-        new AlertDialog.Builder(activity).setTitle("Обновить BLD до "+version+"?").setMessage("Подпись совпадает. Приложение закроется на время установки. Android может запросить дополнительное подтверждение.")
+        new RsPrompt(activity).setTitle("Обновить BLD до "+version+"?").setMessage("Подпись совпадает. Приложение закроется на время установки. Android может запросить дополнительное подтверждение.")
             .setPositiveButton("Установить",(dialog,i)->{
                 if(!verifiedVersion.equals(version))return;installing=verifiedDigest;
                 if(!activity.getPackageManager().canRequestPackageInstalls()){

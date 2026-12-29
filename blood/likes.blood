@@ -14,7 +14,7 @@ fn likesPolicy(s:Map<str,str>) -> str {
 fn idSet(value:str) -> Map<str,str> {
     let ids=Map.new<str,str>()
     for id in value.split(",") {
-        if numberId(id) { ids.insert(id.clone(),"1") }
+        if musicTrackId(id) { ids.insert(id.clone(),"1") }
     }
     ids
 }
@@ -23,7 +23,7 @@ fn likesBatches(s:Map<str,str>) -> str {
     let count:u64=0
     let out=""
     for id in val(s,"order").split(",") {
-        if !numberId(id) || (skip.get(id) ?? "")=="1" { continue }
+        if !musicTrackId(id) || (skip.get(id) ?? "")=="1" { continue }
         skip.insert(id.clone(),"1")
         if count>0 { out.push(if count%100==0 { "\n" } else { "," }) }
         out.push(id)
@@ -41,7 +41,7 @@ fn mergeLikes(s:Map<str,str>) -> str {
     let out=""
     for key in ["current","remote"] {
         for id in val(s,key).split(",") {
-            if !numberId(id) || (seen.get(id) ?? "")=="1" { continue }
+            if !musicTrackId(id) || (seen.get(id) ?? "")=="1" { continue }
             let existed=(previous.get(id) ?? "")=="1"
             let exists=(current.get(id) ?? "")=="1"
             if key=="current" && existed { continue }

@@ -390,7 +390,7 @@ final class Net {
         ArrayList<String> order=new ArrayList<>();
         for(String line:decoded.split("\n")){
             String[] parts=line.split("\t",-1);
-            if(parts.length==8&&parts[0].equals("@record")){b.record=new RecordCard(parts);continue;}
+            if((parts.length==8||parts.length==10||parts.length==11)&&parts[0].equals("@record")){b.record=new RecordCard(parts);continue;}
             if(parts.length==2&&parts[0].equals("@batch")){b.batch=parts[1];continue;}
             if(parts.length==2&&parts[0].equals("@session")){b.session=parts[1];continue;}
             if(parts.length==2&&parts[0].equals("@id")){if(!models.containsKey(parts[1]))models.put(parts[1],null);if(ordered)order.add(parts[1]);continue;}

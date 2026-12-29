@@ -12,7 +12,7 @@ fn validKey(value:str) -> bool {
 fn idsOnly(value:str) -> bool {
     if value.is_empty() || value.len() > 12000 { return false }
     for id in value.split(",") {
-        if !numberId(id) { return false }
+        if !musicTrackId(id) { return false }
     }
     true
 }
@@ -50,7 +50,9 @@ fn plan(s: Map<str,str>) -> str {
     if kind == "tracks" && idsOnly(id) { return "POST\t/tracks\ttrack-ids\t$id" }
     if kind == "likes" && numberId(uid) { return "GET\t/users/$uid/likes/tracks" }
     if kind == "playlists" && numberId(uid) { return "GET\t/users/$uid/playlists/list" }
-    if !numberId(id) { return "" }
+    let song=kind=="like" || kind=="unlike" || kind=="dislike" || kind=="similar" || kind=="lyrics" || kind=="stream"
+    if song { if !musicTrackId(id) { return "" } }
+    else if !numberId(id) { return "" }
     match kind {
         "like" | "unlike" | "dislike" => {
             if !numberId(uid) { return "" }

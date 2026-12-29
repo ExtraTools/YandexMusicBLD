@@ -33,8 +33,13 @@ def verify(apk, prior=None):
         "0.1.0 (2), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
-        check("name='app.local.yandexmusicbld' versionCode='1' versionName='0.1.0'" in old
-            and signed(prior)==original,"compatible package, signing certificate and version code with prototype")
+        prototype="name='app.local.yandexmusicbld' versionCode='1' versionName='0.1.0'" in old
+        published="name='app.local.yandexmusicbld' versionCode='2' versionName='0.1.0'" in old
+        check(prototype or published,"previous APK is a compatible BLD 0.1.0 package")
+        check(signed(prior)==original,"matches the signing certificate of the "+("prototype" if prototype else "published APK"))
+        if published:
+            check(hashlib.sha256(apk.read_bytes()).digest()!=hashlib.sha256(prior.read_bytes()).digest(),
+                  "same version code, different APK bytes")
     xml=android("aapt","dump","xmltree",apk,"AndroidManifest.xml")
     checks=["android.permission.INTERNET","android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
             "android.permission.FOREGROUND_SERVICE_DATA_SYNC","android.permission.POST_NOTIFICATIONS"]
@@ -50,7 +55,7 @@ def verify(apk, prior=None):
         png=[p for p in names if p.startswith("assets/test.") or p.lower().endswith((".key",".jks",".p12",".keystore",".rs",".slint",".m4a",".flac",".mp3"))]
         check(not png,"no signing stores, test media or old client sources")
         dex=z.read("classes.dex")
-        check(not any(k in dex for k in (b"/Fixtures;",b"/Smoke;",b"/Tones;",b"local-qa-session",b"off-grid",b"app.local.yandexmusicbld.qa")),
+        check(not any(k in dex for k in (b"/Fixtures;",b"/Smoke;",b"/Tones;",b"local-qa-session",b"off-grid",b"app.local.yandexmusicbld.qa",b"app.local.yandexmusicbld.lab",b"BLDqc",b"environment-proxy-ca")),
               "device package excludes synthetic API and synthetic player inputs")
         libs={p for p in names if p.startswith("lib/") and not p.endswith("/")}
         check(libs=={"lib/arm64-v8a/libgate.so","lib/arm64-v8a/libbld.so"},"only the Blood library and JNI bridge")

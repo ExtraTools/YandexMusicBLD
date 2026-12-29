@@ -91,7 +91,7 @@ final class ChoiceSheet {
             int width=dp(Math.min(430,Math.max(230,host.viewport(false)-24)));
             shell.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(dp(height),View.MeasureSpec.AT_MOST));
-            dialog.show();w.setLayout(width,Math.min(dp(height),shell.getMeasuredHeight()));
+            RsPanel.motion(dialog.getWindow());dialog.show();w.setLayout(width,Math.min(dp(height),shell.getMeasuredHeight()));
             View mark=selected;
             if(mark!=null)scroll.post(()->scroll.scrollTo(0,Math.max(0,mark.getTop()-(scroll.getHeight()-mark.getHeight())/2)));
         }

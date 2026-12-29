@@ -11,7 +11,7 @@ fn radioSeed(seed:str) -> bool {
 fn wavePlan(s:Map<str,str>) -> str {
     let source=val(s,"id")
     let batch=normalizedSeeds(source,false)
-    let seeds=if numberId(source) { "track:$source" }
+    let seeds=if musicTrackId(source) { "track:$source" }
         else if batch!="" { batch.replace(",","\",\"") }
         else if source=="favorites" { "user:favorite" }
         else { "user:onyourwave" }

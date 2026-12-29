@@ -30,6 +30,7 @@ static void *run(void *arg) {
         check("op\tqueue\nat\t0\ncount\t2\naction\tnext\n","1");
         check("op\tdecode\nkind\twave\njson\t{\"result\":{\"sequence\":[{\"track\":{\"id\":2,\"title\":\"Track\"}}],\"radioSessionId\":\"x\"}}\n","@session\tx\n2\tTrack");
         check("op\tdecode\nkind\tsearch\njson\t{\"result\":{\"tracks\":{\"results\":[{\"title\":\"ABC\",\"id\":\"99\",\"artists\":[{\"name\":\"Test\"}]}]}}}\n","99\tABC\tTest");
+        check("op\tdecode\nkind\tblock\njson\t{\"result\":{\"items\":[{\"type\":\"chart_album_item\",\"data\":{\"chart\":{\"position\":1},\"album\":{\"id\":208,\"title\":\"Голоса\"}}}]}}\n","album\t208\t\tГолоса\t\n");
         check("op\tdecode\nkind\tstream\njson\t{\"result\":{\"downloadInfo\":{\"urls\":[\"https://example.org/a\"],\"codec\":\"flac\"}}}\n","flac\t0\thttps://");
         blood_thread_leave();
     }

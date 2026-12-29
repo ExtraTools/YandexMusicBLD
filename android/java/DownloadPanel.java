@@ -35,11 +35,11 @@ final class DownloadPanel {
             labels[i]=t.title+" · "+t.artist;
         }
         String owner=Net.uid();
-        new AlertDialog.Builder(host).setTitle(failed?"Ошибки загрузки":"Очередь загрузок")
+        new RsPrompt(host).setTitle(failed?"Ошибки загрузки":"Очередь загрузок")
             .setItems(labels,(d,i)->{
                 if(!Net.uid().equals(owner))return;
                 Track item=saved.get(i);
-                AlertDialog.Builder actions=new AlertDialog.Builder(host).setTitle(item.title)
+                RsPrompt actions=new RsPrompt(host).setTitle(item.title)
                     .setMessage(failed?"Не удалось скачать этот трек.":"Убрать трек из очереди загрузок?")
                     .setNeutralButton("Назад",null)
                     .setNegativeButton("Убрать",(x,t)->{
@@ -57,7 +57,7 @@ final class DownloadPanel {
         boolean tree=android.os.Build.VERSION.SDK_INT<29;
         String where=tree?"в выбранной папке":"в папке «Музыка»";
         String account=Net.uid();
-        new AlertDialog.Builder(host).setTitle("Оставлять копии "+where+"?")
+        new RsPrompt(host).setTitle("Оставлять копии "+where+"?")
             .setMessage("Каждая новая загрузка займёт вдвое больше места. Копии в "+PublicAudio.rootName()+" смогут открыть другие плееры. Они останутся после выхода из аккаунта или удаления BLD.")
             .setPositiveButton(tree?"Выбрать папку":"Включить",(d,i)->{
                 if(!Net.uid().equals(account))return;
@@ -97,7 +97,7 @@ final class DownloadPanel {
     void result(int code,Intent result){
         String user=destinationUser,key=sourceId;
         sourceId=destinationUser="";
-        if(code!=Activity.RESULT_OK||result==null||!Net.uid().equals(user)||!Store.numeric(key))return;
+        if(code!=Activity.RESULT_OK||result==null||!Net.uid().equals(user)||!Store.trackKey(key))return;
         File file=new File(Transfers.folder(),key+".data");
         PublicAudio.copies.execute(()->{
             try{PublicAudio.copy(file,result.getData(),user);Net.ui.post(()->host.toast("Копия сохранена"));}

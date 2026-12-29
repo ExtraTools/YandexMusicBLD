@@ -26,7 +26,7 @@ fn notice(s:Map<str,str>) -> str {
     match action {
         "windows"=>"windows\tВерсия для ПК",
         "updates"=>"updates\tК обновлениям",
-        "history"=>"updates\tИстория версий",
+        "history"=>"history\tИстория версий",
         _=>"close\tПонятно",
     }
 }
@@ -112,4 +112,71 @@ test "notice text supports RS formatting and strictly local links" {
     assert newsMarkup("<i>Текст</p>")==""
     assert newsMarkup("<script>x</script>")==""
     assert newsMarkup("<b onclick=x>ошибка</b>")==""
+}
+
+// The safe viewport excludes system bars. Keep the action and dismiss
+// controls fixed even when a poster or an article needs to scroll.
+fn newsCard(s:Map<str,str>) -> str {
+    let w=capDp(n(s,"width"),204,8192)
+    let room=capDp(n(s,"height"),174,8192)-24
+    let poster=yes(s,"poster")
+    let short=room<380
+    let hide=if yes(s,"archive") { 44u64 } else { 0u64 }
+    let bound=std.num.min(418u64,w-if w<364 { 24u64 } else { 32u64 })
+    let width=if poster { std.num.min(bound,std.num.max(300u64,(room-hide-80)*360/396)) } else { bound }
+    let pad=if poster { (width*22+180)/360 } else if width<345 { 18u64 } else { 22u64 }
+    let art=if poster { 0u64 } else if short { 58u64 } else {
+        std.num.min(124u64,std.num.min((room*235+500)/1000,(width*36+50)/100))
+    }
+    let footer=if short { 67u64 } else if poster { 52+pad } else { 86u64 }
+    let button=if short { 46u64 } else if poster { 52u64 } else { 50u64 }
+    let steps=if yes(s,"many") { std.num.min(126u64,(width-2*pad)/2) } else { 0u64 }
+    let available=width-2*pad-steps
+    let label=match val(s,"action") {
+        "updates"=>if available<196 { "Обновления" } else { "Открыть обновления" },
+        "history"=>if available<172 { "История" } else { "История версий" },
+        "windows"=>if available<200 { "Для Windows" } else { "Скачать для Windows" },
+        _=>"Понятно",
+    }
+    let title=if short || width<330 { 23u64 } else { 26u64 }
+    let header=match val(s,"kind") {
+        "important"=>"Важное",
+        "news"=>"Новости BLD",
+        _=>"Информация",
+    }
+    "$width\t$room\t$pad\t$art\t$footer\t$button\t$steps\t$title\t$label\t$header"
+}
+
+// A viewed item stays accessible via the bell. An explicit hide action
+// excludes it from both the automatic queue and the archive.
+fn noticeOrder(s:Map<str,str>) -> str {
+    let seen=val(s,"shown")
+    let omit=val(s,"hidden")
+    let shown=",$seen,"
+    let hidden=",$omit,"
+    let order=""
+    let first=""
+    for id in val(s,"items").split(",") {
+        if id.len()<=80 && validKey(id.replace(".","-")) && !hidden.contains(",$id,") {
+            if order!="" { order.push(",") }
+            order.push(id)
+            if first=="" && !shown.contains(",$id,") { first=id.clone() }
+        }
+    }
+    "$first\t$order"
+}
+
+test "bulletin pager has an independent history of seen and hidden ids" {
+    let s="op\tnoticeOrder\nitems\tn1,n12,hello.1\n"
+    assert dispatch(s)=="n1\tn1,n12,hello.1"
+    assert dispatch("$s\nshown\tn1\nhidden\tn12")=="hello.1\tn1,hello.1"
+    assert dispatch("$s\nshown\tn1,n12,hello.1")=="\tn1,n12,hello.1"
+    assert dispatch("$s\nhidden\tn1,n12,hello.1")=="\t"
+}
+test "notice action and navigation stay within the mobile card" {
+    let s="op\tnewsCard\nwidth\t390\nheight\t818\naction\tupdates\nkind\tnews\n"
+    assert dispatch(s)=="358\t794\t22\t124\t86\t50\t0\t26\tОткрыть обновления\tНовости BLD"
+    assert dispatch("$s\nmany\t1").contains("\t126\t26\tОбновления\t")
+    assert dispatch("$s\nheight\t296\nposter\t1\nmany\t1\narchive\t1").starts_with("300\t272\t18\t0\t67\t46")
+    assert dispatch("$s\nwidth\t320\nheight\t340\naction\thistory").ends_with("\t23\tИстория версий\tНовости BLD")
 }

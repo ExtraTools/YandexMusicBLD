@@ -15,6 +15,7 @@ final class Browse {
     final Main host;
     String section="",title="",entity="",entityId="",owner="",term="";
     private List<Entry> cards=new ArrayList<>();
+    int catalogTab;
     ArtistPage.Data artist;
     RecordCard record;
     boolean hasRecord(){
@@ -31,9 +32,9 @@ final class Browse {
         final List<Entry> cards;
         final ArtistPage.Data artist;
         final RecordCard record;
-        final int first,offset;
+        final int first,offset,catalogTab;
         Cursor(Browse b,String page){
-            artist=b.artist;record=b.record;
+            artist=b.artist;record=b.record;catalogTab=b.catalogTab;
             destination=page;section=b.section;term=b.term;entity=b.entity;id=b.entityId;owner=b.owner;title=b.host.heading;
             first=b.host.positions.getOrDefault(page,0);offset=b.host.offsets.getOrDefault(page,0);
             query=b.host.listQueries.getOrDefault(page,"");
@@ -41,7 +42,7 @@ final class Browse {
             cards=page.equals("listing")?null:b.cards;
         }
         void apply(Browse b){
-            if(cards!=null){b.cards=cards;b.section=section;b.term=term;}
+            if(cards!=null){b.cards=cards;b.section=section;b.term=term;b.catalogTab=catalogTab;}
             if(songs!=null){
                 results.clear();results.addAll(songs);
                 b.artist=artist;b.record=record;
@@ -61,7 +62,7 @@ final class Browse {
     void restore(Memory state){returnStates.putAll(state.states);state.active.apply(this);}
     void invalidate(){revision++;}
     void clear(){
-        revision++;returnStates.clear();cards=Collections.emptyList();artist=null;record=null;
+        revision++;returnStates.clear();cards=Collections.emptyList();catalogTab=0;artist=null;record=null;
         entity=entityId=title=owner=section=term="";
         results.clear();host.listQueries.remove("listing");
     }
@@ -80,6 +81,12 @@ final class Browse {
     }
     static final class Entry {
         final String type,id,scope,title,sub,cover,modified;
+        final Track track;
+        Entry(Track t){this(t,0);}
+        Entry(Track t,int position){
+            type="@track";id=t.id;scope=position>0?Integer.toString(position):"";title=t.title;sub=t.artist;
+            cover="";modified="";track=t;
+        }
         Entry(String k,String ref,String extra,String name,String hint){
             this(k,ref,extra,name,hint,"");
         }
@@ -87,12 +94,12 @@ final class Browse {
             this(k,ref,extra,name,hint,url,"");
         }
         Entry(String k,String ref,String extra,String name,String hint,String url,String stamp){
-            type=k;id=ref;scope=extra;title=name;sub=hint;cover=url;modified=stamp;
+            type=k;id=ref;scope=extra;title=name;sub=hint;cover=url;modified=stamp;track=null;
         }
         static Entry from(String[] v){
             if(v.length<5||v.length>6)return null;
             String name=v[0].equals("station")?Wheel.name(v[1],v[3]):v[3];
-            String subtitle=v[0].equals("sharedList")?(v[4].isEmpty()?"Плейлист":"Треков · "+v[4]):v[4];
+            String subtitle=v[0].equals("sharedList")?(v[4].startsWith("@")?v[4].substring(1):v[4].isEmpty()?"":"Треков · "+v[4]):v[4];
             if(v[0].equals("concert"))subtitle=Landing.when(v[2],subtitle);
             return new Entry(v[0],v[1],v[2],name,subtitle,v.length==6?v[5]:"");
         }
@@ -115,7 +122,7 @@ final class Browse {
         if(on("offline")){host.toast("Включён офлайн-режим");return true;}
         return false;
     }
-    private static List<Entry> read(String kind,String q)throws Exception{
+    static List<Entry> read(String kind,String q)throws Exception{
         return read(kind,q,10);
     }
     static List<Entry> preview(String kind)throws Exception{
@@ -132,7 +139,7 @@ final class Browse {
             for(String line:data.split("\n")){
                 String[] parts=line.split("\t",-1);
                 if(kind.equals("playlists")&&(parts.length==3||parts.length==5)){
-                    entries.add(new Entry("playlist",parts[0],"",parts[1],"Треков · "+parts[2],
+                    entries.add(new Entry("playlist",parts[0],"",parts[1],call("recordCount","total",parts[2]),
                         parts.length==5?parts[4]:"",parts.length==5?parts[3]:""));
                 }else{
                     Entry e=Entry.from(parts);if(e!=null)entries.add(e);
@@ -148,21 +155,37 @@ final class Browse {
         if(kind.startsWith("find")&&q.trim().isEmpty()){host.toast("Введи название в поиске");return;}
         int ticket=++revision;
         String before=host.page;
-        host.fetch(kind,q,()->read(kind,q),items->{
+        boolean standard=!blood;
+        host.fetch(kind,q,()->standard?RsCatalog.load(kind,q):read(kind,q),items->{
             if(ticket!=revision||!before.equals(host.page))return;
             if(tab==null)enter("browse");else host.enterTab(tab,"browse");
-            cards=items;section=kind;term=q;host.draw();
+            accept(kind,q,items);host.draw();
         });
+    }
+    void accept(String kind,String q,List<Entry> items){
+        RsFavorites.fromCollection(kind,items);
+        cards=items;section=kind;term=q;catalogTab=kind.equals("shelf")?1:0;
     }
     void reload(){
         int ticket=++revision;String kind=section,q=term;
-        host.fetch(kind,q,()->read(kind,q),items->{
+        boolean standard=!blood;
+        host.fetch(kind,q,()->standard?RsCatalog.load(kind,q):read(kind,q),items->{
             if(ticket!=revision||!host.page.equals("browse"))return;
+            RsFavorites.fromCollection(kind,items);
             cards=items;host.changed();
         });
     }
+    void biography(String body){
+        revision++;enter("browse");
+        accept("artistBio",body,Collections.emptyList());host.draw();
+    }
     void showCards(List<Entry> list,String name){
-        revision++;enter("browse");cards=list;section="shelfCards";term=name;host.draw();
+        revision++;enter("browse");cards=list;catalogTab=0;section="shelfCards";term=name;host.draw();
+    }
+    int rank(int i){
+        if(!"browse".equals(host.page)||!section.equals("shelfCards")||i<0||i>=cards.size())return 0;
+        Entry entry=cards.get(i);
+        return entry.track==null||entry.scope.isEmpty()?0:Integer.parseInt(entry.scope);
     }
     void openEntry(Entry e){
         if(host.landing.open(e))return;
@@ -181,7 +204,16 @@ final class Browse {
         }
         return sorted;
     }
+    boolean onDislikes(){return host.page.equals("browse")&&section.equals("dislikes");}
+    boolean hiddenTrackList(){return onDislikes()&&catalogTab==0||host.page.equals("listing")&&entity.equals("dislikedTracks");}
+    void allowed(String id,boolean artist){
+        if(!onDislikes())return;
+        List<Entry> kept=new ArrayList<>(cards);
+        kept.removeIf(e->e.type.equals(artist?"artist":"@track")&&e.id.equals(id));
+        cards=kept;host.changed();
+    }
     void render(){
+        if(!blood||onDislikes()||section.equals("timeline")||section.equals("artistBio")){new RsCatalog(host,this).render(cards);return;}
         // Bind taps to the exact ordering which is visible in the list.
         List<Entry> cards=section.equals("playlists")?ordered(this.cards,number("listSort",0)):this.cards;
         if(cards.isEmpty()){
@@ -222,24 +254,27 @@ final class Browse {
         host.list.setOnItemLongClickListener((parent,v,i,pos)->{
             int index=i-host.list.getHeaderViewsCount();if(index<0||index>=cards.size())return false;
             Entry e=cards.get(index);
+            return extra(e);
+        });
+    }
+    boolean extra(Entry e){
             if(e.type.equals("station")&&!section.equals("pins")){
                 host.wheel.options(e.id,e.title,section.equals("likedWaves"));return true;
             }
             if(section.equals("pins")){
-                new AlertDialog.Builder(host).setTitle(e.title).setPositiveButton("Открепить",(d,k)->host.catalog.setPin(false,e.id,e.type.equals("sharedList")?e.scope:e.type)).setNegativeButton("Отмена",null).show();return true;
+                new RsPrompt(host).setTitle(e.title).setPositiveButton("Открепить",(d,k)->host.catalog.setPin(false,e.id,e.type.equals("sharedList")?e.scope:e.type)).setNegativeButton("Отмена",null).show();return true;
             }
-            if(section.equals("dislikedArtists")){
-                new AlertDialog.Builder(host).setTitle(e.title).setPositiveButton("Вернуть в рекомендации",(d,k)->host.catalog.allowArtist(e.id)).setNegativeButton("Отмена",null).show();return true;
+            if(section.equals("dislikedArtists")||onDislikes()&&e.type.equals("artist")){
+                new RsPrompt(host).setTitle(e.title).setPositiveButton("Вернуть в рекомендации",(d,k)->host.catalog.allowArtist(e.id)).setNegativeButton("Отмена",null).show();return true;
             }
             return false;
-        });
     }
     void listing(String kind,String id,String scope,String label){listing(kind,id,scope,label,null);}
     void listing(String kind,String id,String scope,String label,String tab){
         listing(kind,id,scope,label,tab,false);
     }
     void allTracks(){
-        if(hasArtist())listing("artist",entityId,"",title,null,true);
+        if(hasArtist())listing("artist",entityId,"",blood?title:"Все треки",null,true);
     }
     private void listing(String kind,String id,String scope,String label,String tab,boolean all){
         if(unavailable())return;
@@ -255,6 +290,7 @@ final class Browse {
             entity=kind;entityId=id;title=record==null?label:record.title;owner=scope;
             artist=profile?new ArtistPage.Data(id,label,batch.tracks):null;
             results.clear();results.addAll(batch.tracks);host.heading=title;host.draw();
+            if(host.entityHero!=null)host.entityHero.loadMarks();
         });
     }
     void related(Track source,List<Track> suggestions){
@@ -271,7 +307,10 @@ final class Browse {
         String key=entityId;
         ChoiceSheet.showRows(host,title,"like\tВ коллекцию\nunlike\tУбрать из коллекции\n","",action->{
             String op=action+(artist?"Artist":"Album");
-            host.fetch(op,key,()->Net.api(op,key,""),ok->host.toast(action.equals("like")?"Сохранено":"Убрано из коллекции"));
+            host.fetch(op,key,()->Net.api(op,key,""),ok->{
+                if(artist)host.details.cards.favoriteChanged(key,action.equals("like"));
+                host.toast(action.equals("like")?"Сохранено":"Убрано из коллекции");
+            });
         });
     }
     void tools(){
@@ -296,9 +335,9 @@ final class Browse {
         EditText e=new EditText(host);e.setSingleLine();e.setText(name);e.setSelection(name.length());
         e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});e.setHint("Название");
         LinearLayout wrapper=host.col();host.inset(wrapper,20,8);host.add(wrapper,e,F,52);
-        AlertDialog form=new AlertDialog.Builder(host).setTitle(kind==null?"Новый личный плейлист":"Переименовать")
+        android.app.Dialog form=new RsPrompt(host).setTitle(kind==null?"Новый личный плейлист":"Переименовать")
             .setView(wrapper).setPositiveButton(kind==null?"Создать":"Сохранить",null).setNegativeButton("Отмена",null).show();
-        form.getButton(-1).setOnClickListener(v->{
+        form.findViewById(android.R.id.button1).setOnClickListener(v->{
             String value=e.getText().toString().trim();if(value.isEmpty()){e.setError("Нужно название");return;}
             form.dismiss();
             if(kind==null){
@@ -313,18 +352,20 @@ final class Browse {
     }
     private void refreshCards(){
         if(!"playlists".equals(section))return;
-        host.fetch("playlists","",()->read("playlists",""),items->{
+        boolean standard=!blood;
+        host.fetch("playlists","",()->standard?RsCatalog.load("playlists",""):read("playlists",""),items->{
             if(!"playlists".equals(section))return;
+            RsFavorites.fromCollection("playlists",items);
             cards=items;if("browse".equals(host.page))host.changed();
         });
     }
     void menu(){
         if(!ownList()||unavailable())return;
         String id=entityId,name=title;
-        new AlertDialog.Builder(host).setTitle(name).setItems(new String[]{"Переименовать","Сделать личным","Открыть доступ по ссылке","Удалить плейлист"},(d,i)->{
+        new RsPrompt(host).setTitle(name).setItems(new String[]{"Переименовать","Сделать личным","Открыть доступ по ссылке","Удалить плейлист"},(d,i)->{
             if(i==0){titleInput(id,name,null);return;}
             if(i==3){
-                new AlertDialog.Builder(host).setTitle("Удалить «"+name+"»?").setMessage("Плейлист исчезнет из твоего аккаунта Яндекса.")
+                new RsPrompt(host).setTitle("Удалить «"+name+"»?").setMessage("Плейлист исчезнет из твоего аккаунта Яндекса.")
                     .setPositiveButton("Удалить",(dialog,k)->host.fetch("listDelete",id,()->Net.api("listDelete",id,""),ok->{
                         host.toast("Плейлист удалён");if(ownList()&&id.equals(entityId))host.onBackPressed();refreshCards();
                     })).setNegativeButton("Отмена",null).show();
@@ -336,11 +377,12 @@ final class Browse {
     }
     void choose(Track t){
         if(unavailable())return;
+        if(!blood){RsInfoSheets.addToList(host,t);return;}
         host.fetch("playlists","",()->read("playlists",""),items->{
             List<Entry> rows=ordered(items,number("listSort",0));
             String[] options=new String[1+rows.size()];options[0]="＋ Создать плейлист";
             for(int i=0;i<rows.size();i++)options[i+1]=rows.get(i).title;
-            new AlertDialog.Builder(host).setTitle("Добавить в плейлист").setItems(options,(d,i)->{
+            new RsPrompt(host).setTitle("Добавить в плейлист").setItems(options,(d,i)->{
                 if(i==0)create(t);else edit(t,rows.get(i-1).id,false);
             }).show();
         });
@@ -365,7 +407,7 @@ final class Browse {
             Net.api(remove?"listRemove":"listAdd",id,head[0]+","+at+","+t.id+","+album);
             return remove?"Трек убран":"Трек добавлен";
         },message->{
-            host.toast(message);refreshCards();
+            host.toast(message);host.details.cards.invalidateLists();refreshCards();
             if(ownList()&&id.equals(entityId))listing("playlist",id,"",title);
         });
     }
@@ -382,7 +424,7 @@ final class Browse {
             String[] keys=groups.keySet().toArray(new String[0]);String[] titles=new String[keys.length+1];
             for(int i=0;i<keys.length;i++)titles[i]=groups.get(keys[i]).get(0)[1];
             titles[keys.length]="Сбросить настройки";
-            new AlertDialog.Builder(host).setTitle("Настроить волну").setItems(titles,(d,index)->{
+            new RsPrompt(host).setTitle("Настроить волну").setItems(titles,(d,index)->{
                 if(index==keys.length){put("waveOptions","");host.wave("");return;}
                 List<String[]> values=groups.get(keys[index]);String[] names=new String[values.size()];
                 LinkedHashSet<String> selected=new LinkedHashSet<>(Arrays.asList(get("waveOptions").split(",")));
@@ -391,7 +433,7 @@ final class Browse {
                     names[j]=values.get(j)[2];
                     if(selected.remove(values.get(j)[3]))current=j;
                 }
-                new AlertDialog.Builder(host).setTitle(titles[index]).setSingleChoiceItems(names,current,(dia,which)->{
+                new RsPrompt(host).setTitle(titles[index]).setSingleChoiceItems(names,current,(dia,which)->{
                     dia.dismiss();String seed=values.get(which)[3];
                     if(keys[index].equals("station"))host.wave(seed);
                     else{if(!seed.isEmpty())selected.add(seed);put("waveOptions",String.join(",",selected));host.wave("");}

@@ -20,7 +20,7 @@ final class ArtistPage {
         Browse.Entry profile;
         WeakReference<ArtistPage> shown=new WeakReference<>(null);
         boolean fetching;
-        String error="";
+        String error="",bio="",likeCount="";
         Data(String key,String label,List<Track> songs){
             id=key;
             String name=label;
@@ -29,7 +29,7 @@ final class ArtistPage {
             }
             profile=new Browse.Entry("artist",id,"",name,"Исполнитель");
             blocks.add(new Landing.Def("","artistSummary"));
-            for(String line:call("artistModules").split("\n")){
+            for(String line:call("artistModules","theme",blood?"blood":"dark").split("\n")){
                 String[] row=line.split("\t",-1);
                 if(row.length==2)blocks.add(new Landing.Def(row[1],row[0]));
             }
@@ -51,11 +51,16 @@ final class ArtistPage {
         data.shown=new WeakReference<>(this);
         if(host.entityHero!=null)host.entityHero.render();else compact();
         if(rows>0){
+            if(!blood){
+                LinearLayout list=new RsShelves(host).heading(body,"Популярные треки",host.browse::allTracks);
+                list.setContentDescription("Все треки исполнителя");
+            }else{
             LinearLayout popular=host.add(body,host.row(),F,W);host.inset(popular,18,8);
             TextView label=host.add(popular,host.txt("Популярные треки",20,810,PAPER),0,W,1);
             label.setMaxLines(2);label.setMinHeight(dp(38));
             host.add(popular,new Art(host,"right",DIM,19),34,40);
             host.hit(popular,"","Все треки исполнителя");popular.setOnClickListener(v->host.browse.allTracks());
+            }
             for(int i=0;i<Math.min(rows,host.visible.size());i++){
                 final int at=i;
                 LinearLayout track=host.add(body,host.trackRow(i,null),F,Art.blood?66:76);
@@ -110,6 +115,36 @@ final class ArtistPage {
         data.profile.bind(photo,200);
         if(!"Исполнитель".equals(name.getText().toString()))host.browse.title=host.heading=data.profile.title;
     }
+    private void playlists(Landing.Def def){
+        FrameLayout row=host.add(surface,new FrameLayout(host),F,96);
+        Art icon=host.layer(row,new Art(host,"landing",WHITE,28),64,64,0,16,16);
+        icon.setBackground(rounded(0xfffc3f1d,dp(32)));
+        int width=host.contentWidth()-150;
+        host.layer(row,host.one(def.title,17,500,PAPER),width,22,0,96,26).setGravity(Gravity.TOP);
+        host.layer(row,host.one(data.profile.title,15,400,DIM),width,22,0,96,50).setGravity(Gravity.TOP);
+        host.layer(row,new Art(host,"right",DIM,24),24,24,0,host.contentWidth()-44,36);
+        host.hit(row,"",def.title+". "+data.profile.title);
+        row.setOnClickListener(v->{if(attached())host.browse.showCards(def.items,"Плейлисты");});
+    }
+    private void biography(){
+        int width=host.contentWidth()>560?320:host.contentWidth()-32;
+        int height=Math.round(width*.9f);
+        FrameLayout row=host.add(surface,new FrameLayout(host),F,height+32);
+        FrameLayout tile=host.layer(row,new FrameLayout(host),width,height,0,16,16);
+        tile.setBackground(rounded(0xff333333,dp(16)));tile.setClipToOutline(true);
+        if(Artwork.visible()&&!data.profile.cover.isEmpty()){
+            CoverView face=host.layer(tile,new CoverView(host),F,F,0,0,0);
+            data.profile.bind(face,600);face.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            face.setClipToOutline(false);
+        }
+        View tint=host.layer(tile,new View(host),F,Math.round(height*.4f),Gravity.BOTTOM,0,0);
+        tint.setBackground(new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0,0xb3000000}));
+        host.layer(tile,host.one("Об исполнителе",22,700,WHITE),width-32,32,0,20,height-72).setGravity(Gravity.TOP);
+        host.layer(tile,host.one("Ещё",15,400,0x99ffffff),width-32,24,0,20,height-40).setGravity(Gravity.TOP);
+        host.hit(tile,"","Об исполнителе. Ещё");
+        tile.setOnClickListener(v->{if(attached())host.browse.biography(data.bio);});
+    }
     private void release(Landing.Def def){
         Browse.Entry item=def.items.get(0);
         LinearLayout row=host.add(surface,host.row(),F,W);host.inset(row,18,13);
@@ -127,8 +162,13 @@ final class ArtistPage {
             Landing.Def def=data.blocks.get(shown);
             if(!def.complete)break;
             shown++;
+            if(!blood&&"artistMixes".equals(def.uri)){
+                if(!def.items.isEmpty())playlists(def);
+                if(!data.bio.isEmpty())biography();
+                continue;
+            }
             if(def.items.isEmpty())continue;
-            if("artistRelease".equals(def.uri))release(def);
+            if(blood&&"artistRelease".equals(def.uri))release(def);
             else host.landing.shelf(def,surface,false);
         }
         if(shown>=data.blocks.size()){state.setVisibility(View.GONE);return;}
@@ -166,9 +206,15 @@ final class ArtistPage {
         Net.async(d.epoch,()->{
             List<Browse.Entry> items=Collections.emptyList();
             String failure="";
+            String[] brief=null;
             try{items=readEntries(d,part);}
             catch(Net.Status s){if(s.code!=404&&s.code!=410)failure=s.hint;}
             catch(Exception e){failure=Net.explain(e);}
+            if("artistSummary".equals(part.uri)&&failure.isEmpty()&&d.epoch==Net.epoch){
+                try{brief=Net.decode("artistBrief",Net.bytes("artistInfo",d.id,"")).split("\t",-1);}
+                catch(Exception unavailable){Journal.operation("optional_data_unavailable","artistBrief",0);}
+            }
+            final String[] metadata=brief;
             final String message=failure;
             final List<Browse.Entry> found=items;
             Net.ui.post(()->{
@@ -177,6 +223,9 @@ final class ArtistPage {
                 boolean header=part==d.blocks.get(0);
                 if(message.isEmpty()){
                     if(header&&!found.isEmpty()&&found.get(0).id.equals(d.id))d.profile=found.get(0);
+                    if(header&&metadata!=null&&metadata.length==2){
+                        d.likeCount=metadata[0];d.bio=metadata[1];
+                    }
                     part.items.addAll(found);part.complete=true;
                 }
                 ArtistPage page=d.shown.get();

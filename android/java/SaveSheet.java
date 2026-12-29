@@ -25,6 +25,7 @@ final class SaveSheet {
 
     static void open(Main host,List<Track> items,long seconds,boolean review){
         if(!host.active||host.isFinishing()||items.isEmpty()||!Net.signed())return;
+        if(!blood){RsSavePanel.tracks(host,items,review,seconds);return;}
         String[] data=call("profiles","seconds",seconds).split("\n");
         String[][] profiles=new String[data.length][];
         String pref=Transfers.preferredQuality();

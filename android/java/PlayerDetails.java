@@ -23,11 +23,12 @@ final class PlayerDetails {
     private List<Browse.Entry> persons=Collections.emptyList();
     private List<Track> songs=Collections.emptyList();
     private final Runnable shown=()->request(false);
-    PlayerDetails(Main m){host=m;}
+    final RsPlayerCards cards;
+    PlayerDetails(Main m){host=m;cards=new RsPlayerCards(m,this::render);}
     void detach(){
         host.h.removeCallbacks(shown);
         if(box!=null)host.scroll.setOnScrollChangeListener(null);
-        box=null;
+        box=null;cards.detach();
         if(epoch!=Net.epoch||source!=current()){
             source=null;people=similar="";trailer=false;requestNumber++;
             persons=Collections.emptyList();songs=Collections.emptyList();
@@ -35,8 +36,11 @@ final class PlayerDetails {
     }
     void attach(){
         source=current();epoch=Net.epoch;
-        box=host.add((LinearLayout)host.scroll.getChildAt(0),host.col(),F,W);
+        box=host.add((LinearLayout)host.scroll.getChildAt(0),host.col(),blood?F:host.deck.bodyWidth(),W);
+        if(!blood)((LinearLayout.LayoutParams)box.getLayoutParams()).gravity=Gravity.CENTER_HORIZONTAL;
         host.scroll.setOnScrollChangeListener((v,x,y,px,py)->{
+            if(host.deck!=null)host.deck.scrolled(y);
+            if(y<py&&host.words.onCover())host.words.sync();
             if(!people.isEmpty()&&!similar.isEmpty())return;
             host.h.removeCallbacks(shown);host.h.postDelayed(shown,125);
         });
@@ -49,6 +53,7 @@ final class PlayerDetails {
         String plan=call("relatedRequest","signed",Net.signed()?1:0,"id",source.id,"offline",get("offline"),
             "visible",inView?1:0,"expanded",expanded?1:0,"tap",tap?1:0,"eco",get("eco"),"people",people,"similar",similar);
         if(plan.isEmpty())return;
+        if(!blood)cards.load();
         int e=epoch;Track track=source;
         for(String task:plan.split("\n")){
             boolean credits=task.equals("people");
@@ -84,11 +89,11 @@ final class PlayerDetails {
     private void action(String name,String hint,Runnable job){
         LinearLayout row=host.add(box,host.row(),F,W);host.inset(row,19,10);row.setMinimumHeight(dp(54));
         LinearLayout labels=host.add(row,host.col(),0,W,1);
-        host.add(labels,host.txt(name,15,730,MARK),F,W);
+        host.add(labels,host.txt(name,15,730,blood?MARK:WHITE),F,W);
         if(!hint.isEmpty()){
-            host.spacer(labels,4);host.add(labels,host.txt(hint,13,510,DIM),F,W);
+            host.spacer(labels,4);host.add(labels,host.txt(hint,13,510,blood?DIM:0x99ffffff),F,W);
         }
-        host.add(row,new Art(host,"right",DIM,18),32,32);
+        host.add(row,new Art(host,"right",blood?DIM:0x99ffffff,18),32,32);
         row.setOnClickListener(v->{if(active())job.run();});Gestures.protect(row);
     }
     private void card(Browse.Entry e){
@@ -113,8 +118,11 @@ final class PlayerDetails {
         });
         Gestures.protect(item);
     }
-    private void trailer(){
-        if(trailer||!active()||!Store.numeric(source.albumId)||on("offline"))return;
+    void trailer(){
+        if(trailer)return;
+        if(!active()||!Store.numeric(source.albumId)||on("offline")){
+            host.toast("Трейлер альбома недоступен");return;
+        }
         int e=epoch;Track track=source;
         long expected=++requestNumber,revision=playRevision;
         trailer=true;render();
@@ -142,19 +150,25 @@ final class PlayerDetails {
     }
     private void render(){
         if(!active())return;
-        String rows=call("relatedRows","people",people,"similar",similar,"artists",persons.size(),"songs",songs.size(),"eco",get("eco"),
+        if(!blood)cards.display(box,source);
+        String rows=call("relatedRows","rs",blood?0:1,"lists",cards.count(),"people",people,"similar",similar,"artists",persons.size(),"songs",songs.size(),"eco",get("eco"),
             "album",source.albumId,"inTrailer",trailer?1:0);
         box.removeAllViews();
         for(String row:rows.split("\n")){
             String[] parts=row.split("\t",-1);
             if(parts.length<2)continue;
             switch(parts[0]){
+                case "cards":cards.people(persons);break;
+                case "gap":host.spacer(box,Integer.parseInt(parts[1]));break;
+                case "browseSimilar":cards.heading(parts[1],()->host.browse.related(source,songs));break;
+                case "browseLists":cards.heading(parts[1],()->host.browse.choose(source));break;
+                case "quickAdd":cards.quick(Integer.parseInt(parts[1]));break;
                 case "request":action(parts[1],parts[2],()->request(true));break;
                 case "group":
                     TextView title=host.add(box,host.txt(parts[1],20,800,PAPER),F,W);
                     title.setPadding(dp(18),dp(18),dp(16),dp(9));break;
                 case "wait":
-                    TextView message=host.add(box,host.txt(parts[1],14,560,DIM),F,62);host.inset(message,19,8);break;
+                    TextView message=host.add(box,host.txt(parts[1],14,560,blood?DIM:0x99ffffff),F,62);host.inset(message,19,8);break;
                 case "person":card(persons.get(Integer.parseInt(parts[1])));break;
                 case "track":song(Integer.parseInt(parts[1]));break;
                 case "people":action(parts[1],"",()->host.browse.showCards(persons,parts[1]));break;
@@ -163,6 +177,6 @@ final class PlayerDetails {
                 case "all":action(parts[1],"",()->host.browse.related(source,songs));break;
             }
         }
-        host.spacer(box,22);
+        host.spacer(box,blood||people.isEmpty()&&similar.isEmpty()?22:90);
     }
 }

@@ -25,3 +25,20 @@ pub fn playbackOrder(seed:u64,first:u64,mut slots:[u64]) -> u64 {
     count
 }
 
+
+// The player keeps the complete chronological list. The RS queue exposes
+// at most thirty entries following the current occurrence, even on repeat.
+fn nextWindow(s:Map<str,str>) -> str {
+    let count=n(s,"count")
+    let at=n(s,"at")
+    if count==0 || count>150000 || at>=count { return "0\t0" }
+    let from=at+1
+    let to=std.num.min(from+30,count)
+    "$from\t$to"
+}
+test "now playing and playback history are not upcoming items" {
+    assert dispatch("op\tnextWindow\ncount\t3\nat\t0")=="1\t3"
+    assert dispatch("op\tnextWindow\ncount\t200\nat\t73")=="74\t104"
+    assert dispatch("op\tnextWindow\ncount\t3\nat\t2")=="3\t3"
+    assert dispatch("op\tnextWindow\ncount\t3\nat\t4")=="0\t0"
+}

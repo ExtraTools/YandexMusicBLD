@@ -75,7 +75,7 @@ final class SignalPanel {
         w.setBackgroundDrawable(rounded(PANEL,dp(28)));w.setDimAmount(.64f);
         w.setGravity(wide?Gravity.CENTER:Gravity.BOTTOM);
         WindowManager.LayoutParams layout=w.getAttributes();layout.y=wide?0:dp(14);w.setAttributes(layout);
-        refresh();dialog.show();
+        refresh();RsPanel.motion(dialog.getWindow());dialog.show();
         w.setLayout(dp(Math.min(wide?710:418,Math.max(220,width-24))),W);
     }
     private static void fit(TextView item,int min,int max){

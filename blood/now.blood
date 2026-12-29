@@ -3,7 +3,15 @@ namespace bld
 // Source identity belongs to the queue. Opening a track from the queue itself
 // must not replace the originating album, playlist, or radio station.
 fn queueSource(s:Map<str,str>) -> str {
-    if yes(s,"radio") { return "wave\t\t\tМоя волна" }
+    if yes(s,"radio") {
+        let seed=val(s,"station")
+        let name=if seed.starts_with("artist:") { "Моя волна по исполнителю" }
+            else if seed.starts_with("track:") { "Моя волна по треку" }
+            else if seed.starts_with("album:") { "Моя волна по альбому" }
+            else if seed.starts_with("playlist:") { "Моя волна по плейлисту" }
+            else { "Моя волна" }
+        return "wave\t\t\t$name"
+    }
     let page=val(s,"page")
     if page=="queue" { return "keep" }
     if page=="listing" {
@@ -17,7 +25,7 @@ fn queueSource(s:Map<str,str>) -> str {
         }
         if kind=="chart" { return "chart\t\t\tЧарт" }
         if kind=="history" { return "history\t\t\tИстория" }
-        if kind=="similar" && numberId(id) { return "similar\t$id\t\tПохожие треки" }
+        if kind=="similar" && musicTrackId(id) { return "similar\t$id\t\tПохожие треки" }
     }
     match page {
         "likes"=>if yes(s,"savedOnly") { "saved\t\t\tСкачанные лайки" } else { "likes\t\t\tМне нравится" },
@@ -158,12 +166,30 @@ fn listingMatches(s:Map<str,str>) -> bool {
     page==origin
 }
 fn listingControl(s:Map<str,str>) -> str {
+    if val(s,"page")=="listing" && val(s,"kind")=="artist" && yes(s,"rs") && numberId(val(s,"id")) {
+        let station=val(s,"station")
+        let id=val(s,"id")
+        if yes(s,"active") && yes(s,"wave") && val(s,"origin")=="wave" && station=="artist:$id" {
+            if yes(s,"playing") { return "pause\tplay\tПауза" }
+            return "play\tplay\tПродолжить"
+        }
+        return "play\tartistWave\tСлушать"
+    }
     if listingMatches(s) {
         if yes(s,"playing") { return "pause\tplay\tПауза" }
         return "play\tplay\tПродолжить"
     }
     "play\tall\tСлушать всё"
 }
+test "artist play uses its station, never pauses a different source" {
+    let source="op\tlistControl\npage\tlisting\nkind\tartist\nrs\t1\nid\t12\nactive\t1\nplaying\t1\n"
+    assert dispatch("$source\norigin\tartist\noriginId\t12\ncontainsCurrent\t1").contains("artistWave")
+    assert dispatch("$source\norigin\twave\nwave\t1\nstation\tartist:12")=="pause\tplay\tПауза"
+    assert dispatch("$source\norigin\twave\nwave\t1\nstation\tartist:17").contains("artistWave")
+    assert dispatch("op\torigin\nradio\t1\nstation\tartist:12").ends_with("Моя волна по исполнителю")
+    assert dispatch("op\torigin\nradio\t1\nstation\ttrack:12").ends_with("Моя волна по треку")
+}
+
 test "play on the same list controls the current queue only" {
     let a="op\tlistControl\npage\tlisting\nkind\talbum\nid\t21\norigin\talbum\noriginId\t21\ncontainsCurrent\t1\n"
     assert dispatch(a)=="play\tplay\tПродолжить"

@@ -17,7 +17,17 @@ fn artistRequest(kind:str,id:str) -> str {
     "GET\t/artists/$id/blocks/$endpoint"
 }
 
-fn artistModules() -> str {
+fn artistBrief(data:std.json.Cursor) -> str {
+    let a=data.field("artist") ?? data
+    let description=a.field("description") ?? a
+    let text=stringField(description,"text")
+    let likes=groupedCount(stringField(a,"likesCount"))
+    "$likes\t$text"
+}
+fn artistModules(s:Map<str,str>) -> str {
+    if appearance(s)!="blood" {
+        return "artistPopular\tПопулярные альбомы\nartistRelease\tНовый релиз\nartistMixes\tПлейлисты, где встречается\nartistComps\tСборники\nartistSimilar\tПохожие исполнители\n"
+    }
     "artistRelease\tНовый релиз\nartistPopular\tПопулярные альбомы\nartistMixes\tПлейлисты с исполнителем\nartistComps\tСборники\nartistSimilar\tПохожие исполнители\n"
 }
 fn artistPage(s:Map<str,str>) -> str {
@@ -41,12 +51,14 @@ fn artistIdentity(data:std.json.Cursor) -> str {
     let id=stringField(performer,"id")
     let name=stringField(performer,"name")
     if !numberId(id) || name=="" { return "" }
-    let photo=imageUri(performer)
+    let cover=imageUri(performer)
+    let photo=if cover.is_empty() { stringField(performer,"ogImage") } else { cover.clone() }
+    let rgb=averageColor(performer) ?? ""
     let listeners=groupedCount(stringField(stats,"lastMonthListeners"))
     let likes=groupedCount(stringField(performer,"likesCount"))
     let caption=if listeners!="" { "$listeners за месяц" }
         else if likes!="" { "В коллекциях · $likes" } else { "Исполнитель" }
-    "artist\t$id\t\t$name\t$caption\t$photo"
+    "artist\t$id\t$rgb\t$name\t$caption\t$photo"
 }
 fn releaseCard(data:std.json.Cursor) -> str {
     let model=data.field("release") ?? { return "" }
@@ -83,4 +95,10 @@ test "artist identity, release and optional labels" {
     assert decode("artistRelease",disc)?.starts_with("album\t456\t\tСнег\tСингл · 2024")
     assert decode("artistRelease",r#"{"result":{}}"#)?==""
     assert decode("artistSimilar",r#"{"result":{"items":[{"type":"artist_item","data":{"artist":{"id":15,"name":"Полюс"}}}]}}"#)?.contains("artist\t15\t\tПолюс")
+}
+test "artist brief and shelf order in the standard theme" {
+    let sample=r#"{"result":{"artist":{"likesCount":62462,"description":{"text":"Группа\nиз Перми"}}}}"#
+    assert decode("artistBrief",sample)?=="62 462\tГруппа из Перми"
+    assert dispatch("op\tartistModules").starts_with("artistPopular\tПопулярные альбомы\nartistRelease")
+    assert dispatch("op\tartistModules\ntheme\tblood").starts_with("artistRelease")
 }

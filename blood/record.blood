@@ -9,11 +9,46 @@ fn recordKind(code:str) -> str {
         "fairy-tale"=>"Сказка", "playlist"=>"Плейлист", _=>"Альбом",
     }
 }
+// Label credits can be strings or objects, in the same response. Keep
+// description, artists and publisher credits separate across the JNI boundary.
+fn recordLabels(v:std.json.Cursor,podcast:bool) -> str fails { std.json.Bad } {
+    let list=v.field("labels")?
+    let names=""
+    let count:u64=0
+    loop {
+        let .Some(entry)=list.next_elem()? else { break }
+        let name=safe(entry.as_str() ?? stringField(entry,"name"))
+        if name=="" || name.len()>1024 { continue }
+        if count>0 { names.push(", ") }
+        names.push(name)
+        count+=1
+        if names.len()>8192 || count>=32 { break }
+    }
+    if count==0 { return "" }
+    let kind=if podcast {
+        if count>1 { "Издатели" } else { "Издатель" }
+    } else if count>1 { "Лейблы" } else { "Лейбл" }
+    "$kind: $names"
+}
+fn spokenTabs(s:Map<str,str>) -> str {
+    let label=val(s,"label")
+    if label=="Аудиокнига" { return "Оглавление\tО книге" }
+    if label=="Сказка" { return "Оглавление\tО сказке" }
+    if label!="Подкаст" { return "" }
+    let amount=n(s,"count")
+    let last=amount%10
+    let teen=amount%100
+    let form=if teen>=11 && teen<=14 { "выпусков" }
+        else if last==1 { "выпуск" } else if last>=2 && last<=4 { "выпуска" } else { "выпусков" }
+    let digits=if amount<=999 { "$amount" } else { groupedCount("$amount") }
+    "$digits $form\tО подкасте"
+}
 fn recordLine(kind:str,v:std.json.Cursor) -> str {
     let title=stringField(v,"title")
     if title.is_empty() || title.len()>4096 { return "" }
     let album=kind=="album"
-    let code=if album { stringField(v,"type") } else { "playlist" }
+    let subtype=stringField(v,"type")
+    let code=if !album { "playlist" } else if subtype=="" { stringField(v,"albumType") } else { subtype.clone() }
     let label=recordKind(code)
     let stamp=stringField(v,"year")
     let info=if album && stamp.len()==4 && numberId(stamp) { "$label · $stamp" } else { label.clone() }
@@ -26,7 +61,16 @@ fn recordLine(kind:str,v:std.json.Cursor) -> str {
     let short=if description=="" { stringField(v,"shortDescription") } else { description.clone() }
     let note=if short.len()<=16384 { short.clone() } else { "" }
     if editor.len()>8192 || photo.len()>4096 { return "" }
-    "@record\t$title\t$label\t$info\t$editor\t$person\t$photo\t$note\n"
+    let row="@record\t$title\t$label\t$info\t$editor\t$person\t$photo\t$note"
+    let count=groupedCount(stringField(v,"likesCount"))
+    if album && (code=="audiobook" || code=="podcast" || code=="fairy-tale") {
+        let credit=recordLabels(v,code=="podcast") ?? ""
+        let explicit=if stringField(v,"contentWarning")=="explicit" || (v.bool_or("explicit",false) ?? false) { "Возрастное ограничение: 18+" } else { "" }
+        if credit!="" || explicit!="" || count!="" { row.push("\t$credit\t$explicit") }
+    } else if count!="" { row.push("\t\t") }
+    if count!="" { row.push("\t$count") }
+    row.push("\n")
+    row
 }
 
 fn recordTools(s:Map<str,str>) -> str {
@@ -64,4 +108,27 @@ test "spoken albums use their description in place of a music radio" {
     assert actions.contains("download")
     assert dispatch("op\trecordTools\nentity\tplaylist\n").contains("edit")
     assert !dispatch("op\trecordTools\nentity\tsharedList\n").contains("edit")
+}
+
+test "album likes use the record count and preserve the credit fields" {
+    let album=r#"{"result":{"title":"Ветер","likesCount":62462,"volumes":[]}}"#
+    assert decode("album",album)?.ends_with("\t\t\t62 462\n")
+    let podcast=r#"{"result":{"title":"Море","type":"podcast","likesCount":42,"labels":["Дом"],"volumes":[]}}"#
+    assert decode("album",podcast)?.ends_with("\tИздатель: Дом\t\t42\n")
+}
+
+test "podcast and book tabs, mixed credits and explicit status" {
+    let q="op\tspokenTabs\nlabel\tПодкаст"
+    assert dispatch("$q\ncount\t1\n")=="1 выпуск\tО подкасте"
+    assert dispatch("$q\ncount\t12\n")=="12 выпусков\tО подкасте"
+    assert dispatch("$q\ncount\t22\n")=="22 выпуска\tО подкасте"
+    assert dispatch("op\tspokenTabs\nlabel\tАудиокнига")=="Оглавление\tО книге"
+    assert dispatch("op\tspokenTabs\nlabel\tСказка")=="Оглавление\tО сказке"
+    assert dispatch("op\tspokenTabs\nlabel\tСингл")==""
+    let raw=r#"{"result":{"title":"Сезон","type":"podcast","contentWarning":"explicit","labels":[{"name":"Ночь"},"Студия\nСевер",null],"volumes":[[{"id":"11","title":"Полночь","pubDate":"2024-12-30T09:30:01Z"}]]}}"#
+    let rows=decode("album",raw)?
+    assert rows.contains("\tИздатели: Ночь, Студия Север\tВозрастное ограничение: 18+\n")
+    assert rows.ends_with("|||||2024-12-30T09:30:01Z\n")
+    let book=r#"{"result":{"title":"Ветер","albumType":"audiobook","labels":["Голос"],"volumes":[]}}"#
+    assert decode("album",book)?.ends_with("\tЛейбл: Голос\t\n")
 }

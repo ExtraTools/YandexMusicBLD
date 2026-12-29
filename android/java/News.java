@@ -25,21 +25,29 @@ import static app.local.yandexmusicbld.Main.W;
 
 final class News {
     private static final String FEED="https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/main/announcement-v2.json";
-    private static final String WINDOWS="https://github.com/ExtraTools/YandexMusicRS/releases/tag/v2.3.1-build31";
+    private static final String WINDOWS="https://github.com/ExtraTools/YandexMusicRS/releases/latest";
     private static final ExecutorService serial=Executors.newSingleThreadExecutor();
     private static final long MAX_AGE=7L*24*60*60*1000;
-    private static long next;
-    private static boolean fetching;
+    private long next;
+    private boolean fetching;
     private final Main host;
     private Dialog pop;
-    private boolean offered;
+    private boolean offered,scheduled,fromUpdates;
+    private List<Entry> items=Collections.emptyList();
+    private int pending=-1,index;
+    private String restore="";
+    private final Runnable delayed=this::offer;
     News(Main h){host=h;}
     static final class Entry {
-        final String id,title,text,html,action,caption;
+        final String id,title,text,html,action,caption,kind,alt;
+        final long until;
         final Bitmap poster;
         Entry(JSONObject obj,String decision)throws Exception{
             String[] d=decision.split("\t");
-            id=obj.getString("id");title=obj.getString("title");
+            id=obj.getString("id");title=obj.getString("title");kind=obj.optString("kind","info");
+            until=date(obj,"expires_at",Long.MAX_VALUE);
+            String altText=obj.optString("poster_description");
+            alt=!altText.isEmpty()&&altText.length()<=1000&&plain(altText,true)?altText:title;
             text=obj.optString("body");String rich=obj.optString("html");
             html=markup(rich);
             action=d[0];caption=d[1];
@@ -71,14 +79,15 @@ final class News {
         return call("newsMarkup","html",html);
     }
     static boolean allowed(String html){return html.isEmpty()||!markup(html).isEmpty();}
-    static SpannableString styled(String html,Runnable updates){
+    static SpannableString styled(String html,Runnable updates){return styled(html,updates,updates);}
+    static SpannableString styled(String html,Runnable updates,Runnable history){
         SpannableString result=new SpannableString(Html.fromHtml(html,Html.FROM_HTML_MODE_COMPACT));
         for(URLSpan target:result.getSpans(0,result.length(),URLSpan.class)){
             int a=result.getSpanStart(target),b=result.getSpanEnd(target);
             result.removeSpan(target);
             if(a>=0&&b>a&&("#updates".equals(target.getURL())||"#history".equals(target.getURL()))){
                 result.setSpan(new ClickableSpan(){
-                    @Override public void onClick(View v){updates.run();}
+                    @Override public void onClick(View v){("#history".equals(target.getURL())?history:updates).run();}
                 },a,b,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
@@ -118,7 +127,8 @@ final class News {
         catch(IOException e){cache.failWrite(out);throw e;}
     }
     void check(boolean manual){
-        if(fetching||!manual&&(!on("announcements")||offered||!host.page.equals("home")||System.currentTimeMillis()<next))return;
+        if(host.checkSelfPermission("android.permission.INTERNET")!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
+        if(fetching||!manual&&(!on("announcements")||!host.page.equals("home")||System.currentTimeMillis()<next))return;
         fetching=true;long now=System.currentTimeMillis(),began=Journal.now();
         if(manual)host.toast("Проверяем новости…");
         serial.execute(()->{
@@ -130,76 +140,150 @@ final class News {
                 HttpsURLConnection cn=Net.publicData(FEED);
                 String raw;
                 try{raw=Net.read(cn.getInputStream(),1550000);}finally{cn.disconnect();}
-                rows=parse(raw,manual);write(cache,raw);fresh=true;
+                rows=parse(raw,true);fresh=true;
+                try{write(cache,raw);}catch(IOException e){Journal.error("news_error","cache",e,began);}
             }catch(Exception e){
                 if(!on("offline"))Journal.error("news_error","feed",e,began);
                 long age=now-cache.getBaseFile().lastModified();
-                if(age>=0&&age<MAX_AGE)try{rows=parse(Net.read(cache.openRead(),1550000),manual);}catch(Exception ignored){}
+                if(age>=0&&age<MAX_AGE)try{rows=parse(Net.read(cache.openRead(),1550000),true);}catch(Exception ignored){}
             }
             Journal.operation("news_result",fresh?"online":"cached",rows.size(),Journal.span(began));
             List<Entry> items=rows;boolean ok=fresh;
             Net.ui.post(()->{
                 fetching=false;next=now+(ok?1200000:180000);
-                if(host.isDestroyed()||!host.active||!manual&&(!on("announcements")||!host.page.equals("home")||host.signIn!=null))return;
-                if(items.isEmpty()){
-                    if(manual)host.toast(ok?"Новых объявлений нет":"Лента Alpha пока недоступна");return;
-                }
-                if(manual&&items.size()>1){
-                    String[] labels=new String[items.size()];for(int i=0;i<labels.length;i++)labels[i]=items.get(i).title;
-                    new AlertDialog.Builder(host).setTitle("Новости Alpha").setItems(labels,(d,i)->show(items.get(i))).show();
-                }else{offered=true;show(items.get(0));}
+                if(host.isDestroyed())return;
+                accept(items);
+                if(!host.active)return;
+                String page=host.page;
+                if(page.equals("home")||page.equals("updates"))host.changed();
+                if(!manual)return;
+                if(!available())host.toast(ok?"Новых объявлений нет":"Лента Alpha пока недоступна");
+                else reveal(true);
             });
         });
     }
-    void destroy(){if(pop!=null){pop.setOnDismissListener(null);pop.dismiss();pop=null;}}
-    void show(Entry entry){
-        if(pop!=null)return;
-        Dialog d=new Dialog(host);pop=d;d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        ScrollView scroll=new ScrollView(host);scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout story=host.col();story.setBackground(rounded(PANEL,dp(26)));story.setClipToOutline(true);
-        scroll.addView(story,new ScrollView.LayoutParams(F,W));
-        int width=Math.min(dp(430),Math.max(dp(235),host.root.getWidth()-dp(36)));
-        int picture=155;
-        if(entry.poster!=null){
-            float ratio=(float)entry.poster.getHeight()/entry.poster.getWidth();
-            int fit=Math.min(Math.round(width*ratio),Math.max(dp(96),host.root.getHeight()*55/100));
-            picture=Math.max(1,Math.round(fit/host.getResources().getDisplayMetrics().density));
+
+    /** Unread and hidden are separate. A normal dismissal must leave an
+     * article in the archive. Keep ids only, never status or URLs. */
+    private static void remember(String key,String id){
+        ArrayList<String> ids=new ArrayList<>(Arrays.asList(get(key).split(",")));
+        ids.remove("");ids.remove(id);ids.add(id);
+        while(ids.size()>64)ids.remove(0);
+        put(key,String.join(",",ids));
+    }
+    void accept(List<Entry> feed){
+        long now=System.currentTimeMillis()/1000;
+        LinkedHashMap<String,Entry> candidates=new LinkedHashMap<>();
+        for(Entry x:feed)if(now<x.until)candidates.put(x.id,x);
+        String[] result=call("noticeOrder","items",String.join(",",candidates.keySet()),
+            "shown",get("readNews"),"hidden",get("hideNews")).split("\t",-1);
+        ArrayList<Entry> batch=new ArrayList<>();
+        pending=-1;
+        if(result.length==2)for(String id:result[1].split(",")){
+            Entry x=candidates.get(id);
+            if(x==null)continue;
+            if(id.equals(result[0]))pending=batch.size();
+            batch.add(x);
         }
-        FrameLayout top=host.add(story,new FrameLayout(host),F,picture);
-        if(entry.poster!=null){
-            ImageView image=host.layer(top,new ImageView(host),F,F,0,0,0);
-            image.setImageBitmap(entry.poster);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        }else host.layer(top,new Art(host,"brand",MARK,0),F,F,0,0,0);
-        FrameLayout corner=host.layer(top,new FrameLayout(host),51,51,Gravity.RIGHT,0,0);
-        TextView close=host.layer(corner,host.txt("×",22,600,WHITE),33,33,Gravity.CENTER,0,0);
-        close.setBackground(rounded(0x9a100810,dp(22)));corner.setOnClickListener(v->d.dismiss());
-        close.setGravity(Gravity.CENTER);close.setContentDescription("Закрыть");close.setOnClickListener(v->d.dismiss());
-        TextView title=host.add(story,host.txt(entry.title,24,800,PAPER),F,W);host.inset(title,19,12);
-        TextView copy=host.add(story,host.txt(entry.text,15,540,DIM),F,W);host.inset(copy,19,3);
-        if(!entry.html.isEmpty()){
-            copy.setLinkTextColor(MARK);
-            copy.setText(styled(entry.html,()->{d.dismiss();host.go("updates");}));
-            copy.setMovementMethod(LinkMovementMethod.getInstance());
+        items=Collections.unmodifiableList(batch);
+    }
+    boolean available(){return !items.isEmpty();}
+    boolean unread(){return pending>=0;}
+    int count(){return items.size();}
+    String name(){return count()==1?items.get(0).title:"Новости BLD · "+count();}
+    void hideOnly(){if(count()==1)hide(items.get(0));}
+    void hide(Entry story){
+        remember("hideNews",story.id);accept(items);
+        if(pop!=null)pop.dismiss();
+        if(host.active)host.changed();
+    }
+    private boolean canOffer(){
+        return host.active&&!host.isDestroyed()&&!host.isFinishing()&&host.page.equals("home")
+            &&on("announcements")&&!offered&&pending>=0&&host.signIn==null&&pop==null&&host.options==null;
+    }
+    // Never intercept the gesture that brought the user here.
+    void entered(){
+        if(!restore.isEmpty()){
+            String id=restore;restore="";
+            for(int i=0;i<items.size();i++)if(items.get(i).id.equals(id)){
+                index=i;host.h.post(()->{if(host.active&&host.signIn==null&&pop==null&&index<count())show();});break;
+            }
         }
-        copy.setLineSpacing(dp(2),1);
-        LinearLayout actions=host.add(story,host.col(),F,W);host.inset(actions,17,17);
-        TextView open=host.add(actions,host.button("news",entry.caption),F,51);
-        open.setOnClickListener(v->{
-            d.dismiss();
-            if("updates".equals(entry.action))host.go("updates");
-            if("windows".equals(entry.action))try{host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(WINDOWS)));}
+        if(!canOffer()){cancelDelay();}
+        else if(!scheduled&&!fetching){scheduled=true;host.h.postDelayed(delayed,650);}
+        if(host.page.equals("home")&&on("announcements")&&pop==null)check(false);
+    }
+    private void offer(){
+        scheduled=false;
+        if(canOffer()&&!fetching&&host.hasWindowFocus())reveal(false);
+    }
+    void cancelDelay(){host.h.removeCallbacks(delayed);scheduled=false;}
+    void destroy(){cancelDelay();if(pop!=null){pop.setOnDismissListener(null);pop.dismiss();pop=null;}}
+    void reveal(boolean archive){
+        if(pop!=null||!host.active||host.isFinishing())return;
+        accept(items);
+        if(!available()){host.changed();return;}
+        offered=true;fromUpdates=archive;index=Math.max(0,pending);cancelDelay();show();
+    }
+    void step(int direction){
+        if(pop==null||items.size()<2)return;
+        index=(index+direction+items.size())%items.size();
+        bind();
+    }
+    void follow(String action){
+        if(pop!=null)pop.dismiss();
+        if("updates".equals(action)||"history".equals(action)){
+            if(!host.page.equals("updates"))host.go("updates");
+            if(host.releases!=null&&"history".equals(action))host.releases.revealHistory();
+        }else if("windows".equals(action)){
+            try{host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(WINDOWS)));}
             catch(ActivityNotFoundException e){host.toast("Браузер недоступен");}
-        });
-        d.setContentView(scroll);
+        }
+    }
+    private void show(){
+        Dialog d=new Dialog(host,android.R.style.Theme_Material_Dialog_NoActionBar);pop=d;
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(true);
         d.setOnDismissListener(x->{
-            pop=null;
-            ArrayList<String> ids=new ArrayList<>(Arrays.asList(get("readNews").split(",")));
-            ids.remove("");ids.remove(entry.id);ids.add(entry.id);
-            while(ids.size()>64)ids.remove(0);
-            put("readNews",String.join(",",ids));
+            if(pop!=d)return;
+            pop=null;accept(items);
+            if(host.active&&!host.isFinishing()&&(host.page.equals("home")||host.page.equals("updates")))host.changed();
         });
-        d.show();
+        d.setOnKeyListener((dialog,key,event)->{
+            if(event.getAction()!=KeyEvent.ACTION_UP)return false;
+            if(key==KeyEvent.KEYCODE_DPAD_LEFT)step(-1);
+            else if(key==KeyEvent.KEYCODE_DPAD_RIGHT)step(1);
+            else return false;
+            return true;
+        });
         Window w=d.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        w.setLayout(width,W);
+        w.setDimAmount(.659f);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        bind();d.show();
+        if(RsStrip.effects()&&on("motion")){
+            View frame=w.getDecorView();frame.setAlpha(0);frame.setTranslationY(dp(28));
+            frame.animate().alpha(1).translationY(0).setDuration(320).setInterpolator(RsStrip.EASE).start();
+        }
+    }
+    private void bind(){
+        Entry entry=items.get(index);
+        remember("readNews",entry.id);
+        int width=host.viewport(false),height=host.viewport(true);
+        RsNews.Card page=new RsNews.Card(host,entry,index,count(),fromUpdates,width,height,()->{if(pop!=null)pop.dismiss();});
+        pop.setContentView(page);
+        pop.getWindow().setLayout(dp(page.width),W);
+    }
+    Dialog dialog(){return pop;}
+    static final class Memory {
+        final List<Entry> entries;
+        final boolean offered,archive;
+        final String selected;
+        final long next;
+        Memory(News source){
+            entries=source.items;offered=source.offered;archive=source.fromUpdates;next=source.next;
+            selected=source.pop!=null&&source.index<entries.size()?entries.get(source.index).id:"";
+        }
+    }
+    void restore(Memory state){
+        accept(state.entries);next=state.next;offered=state.offered;fromUpdates=state.archive;restore=state.selected;
     }
 }

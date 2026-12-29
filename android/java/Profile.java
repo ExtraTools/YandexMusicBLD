@@ -80,7 +80,7 @@ final class Profile {
     static void licenses(Main main){
         String[] labels={"YandexMusicBLD и RS · GPLv3","Blood · MIT","Компоненты Blood","Unicode","Manrope · OFL","Java-WebSocket · MIT","SLF4J · MIT"};
         String[] files={"GPL-3.0.txt","LICENSE-Blood.txt","Blood-notices.txt","UNICODE-LICENSE.txt","OFL.txt","LICENSE-Java-WebSocket.txt","LICENSE-slf4j.txt"};
-        new AlertDialog.Builder(main).setTitle("Компоненты и лицензии").setItems(labels,(d,i)->{
+        new RsPrompt(main).setTitle("Компоненты и лицензии").setItems(labels,(d,i)->{
             Main.worker.execute(()->{
                 try(BufferedReader text=new BufferedReader(new InputStreamReader(main.getAssets().open(files[i]),StandardCharsets.UTF_8))){
                     StringBuilder body=new StringBuilder();String line;
@@ -89,7 +89,7 @@ final class Profile {
                         if(!main.active||main.isDestroyed())return;
                         ScrollView panel=new ScrollView(main);TextView word=main.txt(body.toString(),13,510,PAPER);word.setTextIsSelectable(true);
                         main.inset(word,20,12);panel.addView(word,new FrameLayout.LayoutParams(F,W));
-                        new AlertDialog.Builder(main).setTitle(labels[i]).setView(panel).setPositiveButton("Закрыть",null).show();
+                        new RsPrompt(main).setTitle(labels[i]).setView(panel).setPositiveButton("Закрыть",null).show();
                     });
                 }catch(IOException e){main.h.post(()->main.toast("Текст лицензии недоступен"));}
             });

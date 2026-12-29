@@ -43,7 +43,8 @@ fn discoveryPlan(s:Map<str,str>) -> str {
         if numberId(q) { return "$method\t/pin/playlist\t{\"uid\":\"$q\",\"kind\":\"$id\"}\tuid\t$q\tkind\t$id" }
         return ""
     }
-    if !numberId(id) { return "" }
+    if kind=="credits" || kind=="trackInfo" || kind=="undislike" { if !musicTrackId(id) { return "" } }
+    else if !numberId(id) { return "" }
     if numberId(uid) {
         if (kind=="likeList" || kind=="unlikeList") && numberId(q) {
             let method=if kind=="likeList" { "add-multiple" } else { "remove" }
@@ -167,7 +168,12 @@ fn discoveryDecode(kind:str,v:std.json.Cursor) -> str fails { std.json.Bad } {
         "dislikedArtists"=>cards("artistCards",v)?,
         "dislikedTracks"=>{
             let out=""
-            for id in decodeIds(v)?.lines() { if numberId(id) { out.push("@id\t$id\n") } }
+            let limit:u64=300
+            for id in decodeIds(v)?.lines() {
+                if limit==0 { break }
+                if musicTrackId(id) { out.push("@id\t$id\n")
+                    limit=limit-1 }
+            }
             out
         },
         "shelf" | "shelfRecent"=>cards("albumCards",v.field("entities")?)?,
@@ -204,7 +210,7 @@ fn decodeIds(v:std.json.Cursor) -> str fails { std.json.Bad } {
     loop {
         let .Some(r)=rows.next_elem()? else { break }
         let id=stringField(r,"id")
-        if numberId(id) { out.push("$id\n") }
+        if musicTrackId(id) { out.push("$id\n") }
     }
     out
 }
@@ -234,4 +240,12 @@ test "track, artist and podcast details" {
     assert decode("artistInfo",a)?.contains("Жанр\tfolk")
     let b=r#"{"library":{"tracks":[{"id":"12"},{"id":"x"}]}}"#
     assert decode("dislikedTracks",b)?=="@id\t12\n"
+}
+
+test "dislike removal supports private music ids and rejects invalid paths" {
+    let key="150a123f-0e22-4222-ae20-a01ff00222aa"
+    let prefix="op\trequest\nkind\tundislike\nuid\t8\nid\t"
+    assert dispatch("$prefix$key")=="POST\t/users/8/dislikes/tracks/remove\ttrack-ids\t$key"
+    assert dispatch("$prefix../$key")==""
+    assert dispatch("op\trequest\nkind\tundislikeArtist\nuid\t8\nid\t$key")==""
 }

@@ -19,54 +19,128 @@ final class RsDeck {
     private FrameLayout stage;
     private int edge,left,width,cx,cy,cw,seek,mid,tools,play,inset,skip;
     private boolean snug,tiny;
+    private FrameLayout stack;
+    private View mini;
+    private int threshold;
+    int bodyWidth(){return width;}
+    int side(){return edge;}
+    boolean split(){return cw<width;}
+    void overlay(FrameLayout target){
+        stack=target;
+        scrolled(m.scroll.getScrollY());
+    }
+    void scrolled(int y){
+        if(stack==null||current()==null)return;
+        m.header.setBackgroundColor(y>dp(4)?(on("amoled")?Color.BLACK:0xf517171b):0);
+        boolean reveal=y>threshold;
+        if(!reveal&&mini==null)return;
+        if(mini==null){
+            int span=Math.min(m.contentWidth()-32,680);
+            mini=m.layer(stack,RsMini.build(m,span,true),span,64,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0);
+            ((FrameLayout.LayoutParams)mini.getLayoutParams()).bottomMargin=dp(12);
+            mini.setVisibility(View.GONE);
+        }
+        if(reveal==(mini.getVisibility()==View.VISIBLE))return;
+        mini.animate().cancel();mini.setVisibility(reveal?View.VISIBLE:View.GONE);
+        if(reveal&&RsStrip.effects()){
+            mini.setAlpha(0f);mini.setTranslationY(dp(8));
+            mini.animate().alpha(1).translationY(0).setDuration(150).setInterpolator(RsStrip.EASE).start();
+        }else{mini.setAlpha(1f);mini.setTranslationY(0);}
+    }
     RsDeck(Main host){m=host;}
     private static int mix(int a,int b,float f){
         return Color.rgb(Math.round(Color.red(a)*f+Color.red(b)*(1-f)),
             Math.round(Color.green(a)*f+Color.green(b)*(1-f)),
             Math.round(Color.blue(a)*f+Color.blue(b)*(1-f)));
     }
-    private void background(){
-        if(on("amoled")){m.root.setBackgroundColor(Color.BLACK);return;}
+    private static int tone(Track track){
         int avg=0xff1f1f1f;
-        String tint=current().look(0);
+        String tint=track.look(0);
         if(tint.length()==6)try{avg=Color.parseColor("#"+tint);}catch(IllegalArgumentException ignored){}
         float hi=Math.max(1,Math.max(Color.red(avg),Math.max(Color.green(avg),Color.blue(avg))));
-        int color=mix(avg,0xff100e17,Math.min(.58f,84/hi));
+        return mix(avg,0xff100e17,Math.min(.58f,84/hi));
+    }
+    static Drawable slope(Track track,int queueY){
+        if(on("amoled"))return new ColorDrawable(Color.BLACK);
+        int color=tone(track);
+        return new Slope(queueY<0?color:mix(color,Color.BLACK,1/1.32f),queueY);
+    }
+    /** Slint @linear-gradient(170deg, ...). Project the two opposite
+     * corners onto the gradient axis. Queue content starts under its header. */
+    private static final class Slope extends Drawable {
+        private final Paint paint=new Paint(Paint.DITHER_FLAG);
+        private final int first,top;
+        Slope(int color,int start){first=color;top=start;}
+        @Override protected void onBoundsChange(Rect b){
+            float along=.17364818f,down=.98480775f;
+            int y=Math.max(0,top);
+            float length=Math.max(1,b.width()*along+(b.height()-y)*down);
+            paint.setShader(new LinearGradient(b.left,b.top+y,b.left+length*along,
+                b.top+y+length*down,first,0xff100e14,Shader.TileMode.CLAMP));
+        }
+        @Override public void draw(Canvas c){
+            Rect b=getBounds();c.drawRect(b,paint);
+            if(top>=0){
+                int save=c.save();c.clipRect(b.left,b.top,b.right,b.top+top+dp(4));c.drawColor(first);c.restoreToCount(save);
+            }
+        }
+        @Override public void setAlpha(int a){paint.setAlpha(a);invalidateSelf();}
+        @Override public void setColorFilter(ColorFilter f){paint.setColorFilter(f);invalidateSelf();}
+        @Override public int getOpacity(){return PixelFormat.OPAQUE;}
+    }
+    static Drawable background(Track track){
+        if(on("amoled"))return new ColorDrawable(Color.BLACK);
+        int color=tone(track);
         int bottom=mix(color,Color.BLACK,1/1.35f);
         GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{color,bottom,0xff101014});
         if(android.os.Build.VERSION.SDK_INT>=29)
             bg.setColors(new int[]{color,bottom,0xff101014},new float[]{0,.65f,1});
-        m.root.setBackground(bg);
+        return bg;
     }
     void header(String title,String fmt){
-        background();
+        m.root.setBackground(m.immersiveQueue()?slope(current(),m.root.getPaddingTop()+dp(HEADER)):background(current()));
         LinearLayout row=m.header;
         row.getLayoutParams().height=dp(HEADER);
         m.inset(row,0,0);
         int side=Math.max(33,Math.min(48,(m.contentWidth()-122)/4));
-        m.add(row,m.icon("collapse","back","Свернуть плеер",WHITE,22),side,48);
+        boolean queuePage=m.immersiveQueue();
+        m.add(row,m.icon("collapse","back",queuePage?"Свернуть очередь":"Свернуть плеер",WHITE,22),side,48);
         m.add(row,m.icon("share","shareTrack","Поделиться треком",WHITE,20),side,48);
         LinearLayout label=m.add(row,m.col(),0,F,1);label.setGravity(Gravity.CENTER);
-        TextView name=m.add(label,m.one(title,14,650,0xe6ffffff),F,19);name.setGravity(Gravity.CENTER);
+        TextView name=m.add(label,m.one(title,14,550,0xe6ffffff),F,19);name.setGravity(Gravity.CENTER);
         m.hit(name,"openSource","Открыть источник · "+title);
         if(!fmt.isEmpty()){
             LinearLayout signal=m.add(label,m.row(),F,18);signal.setGravity(Gravity.CENTER);
-            m.add(signal,new Art(m,"wave",ACCENT,14),17,17);
-            TextView detail=m.add(signal,m.one(fmt,13,800,ACCENT),W,18);
+            if(m.contentWidth()>=342){m.add(signal,new SignalMark(m,ACCENT),13,13);m.spacer(signal,5);}
+            TextView detail=m.add(signal,m.one(fmt,13,720,ACCENT),W,18);
             detail.setMaxWidth(dp(Math.max(66,m.contentWidth()-side*4-18)));
-            detail.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,TypedValue.COMPLEX_UNIT_DIP);
+            detail.setAutoSizeTextTypeUniformWithConfiguration(10,m.contentWidth()<342?12:13,1,TypedValue.COMPLEX_UNIT_DIP);
             detail.setGravity(Gravity.CENTER);
             m.hit(signal,"signalInfo","Качество звука · "+fmt);
         }else{
             m.hit(label,"signalInfo","Качество звука");
         }
         m.add(row,m.icon("devices","devices","Устройства",WHITE,21),side,48);
-        m.add(row,m.icon("queue","queue","Очередь",WHITE,22),side,48);
+        m.add(row,m.icon("queue",queuePage?"back":"queue",queuePage?"Свернуть очередь":"Очередь",queuePage?ACCENT:WHITE,22),side,48);
+    }
+    void queue(String title,String next){
+        int w=Math.min(m.contentWidth(),680),side=w<305?12:16;
+        LinearLayout box=m.add(m.body,m.col(),w,168);
+        ((LinearLayout.LayoutParams)box.getLayoutParams()).gravity=Gravity.CENTER_HORIZONTAL;
+        m.inset(box,side,0);
+        LinearLayout top=m.add(box,m.row(),F,50);
+        top.setPadding(0,dp(9),0,0);
+        m.add(top,new SignalMark(m,ACCENT),19,18);m.spacer(top,9);
+        m.add(top,m.one(title,22,800,WHITE),0,44,1);
+        m.add(box,RsMini.build(m,w-2*side,true,m::onBackPressed),F,64);
+        m.spacer(box,16);
+        m.add(box,m.one(next,m.visible.isEmpty()?16:20,700,WHITE),F,32);
     }
     void layout(String[] plan){
         int[] v=new int[17];
         for(int i=1;i<v.length;i++)v[i]=Integer.parseInt(plan[i]);
+        threshold=dp(Integer.parseInt(plan[17])+210);
         left=v[1];width=v[2];edge=v[3];cx=v[7];cy=v[8]-HEADER;cw=v[9];seek=v[10];mid=v[11];
         tools=v[12];play=v[13];inset=v[14];skip=v[15];
         snug=seek<96;tiny=seek<80;
@@ -75,6 +149,10 @@ final class RsDeck {
         int stageHeight=v[16]-HEADER;
         if(t.local()||!Net.signed()||on("offline"))stageHeight=Math.max(cy+tools+58,v[5]-HEADER+art+12);
         stage=m.add(m.body,new FrameLayout(m),F,stageHeight);
+        if(m.words.onCover()){
+            m.words.show(stage,v[4],v[5]-HEADER,art);
+            return;
+        }
         if(Artwork.visible()){
             CoverView picture=m.layer(stage,new CoverView(m),art,art,0,v[4],v[5]-HEADER);
             m.artwork(picture,t,Math.min(1100,dp(art)));
@@ -91,12 +169,12 @@ final class RsDeck {
     }
     void info(String title,String artist){
         Track t=current();boolean saved=!t.local()&&Offline.saved(t);
-        int available=Math.max(64,cw-edge-57);
+        int available=Math.max(64,cw-edge-64);
         int start=saved?22:0;
-        if(saved)at(new Art(m,"check",ACCENT,18),edge,tiny?6:snug?14:20,18,18);
+        if(saved)at(new Art(m,"check",ACCENT,18),edge,tiny?6:snug?15:24,18,18);
         TrackName song=at(new TrackName(m,tiny?18:cw<356?21:24,800,WHITE,false).song(t,title),
-            edge+start,tiny?0:snug?6:11,available-start,tiny?30:36);
-        song.setLetterSpacing(-.015f);
+            edge+start,tiny?0:snug?6:15,available-start,tiny?30:36);
+        song.setLetterSpacing(0f);
         if(!t.albumId.isEmpty()&&!on("offline"))m.hit(song,"currentAlbum","Альбом трека · "+title);
         else m.hit(song,"menu","Действия · "+title);
         int y=tiny?32:snug?44:52;
@@ -139,7 +217,13 @@ final class RsDeck {
         @Override protected void drawableStateChanged(){super.drawableStateChanged();invalidate();}
     }
     private Art control(String action,boolean tool){
-        Art v=m.now.control(action);int color=tool?(v.isSelected()?ON_ACCENT:0xdfffffff):WHITE;
+        if(action.equals("lyrics")&&m.words.unavailable())action="lyricsOff";
+        Art v=m.now.control(action);
+        if(action.equals("lyrics")){
+            v.setSelected(m.words.onCover());v.setOnClickListener(clicked->m.words.toggle());
+            v.setContentDescription(m.words.onCover()?"Показать обложку":"Текст песни");
+        }
+        int color=tool?(v.isSelected()?ON_ACCENT:0xdfffffff):WHITE;
         if(tool){
             String key=action.equals("signalInfo")?"quality":action.equals("lyricsOff")?"lyrics":
                 action.equals("repeat")&&"one".equals(get("repeat"))?"repeat_one":action;

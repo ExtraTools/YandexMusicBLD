@@ -95,26 +95,46 @@ final class Devices {
             return body.run(next,state);
         }finally{next.close();}
     }
-    private static final class State{
+    static final class State{
         String active="";
         final LinkedHashMap<String,String> options=new LinkedHashMap<>();
+        final HashMap<String,String> types=new HashMap<>();
+        boolean remote(){return options.containsKey(active);}
     }
-    private State parse(String raw){
+    State parse(String raw){
         State state=new State();
         for(String row:call("device","action","devices","json",raw,"own",own).split("\n")){
             String[] f=row.split("\t",-1);
             if(f.length==2&&f[0].equals("@active"))state.active=f[1];
-            if(f.length==4&&f[0].equals("device"))state.options.put(f[1],f[2]+(f[2].equals(f[3])?"":"  ·  "+f[3]));
+            if(f.length==4&&f[0].equals("device")){
+                state.options.put(f[1],f[2]);state.types.put(f[1],f[3]);
+            }
         }
         return state;
     }
     void open(){
-        String[] commands=Net.signed()&&!on("offline")?new String[]{"Выход звука на телефоне","Устройства Яндекс Музыки","Продолжить на этом телефоне"}:new String[]{"Выход звука на телефоне"};
-        new AlertDialog.Builder(host).setTitle("Где слушать").setItems(commands,(d,i)->{
-            if(i==0){local();return;}
-            if(i==1){remote();return;}
-            resume();
-        }).setNegativeButton("Отмена",null).show();
+        new RsDevices(host,this).show(Net.signed()&&!on("offline"));
+    }
+    // A snapshot must never request the controller role or change the queue.
+    void snapshot(RsDevices panel){
+        int rev=++ticket,epoch=Net.epoch;
+        long begun=android.os.SystemClock.elapsedRealtime();
+        Journal.operation("api_start","devices",0);
+        Net.async(epoch,()->{
+            State data=null;
+            try{
+                data=connect(false,(socket,raw)->parse(raw));
+                Journal.operation("api_success_ms","devices",(int)(android.os.SystemClock.elapsedRealtime()-begun));
+            }catch(Exception ex){
+                Journal.error("api_error","devices",ex,begun);
+            }
+            State state=data;
+            Net.ui.post(()->{if(rev==ticket&&epoch==Net.epoch&&!host.isDestroyed())panel.ready(state);});
+        });
+    }
+    void target(String key){
+        if(!Net.signed()||on("offline")){host.toast("Проверь подключение к Яндекс Музыке");return;}
+        if(key.isEmpty())resume();else sendHere(key);
     }
     private static AudioDeviceInfo[] available(){
         return app.getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_OUTPUTS);
@@ -126,7 +146,7 @@ final class Devices {
         preferredId=0;return false;
     }
     static boolean override(){return preferredId!=0;}
-    private void local(){
+    void local(){
         ArrayList<String> labels=new ArrayList<>();ArrayList<Integer> ids=new ArrayList<>();
         labels.add("Автоматически");ids.add(0);
         int selected=0;
@@ -145,23 +165,10 @@ final class Devices {
                 ids.add(d.getId());labels.add(kind+(d.getProductName()==null?"":"  ·  "+d.getProductName()));
             }
         }catch(SecurityException ignored){}
-        new AlertDialog.Builder(host).setTitle("Вывод звука").setSingleChoiceItems(labels.toArray(new String[0]),selected,(dialog,i)->{
+        new RsPrompt(host).setTitle("Вывод звука").setSingleChoiceItems(labels.toArray(new String[0]),selected,(dialog,i)->{
             dialog.dismiss();preferredId=ids.get(i);
             if(Playback.self!=null&&!Playback.self.route()){preferredId=0;host.toast("Устройство недоступно");}
         }).setNegativeButton("Отмена",null).show();
-    }
-    private void remote(){
-        int rev=++ticket;host.toast("Ищем устройства…");
-        host.fetch("devices","",()->connect(false,(socket,raw)->parse(raw)),state->{
-            if(rev!=ticket||!host.active)return;
-            if(state.options.isEmpty()){host.toast("Открой Яндекс Музыку на другом устройстве");return;}
-            String[] values=state.options.values().toArray(new String[0]);
-            ArrayList<String> keys=new ArrayList<>(state.options.keySet());
-            int at=keys.indexOf(state.active);
-            new AlertDialog.Builder(host).setTitle("Передать воспроизведение").setSingleChoiceItems(values,at,(dialog,i)->{
-                dialog.dismiss();sendHere(keys.get(i));
-            }).setNegativeButton("Отмена",null).show();
-        });
     }
     private String queueMessage(long time){
         if(current()==null||current().local())return "";
@@ -263,7 +270,7 @@ final class Devices {
             if(rev!=ticket||!host.active)return;
             if(result==null){host.toast("Нет доступной очереди на другом устройстве");return;}
             Track t=result.tracks.get(result.index);
-            new AlertDialog.Builder(host).setTitle("Продолжить здесь?").setMessage(t.title+"  ·  "+clock(result.position))
+            new RsPrompt(host).setTitle("Продолжить здесь?").setMessage(t.title+"  ·  "+clock(result.position))
                 .setPositiveButton("Слушать",(dialog,i)->{
                     put("repeat",result.repeat);put("station",result.seed);put("session","");
                     boolean radio=!result.seed.isEmpty();

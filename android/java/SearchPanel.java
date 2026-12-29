@@ -15,14 +15,14 @@ final class SearchPanel {
     String sections="";
     private String painted;
     private int owner=Net.epoch;
-    void reset(){sections="";next=pages=0;owner=Net.epoch;error=loading=false;}
+    void reset(){sections="";next=pages=0;expanded=false;owner=Net.epoch;error=loading=false;}
     EditText bar(){
         host.inset(host.header,12,2);
         LinearLayout box=host.add(host.header,host.row(),F,52);
         box.setFocusableInTouchMode(true);box.setGravity(Gravity.CENTER_VERTICAL);host.inset(box,2,0);
-        host.add(box,host.icon("back","back","Назад",PAPER,22),48,48);
+        host.add(box,host.icon("prevPage","back","Назад",PAPER,24),48,48);
         EditText text=host.add(box,new EditText(host),0,F,1);
-        text.setBackground(null);text.setPadding(0,0,dp(8),0);text.setTypeface(type(500));
+        text.setBackground(null);text.setPadding(0,0,dp(8),0);text.setTypeface(type(400));
         text.setTextColor(PAPER);text.setHintTextColor(DIM);
         text.setHint("Трек, артист или альбом");text.setContentDescription("Поиск по музыке");
         text.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -34,15 +34,21 @@ final class SearchPanel {
             host.getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(text,0);
         });
         text.setOnFocusChangeListener((v,focus)->{
+            text.setCursorVisible(focus);
             android.graphics.drawable.GradientDrawable fill=rounded(PANEL,dp(26));
             if(focus)fill.setStroke(dp(1.5f),MARK);
             box.setBackground(fill);
         });
         box.setBackground(rounded(PANEL,dp(26)));
+        if(host.query.isEmpty())text.requestFocus();
         return text;
     }
     private BaseAdapter songs;
-    private boolean error,loading;
+    private boolean error,loading,expanded;
+    int trackCount(){
+        int count=host.visible.size();
+        return !blood&&!expanded&&Net.signed()&&!on("offline")&&next>0?Math.min(10,count):count;
+    }
     int next,pages;
     SearchPanel(Main h){host=h;}
     private String intent(){
@@ -57,23 +63,26 @@ final class SearchPanel {
         trackTitle=host.add(header,host.col(),F,W);
         tail=host.col();groups=host.col();songs=adapter;
         host.list.addHeaderView(header,null,false);
-        host.list.addFooterView(tail,null,false);
-        host.list.addFooterView(groups,null,false);
+        // A combined query shows the ten top tracks, then the artist and
+        // album shelves. Extra pages remain reachable after the shelves.
+        host.list.addFooterView(blood?tail:groups,null,false);
+        host.list.addFooterView(blood?groups:tail,null,false);
         if(!loading&&next==0&&intent().equals("both")&&!error){
             loading=true;host.h.removeCallbacks(host.searchRequest);host.h.postDelayed(host.searchRequest,300);
         }
         hints();
     }
     void detach(){
+        host.catalog.detachSuggestions();
         intro=tail=groups=trackTitle=null;songs=null;painted=null;clear=null;
         if(!host.page.equals("search"))loading=false;
     }
     void edited(){
-        host.matches.clear();next=pages=0;error=false;host.lookup++;sections="";
+        host.matches.clear();next=pages=0;error=expanded=false;host.lookup++;sections="";
         if(clear!=null)clear.setVisibility(host.query.isEmpty()?View.GONE:View.VISIBLE);
         host.h.removeCallbacks(host.searchRequest);
         loading=intent().equals("both");
-        if(loading||host.query.trim().isEmpty())host.h.postDelayed(host.searchRequest,400);
+        if(loading||host.query.trim().isEmpty())host.h.postDelayed(host.searchRequest,blood?400:450);
         refresh(true);
     }
     void request(int n){
@@ -81,6 +90,7 @@ final class SearchPanel {
         int request=++host.lookup;
         if(!host.page.equals("search"))return;
         if(n==0)host.catalog.suggest(term);
+        if(n>0)expanded=true;
         String plan=intent();
         if(!plan.equals("both")){
             loading=error=false;hints();return;
@@ -123,8 +133,7 @@ final class SearchPanel {
         String available=Net.signed()&&!on("offline")&&owner==Net.epoch?sections:"";
         boolean title=!blood&&!host.visible.isEmpty()&&!host.query.trim().isEmpty();
         if(title&&trackTitle.getChildCount()==0){
-            TextView word=host.add(trackTitle,host.one("Треки",21,800,PAPER),F,48);
-            host.inset(word,16,0);
+            new RsShelves(host).heading(trackTitle,"Треки",null);
         }
         trackTitle.setVisibility(title?View.VISIBLE:View.GONE);
         if(available.equals(painted))return;
@@ -136,8 +145,8 @@ final class SearchPanel {
             String[] v=row.split("\t",-1);
             if(v.length==2&&"@section".equals(v[0])){
                 if(group!=null&&!group.items.isEmpty())host.landing.shelf(group,groups,false);
-                group=new Landing.Def(v[1],"");
-            }else if(v.length>=8&&v.length<=10&&Store.numeric(v[0])&&episodes.size()<10){
+                group=new Landing.Def(v[1],"searchResults");
+            }else if(v.length>=8&&v.length<=10&&Store.trackKey(v[0])&&episodes.size()<10){
                 episodes.add(Net.readTrack(v,""));
             }else if(group!=null&&group.items.size()<30){
                 Browse.Entry entry=Browse.Entry.from(v);
@@ -146,8 +155,11 @@ final class SearchPanel {
         }
         if(group!=null&&!group.items.isEmpty())host.landing.shelf(group,groups,false);
         if(!episodes.isEmpty()){
-            TextView word=host.add(groups,host.one("Выпуски",21,800,PAPER),F,54);
-            host.inset(word,16,0);
+            if(!blood)new RsShelves(host).heading(groups,"Выпуски",null);
+            else{
+                TextView word=host.add(groups,host.one("Выпуски",21,800,PAPER),F,54);
+                host.inset(word,16,0);
+            }
             for(int i=0;i<episodes.size();i++){
                 final int at=i;
                 LinearLayout item=host.add(groups,host.trackRow(episodes.get(i),null),F,blood?66:76);
@@ -159,14 +171,27 @@ final class SearchPanel {
         if(intro==null||tail==null||!host.page.equals("search"))return;
         drawSections();
         String[] parts=call("searchHint","sections",sections.isEmpty()?0:1,"q",host.query,"signed",Net.signed()?1:0,"offline",get("offline"),
-            "next",next,"pages",pages,"loading",loading?1:0,"error",error?1:0,"visible",host.visible.size()).split("\t",-1);
+            "next",next,"pages",pages,"loading",loading?1:0,"error",error?1:0,"visible",host.visible.size(),
+            "rs",blood?0:1,"more",trackCount()<host.visible.size()?1:0).split("\t",-1);
         boolean explore=parts[0].equals("explore");
         intro.setVisibility(explore?View.VISIBLE:View.GONE);tail.removeAllViews();
         if(explore){
-            if(intro.getChildCount()==0)host.landing.render(intro);
+            if(intro.getChildCount()==0){
+                if(!blood&&!on("private")){
+                    HorizontalScrollView suggestions=host.add(intro,new HorizontalScrollView(host),F,72);
+                    suggestions.setTag("search-suggestions");suggestions.setHorizontalScrollBarEnabled(false);
+                    LinearLayout chips=host.row();chips.setPadding(dp(16),0,0,0);
+                    suggestions.addView(chips);host.catalog.suggestionList(chips);
+                }
+                host.landing.render(intro);
+            }
             return;
         }
         if(parts.length<2)return;
+        if(parts[0].equals("empty")){
+            RsCatalog.empty(host,tail,true,parts[1]);
+            return;
+        }
         LinearLayout wrap=host.add(tail,host.row(),F,W);host.inset(wrap,16,10);
         if(parts[0].equals("text")){
             TextView word=host.add(wrap,host.txt(parts[1],14,640,DIM),F,48);
@@ -181,6 +206,10 @@ final class SearchPanel {
                     if(!route.isEmpty()){host.hideKeyboard();host.openMusicLink(route);}
                     break;
                 case "import":host.act("import");break;
+                case "expand":
+                    int prior=trackCount();expanded=true;refresh(false);
+                    if(host.list!=null)host.list.setSelection(host.list.getHeaderViewsCount()+prior);
+                    break;
                 case "retry":case "next":if(!loading)request(next);break;
             }
         });

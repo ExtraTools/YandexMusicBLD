@@ -16,7 +16,7 @@ import static app.local.yandexmusicbld.Main.W;
 
 /** Layout in android/ui/sheets.slint: header, wave, round actions, rows.
  * Device entries keep their short panel. Extra file and queue actions remain
- * available via the small overflow control next to the track title. */
+ * available from the title row. The player has a separate artist row. */
 final class RsTrackSheet {
     private final Main m;
     private final Track song;
@@ -27,6 +27,7 @@ final class RsTrackSheet {
     private final LinearLayout list,root;
     private final ScrollView scroll;
     private final int width;
+    private boolean playerMenu;
     private final List<String[]> extra=new ArrayList<>();
 
     RsTrackSheet(Main host,Track track,Consumer<String> command){
@@ -74,7 +75,7 @@ final class RsTrackSheet {
     }
 
     private boolean currentScreen(){
-        return ticket==Net.epoch&&m.active&&!m.isDestroyed()&&!m.isFinishing()&&m.page.equals(page);
+        return ticket==Net.epoch&&m.active&&!m.isDestroyed()&&!m.isFinishing()&&m.page.equals(page)&&(!playerMenu||current()==song);
     }
     private void pick(String id){
         if(!dialog.isShowing()||!currentScreen())return;
@@ -101,16 +102,31 @@ final class RsTrackSheet {
             m.spacer(row,12);
         }
         LinearLayout words=m.add(row,m.col(),0,W,1);
-        TrackName name=m.add(words,new TrackName(m,width<354?18:22,750,PAPER,false).library(),F,29);
-        name.song(song,song.title);
-        m.add(words,m.one(song.artist,15,520,DIM),F,23);
+        m.add(words,m.one((song.local()||Offline.saved(song)?"✓  ":"")+song.title,22,700,PAPER),F,29);
+        m.add(words,m.one(playerMenu?(song.ms>0?clock(song.ms):""):song.artist,15,400,DIM),F,23);
         if(!extra.isEmpty()){
-            Art more=m.add(row,m.icon("menu","","Другие действия с треком",DIM,23),40,48);
-            more.setOnClickListener(v->more());
+            row.setContentDescription("Другие действия с треком");
+            row.setOnClickListener(v->more());
+            row.setOnLongClickListener(v->{more();return true;});
+        }
+        if(playerMenu)artistLine();
+    }
+    private void artistLine(){
+        m.spacer(list,16);
+        LinearLayout row=m.add(list,m.row(),F,36);m.inset(row,16,0);
+        if(Artwork.visible()){
+            CoverView face=m.add(row,new CoverView(m),36,36);
+            Artwork.card(face,song.look(2),dp(54),true);
+            m.spacer(row,8);
+        }
+        m.add(row,m.one(song.artist,17,400,STRONG),0,F,1);
+        if(!song.artistId.isEmpty()&&!on("offline")){
+            m.hit(row,"","Перейти к исполнителю");
+            row.setOnClickListener(v->pick("artist"));
         }
     }
     private void radio(String[] line){
-        m.spacer(list,18);
+        m.spacer(list,playerMenu?24:18);
         LinearLayout box=m.add(list,m.row(),F,72);m.inset(box,16,0);
         LinearLayout wave=m.add(box,m.row(),F,F);
         wave.setBackground(rounded(PANEL,dp(20)));m.inset(wave,12,0);
@@ -125,10 +141,10 @@ final class RsTrackSheet {
         String id=line[0];
         boolean negative=id.equals("dislike")||id.equals("undislike")||id.equals("erase");
         if(negative){
-            m.spacer(list,9);
+            m.spacer(list,playerMenu?17:12);
             View bar=m.add(list,new View(m),F,1);bar.setBackgroundColor(LINE);
             ((LinearLayout.LayoutParams)bar.getLayoutParams()).setMargins(dp(16),0,dp(16),0);
-            m.spacer(list,4);
+            m.spacer(list,7);
         }
         int ink=negative?DIM:STRONG;
         LinearLayout row=m.add(list,m.row(),F,48);m.inset(row,16,0);m.spacer(row,6);
@@ -142,6 +158,7 @@ final class RsTrackSheet {
             String[] line=raw.split("\t",-1);
             if(line.length!=5)continue;
             switch(line[3]){
+                case "byline":playerMenu=true;break;
                 case "wave":station=line;break;
                 case "round":actions.add(line);break;
                 case "row":rows.add(line);break;
@@ -150,30 +167,38 @@ final class RsTrackSheet {
         }
         track();
         if(station!=null)radio(station);
-        m.spacer(list,station==null?28:24);
-        LinearLayout strip=m.add(list,m.row(),F,106);strip.setGravity(Gravity.CENTER_HORIZONTAL);
+        if(!actions.isEmpty()){
+            m.spacer(list,station==null?28:playerMenu?41:24);
+            roundActions(actions);
+            if(!rows.isEmpty())m.spacer(list,playerMenu?4:20);
+        }else if(!rows.isEmpty())m.spacer(list,22);
+        for(String[] row:rows)row(row);
+        m.spacer(list,rows.isEmpty()?28:20);
+        present();
+    }
+    private void roundActions(List<String[]> actions){
+        LinearLayout strip=m.add(list,m.row(),F,100);strip.setGravity(Gravity.CENTER_HORIZONTAL);
         int span=Math.min(96,width/Math.max(1,actions.size()));
         for(String[] line:actions){
             LinearLayout col=m.add(strip,m.col(),span,F);col.setGravity(Gravity.CENTER_HORIZONTAL);
             int tint="liked".equals(line[2])?MARK:STRONG;
             Art action=m.add(col,new Art(m,line[2],tint,28),64,64);
             action.setBackground(rounded(Main.mix(SHEET,PAPER,.07f),dp(32)));
-            m.spacer(col,8);
-            TextView word=m.add(col,m.one(line[1],14,500,STRONG),F,26);
+            m.spacer(col,12);
+            TextView word=m.add(col,m.one(line[1],14,500,STRONG),F,24);
             word.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
             word.setGravity(Gravity.CENTER);
             button(col,line);
         }
-        if(!rows.isEmpty())m.spacer(list,14);
-        for(String[] row:rows)row(row);
-        m.spacer(list,rows.isEmpty()?22:20);
+    }
+    private void present(){
         dialog.setContentView(root);
         Window window=dialog.getWindow();
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));window.setDimAmount(.60f);
         window.setGravity(Gravity.BOTTOM);
-        int maximum=dp(Math.max(177,m.viewport(true)-12));
+        int maximum=dp(Math.max(177,m.viewport(true)));
         root.measure(View.MeasureSpec.makeMeasureSpec(dp(width),View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(maximum,View.MeasureSpec.AT_MOST));
-        dialog.show();window.setLayout(dp(width),Math.min(maximum,root.getMeasuredHeight()));
+        RsPanel.motion(dialog.getWindow());dialog.show();window.setLayout(dp(width),Math.min(maximum,root.getMeasuredHeight()));
     }
 }

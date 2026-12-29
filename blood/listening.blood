@@ -24,13 +24,13 @@ fn listenPlan(s:Map<str,str>) -> str {
     let album=val(s,"album")
     let when=val(s,"time")
     let kind=val(s,"kind")
-    if !numberId(id) || !validStamp(when) { return "" }
+    if !musicTrackId(id) || !validStamp(when) { return "" }
     let played=decimalTime(n(s,"played"))
     let length=decimalTime(n(s,"length"))
     let pos=decimalTime(n(s,"pos"))
     let radio=yes(s,"wave")
     let station=val(s,"station").split(",")[0]
-    let seed=if numberId(station) { "track:$station" }
+    let seed=if musicTrackId(station) { "track:$station" }
         else if radioSeed(station) { station.clone() }
         else { "user:onyourwave" }
     let ctx=if radio { "radio" } else { "other" }

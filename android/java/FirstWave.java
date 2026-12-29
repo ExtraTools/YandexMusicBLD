@@ -25,6 +25,17 @@ final class FirstWave {
     static void invalidate(){
         slot=null;reservation=null;quietUntil=0;
     }
+    // The preview is UI state only. It must not publish a MediaSession,
+    // take audio focus or become the current track before the user presses Play.
+    static Track preview(){
+        FirstWave v=slot;
+        return current()==null&&v!=null&&v.valid()&&v.seed.isEmpty()&&on("preload")&&!on("private")
+                &&v.result!=null&&!v.result.tracks.isEmpty()?v.result.tracks.get(0):null;
+    }
+    static boolean loading(){
+        FirstWave v=slot;
+        return current()==null&&v!=null&&v.valid()&&v.result==null&&v.seed.isEmpty();
+    }
     static boolean primed(){
         return slot!=null&&slot.result!=null&&slot.file!=null&&slot.file.isDone();
     }
@@ -47,6 +58,7 @@ final class FirstWave {
         if(fresh){
             slot=new FirstWave(seed,key);reservation=null;
             if(!play)quietUntil=now+120000;
+            if(seed.isEmpty()&&current()==null)update();
         }
         if(play){
             boolean repeated=slot.requester!=null;
@@ -86,6 +98,7 @@ final class FirstWave {
         if(!"accept".equals(decision)){slot=null;return;}
         if(!error.isEmpty()){
             slot=null;
+            if(seed.isEmpty()&&current()==null)update();
             if(owner!=null&&owner.active)owner.toast(error);
             return;
         }
@@ -95,9 +108,21 @@ final class FirstWave {
             slot=null;return;
         }
         Track first=batch.tracks.get(0);
+        if(seed.isEmpty()&&current()==null)update();
         if(Offline.playable(first))return;
         file=new FutureTask<>(()->{Net.guard();return Net.source(first,quality);});
         Net.async(epoch,file);
+    }
+    // A tap on the preview opens the cover in the paused player. Keep the
+    // prefetched stream available to Play without starting a service here.
+    static void open(Main screen,Track expected){
+        FirstWave ready=slot;
+        if(expected==null||expected!=preview()||ready==null||!screen.active)return;
+        slot=null;
+        if(ready.file!=null)reservation=ready;
+        prefs.edit().putString("session",ready.result.session).putString("station",ready.seed).apply();
+        selectQueue(ready.result.tracks,0,true,0,call("origin","radio",1,"station",ready.seed),true,false);
+        screen.go("player");
     }
     private void launch(){
         if(!valid())return;
@@ -106,7 +131,7 @@ final class FirstWave {
         if(host==null||!host.active||host.isDestroyed())return;
         if(file!=null)reservation=this;
         prefs.edit().putString("session",result.session).putString("station",seed).apply();
-        select(result.tracks,0,true);
+        select(result.tracks,0,true,0,call("origin","radio",1,"station",seed));
     }
     // Deck calls this on its worker. Reserving by identity makes a stale
     // file URL unusable after an account, quality or selection change.

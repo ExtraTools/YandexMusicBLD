@@ -8,6 +8,25 @@ fn sourceName(s:Map<str,str>) -> str {
         "document"=>"С устройства", "stream"=>"Из сети", _=>"",
     }
 }
+// The same compact signal belongs under the source, over the cover and
+// on the lyrics page. Keep depth, bitrate and source for the expanded view.
+fn signalCaption(s:Map<str,str>) -> str {
+    let parts=val(s,"format").split(" · ")
+    if parts.len()==0 || parts[0].is_empty() || parts[0].starts_with("save:") || parts[0].starts_with("Формат пока") { return "" }
+    let codec=parts[0].clone()
+    for part in parts {
+        if part.ends_with(" кГц") { return "$codec · $part" }
+    }
+    codec
+}
+test "short signal stays centred when bitrate arrives" {
+    let data="format\tFLAC · 44,1 кГц · ≈ 1030 кбит/с\n"
+    assert dispatch("op\tsignalCaption\n$data")=="FLAC · 44,1 кГц"
+    assert dispatch("op\tui\npage\tplayer\n$data").contains("playerHead\tСейчас играет\tFLAC · 44,1 кГц\n")
+    assert dispatch("op\tui\npage\tqueue\nactive\t1\n$data").contains("playerHead\tСейчас играет\tFLAC · 44,1 кГц\n")
+    assert dispatch("op\tsignalCaption\nformat\tMP3 · 192 кбит/с")=="MP3"
+    assert dispatch("op\tsignalCaption\nformat\tsave:auto")==""
+}
 fn signalCard(s:Map<str,str>) -> str {
     let parts=val(s,"format").split(" · ")
     let codec=if parts.len()>0 && !parts[0].is_empty() { parts[0].clone() } else { "Аудио" }

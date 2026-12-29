@@ -42,7 +42,7 @@ final class PublicAudio {
             ContentResolver resolver=app.getContentResolver();
             String profile=track.format.startsWith("save:")?track.format.substring(5):"";
             String group=call("saveFolder","quality",profile,"group",track.batch);
-            if(group.isEmpty()||!Store.numeric(track.id))return;
+            if(group.isEmpty()||!Store.trackKey(track.id))return;
             String key="mediaCopy."+user+"."+track.id+"."+group;
             Uri pending=null;
             try{

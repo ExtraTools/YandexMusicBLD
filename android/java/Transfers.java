@@ -25,7 +25,8 @@ public final class Transfers extends Service {
     private boolean running;
     private int attempts,failureStreak;
     private boolean started;
-    private static boolean paused(){return !owner.isEmpty()&&on("downloadPause."+owner);}
+    static int total(){return total;}
+    static boolean paused(){return !owner.isEmpty()&&on("downloadPause."+owner);}
     private static void pauseState(boolean value){
         if(!owner.isEmpty())put("downloadPause."+owner,value?"1":"0");
     }
@@ -71,7 +72,7 @@ public final class Transfers extends Service {
         if(!on("offline")&&!paused()&&Net.signed()&&on("held."+Net.uid())&&left()>0)order("resume");
     }
     static void discard(Track t){
-        if(t.local()||!Store.numeric(t.id))return;
+        if(t.local()||!Store.trackKey(t.id))return;
         DownloadFile file=new DownloadFile(file(t));worker.execute(file::discard);
     }
     private final Handler h=new Handler(Looper.getMainLooper());
@@ -86,7 +87,7 @@ public final class Transfers extends Service {
         return new File(app.getFilesDir(),"audio-"+Net.uid());
     }
     static File file(Track t){
-        if(!Store.numeric(t.id))throw new IllegalArgumentException();
+        if(!Store.trackKey(t.id))throw new IllegalArgumentException();
         return new File(folder(),t.id+".data");
     }
     static boolean saved(Track t){return !t.local()&&Net.signed()&&file(t).length()>0;}
@@ -160,7 +161,7 @@ public final class Transfers extends Service {
         ArrayList<Track> added=new ArrayList<>(),records=new ArrayList<>();
         boolean single=items.size()==1;
         for(Track t:items){
-            if(t.local()||!Store.numeric(t.id)||pending.containsKey(t.id)||(single?saved(t):Offline.saved(t)))continue;
+            if(t.local()||!Store.trackKey(t.id)||pending.containsKey(t.id)||(single?saved(t):Offline.saved(t)))continue;
             Track entry=t;
             if(!t.format.startsWith("save:")){
                 entry=new Track(t.id,t.title,t.artist,t.source,t.cover,"save:"+mode,t.ms,t.albumId,t.artistId,t.type,destination,-1,t.explicit?1:0,t.style);

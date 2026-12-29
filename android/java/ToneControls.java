@@ -11,6 +11,7 @@ final class ToneControls {
     static{for(int i=0;i<curves.length;i++)names[i]=curves[i].split("\t")[0];}
     static int preset(){return Math.max(0,Math.min(names.length-1,number("eqPreset",1)));}
     static String label(){return names[preset()];}
+    static String[] labels(){return names.clone();}
     static void select(Main screen,int index){
         String[] gains=curves[index].split("\t")[1].split(",");
         SharedPreferences.Editor change=prefs.edit().putString("eqPreset",String.valueOf(index));

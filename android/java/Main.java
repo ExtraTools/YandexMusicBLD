@@ -23,7 +23,10 @@ public final class Main extends Activity {
     final DownloadPanel downloads=new DownloadPanel(this);
     final Landing landing=new Landing(this);
     final RsLibrary rsLibrary=new RsLibrary(this);
+    final RsSaved rsSaved=new RsSaved(this);
+    RsTesting testing;
     final Navigation navigation=new Navigation(this);
+    final RsMotion transitions=new RsMotion();
     final Browse browse=new Browse(this);
     final CatalogActions catalog=new CatalogActions(this);
     boolean savedOnly,issuesOnly;
@@ -40,10 +43,14 @@ public final class Main extends Activity {
     private String previous="";
     SeekStrip strip;
     private Gestures artworkGesture;
+    private String gestureOrigin;
+    private boolean capturedPull;
     View albumArt;
     final NowPlaying now=new NowPlaying(this);
     final PlayerDetails details=new PlayerDetails(this);
+    final RsInlineLyrics words=new RsInlineLyrics(this);
     final ArrayList<Track> visible=new ArrayList<>();
+    private int queueFrom;
     final Handler h=new Handler(Looper.getMainLooper());
     LinearLayout root,chrome,body,header,dock;
     ScrollView scroll;
@@ -90,7 +97,7 @@ public final class Main extends Activity {
         if(on("checks")&&getSystemService(android.app.job.JobScheduler.class).getPendingJob(Updates.JOB)==null)Updates.schedule();
         if(b!=null)ScreenMemory.restore(this,b,getLastNonConfigurationInstance());
         initialPlayer=b==null&&"player".equals(getIntent().getAction());
-        Art.theme();root=col();root.setBackgroundColor(INK);setContentView(root);
+        Art.theme();root=col();root.setBackgroundColor(INK);transitions.attach(this);
         root.addOnLayoutChangeListener((view,l,t,r,bottom,pl,pt,pr,pb)->{
             if(active&&(page.equals("player")||!blood)&&(viewport(true)!=layoutHeight||viewport(false)!=layoutWidth)){
                 h.removeCallbacks(resizePlayer);h.post(resizePlayer);
@@ -98,6 +105,7 @@ public final class Main extends Activity {
         });
         if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::onBackPressed);
         if(Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,i)->{
+            typing=i.isVisible(WindowInsets.Type.ime());
             android.graphics.Insets q=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
             v.setPadding(q.left,q.top,q.right,q.bottom);return i;
         });
@@ -115,7 +123,7 @@ public final class Main extends Activity {
         if(!get("asked").isEmpty()){
             if(!explicit)return;
             if(!shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")){
-                new AlertDialog.Builder(this).setTitle("Уведомления отключены")
+                new RsPrompt(this).setTitle("Уведомления отключены")
                     .setMessage("Разреши уведомления YandexMusicBLD в настройках Android, чтобы видеть ход загрузки и новые версии.")
                     .setPositiveButton("Открыть настройки",(d,i)->{
                         try{startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -142,12 +150,12 @@ public final class Main extends Activity {
     }
     @Override public Object onRetainNonConfigurationInstance(){return new ScreenMemory(this);}
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);ScreenMemory.save(this,b);}
-    protected void onResume(){super.onResume();Journal.resources("foreground",1);Startup.after(resumeWhenReady);}
+    protected void onResume(){super.onResume();RateControl.apply(this);Journal.resources("foreground",1);Startup.after(resumeWhenReady);}
     private void showContents(){
         if(isDestroyed()||isFinishing())return;
         if(initialPlayer&&current()!=null)page="player";
         initialPlayer=false;
-        active=true;if(lyricsPanel!=null)lyricsPanel.positionChanged();Offline.refresh();Updates.host=new java.lang.ref.WeakReference<>(this);listener=this::refresh;draw();if(signalPanel!=null)signalPanel.refresh();if(signIn!=null)signIn.attach(this);Profile.fetchRecommendations();Likes.refresh(false);Updates.onOpen();offeredLink();
+        active=true;if(lyricsPanel!=null)lyricsPanel.positionChanged();Offline.refresh();Updates.host=new java.lang.ref.WeakReference<>(this);listener=this::refresh;draw();words.resume();if(signalPanel!=null)signalPanel.refresh();if(signIn!=null)signIn.attach(this);Profile.fetchRecommendations();Likes.refresh(false);Updates.onOpen();offeredLink();RsFonts.prepare();
         if(installerPermissionReturned){installerPermissionReturned=false;Updates.afterPermission(this);}
         if(!on("introduced")&&page.equals("home")&&signIn==null){
             put("introduced","1");
@@ -156,6 +164,7 @@ public final class Main extends Activity {
     }
     @Override public void onTrimMemory(int level){
         super.onTrimMemory(level);Journal.resources("memory_trim",level);
+        if(level>=TRIM_MEMORY_RUNNING_LOW)transitions.releaseUnderlay();
         if(level>=TRIM_MEMORY_RUNNING_LOW)
             Artwork.trim(level>=TRIM_MEMORY_BACKGROUND||level==TRIM_MEMORY_RUNNING_CRITICAL);
     }
@@ -164,7 +173,7 @@ public final class Main extends Activity {
     MixPanel mix;
     SignalPanel signalPanel;
     protected void onDestroy(){if(options!=null)options.dismiss();if(signalPanel!=null)signalPanel.dialog.dismiss();if(mix!=null)mix.dialog.dismiss();if(sleep!=null)sleep.dialog.dismiss();lyricRequest++;closeLyricsRequest();news.destroy();localMusic.destroy();if(signIn!=null)signIn.detach(this);if(lyricsPanel!=null)lyricsPanel.dismiss();h.removeCallbacksAndMessages(null);super.onDestroy();}
-    protected void onPause(){Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
+    protected void onPause(){news.cancelDelay();words.stop();transitions.stop();artworkGesture=null;capturedPull=false;root.setTranslationY(0);Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
     private void refresh(boolean rebuild){
         if(!active)return;
         if(scrubbing){deferredLayout|=rebuild;return;}
@@ -176,6 +185,7 @@ public final class Main extends Activity {
         for(RsRowLead row:activeRows)row.transport();
         h.removeCallbacks(tick);tick.run();
         if(lyricsPanel!=null)lyricsPanel.positionChanged();
+        words.sync();
     }
     void endScrub(){
         scrubbing=false;
@@ -192,6 +202,10 @@ public final class Main extends Activity {
         if(prior instanceof Gestures.Songs&&((Gestures.Songs)prior).defer(refresh))return;
         if(prior instanceof Gestures.PageScroll&&((Gestures.PageScroll)prior).defer(refresh))return;
         if(page.equals("search")&&search!=null&&search.hasFocus()){searchPanel.refresh(false);return;}
+        if(rsSaved.focused()&&viewport(false)==layoutWidth){
+            layoutHeight=viewport(true);
+            rsSaved.refresh();return;
+        }
         remember();draw();
     }
     void toast(String msg){Toast.makeText(app,msg,Toast.LENGTH_SHORT).show();}
@@ -244,16 +258,19 @@ public final class Main extends Activity {
         if(dest.equals("storage"))Offline.refresh();
         if(page.equals(dest))return;
         if(page.equals("search"))hideKeyboard();
+        if(rsSaved.focused())rsSaved.hide();
         browse.invalidate();remember();stack.push(page);page=dest;if(dest.equals("settings"))Profile.fetchRecommendations();draw();
     }
     void hideKeyboard(){
         if(search!=null){
+            typing=false;
             getSystemService(InputMethodManager.class).hideSoftInputFromWindow(search.getWindowToken(),0);
-            search.clearFocus();lookup++;h.removeCallbacks(searchRequest);
+            search.setCursorVisible(false);search.clearFocus();lookup++;h.removeCallbacks(searchRequest);
         }
     }
     void enterTab(String id,String dest){
         if(page.equals("search"))hideKeyboard();
+        if(rsSaved.focused())rsSaved.hide();
         remember();tab=id;page=dest;stack.clear();browse.clear();
         if(page.equals("browse")||page.equals("listing")){positions.remove(dest);offsets.remove(dest);}
     }
@@ -262,6 +279,7 @@ public final class Main extends Activity {
         if(!Startup.ready){moveTaskToBack(true);return;}
         returning=true;
         if(page.equals("search"))hideKeyboard();
+        if(rsSaved.focused())rsSaved.hide();
         if(!stack.isEmpty()){remember();page=stack.pop();browse.back(stack.size());draw();}
         else if(!page.equals("home"))switchTab("home");
         else moveTaskToBack(true);
@@ -277,15 +295,20 @@ public final class Main extends Activity {
         android.content.res.Configuration config=getResources().getConfiguration();
         return vertical?config.screenHeightDp:config.screenWidthDp;
     }
-    boolean sideNav(){return !blood&&!page.equals("player")&&viewport(false)>=600&&viewport(true)>=300;}
-    int contentWidth(){return Math.max(220,viewport(false)-(sideNav()?88:0));}
-    boolean showMini(){
-        if(current()==null)return false;
-        if(blood)return true;
-        if(page.equals("home"))return false;
-        int need=page.equals("updates")?(contentWidth()>=488?214:342):page.equals("equalizer")?254:80;
-        return viewport(true)>=56+(sideNav()?0:64)+84+need;
+    boolean immersiveQueue(){return !blood&&"queue".equals(page)&&current()!=null;}
+    private boolean typing;
+    private String bars="t";
+    private void measureBars(){
+        if(blood){bars="tm";return;}
+        int inset=Math.round((root.getPaddingTop()+root.getPaddingBottom())/getResources().getDisplayMetrics().density);
+        bars=call("rsChrome","width",viewport(false),"height",viewport(true),"insets",inset,
+                "page",page,"typing",typing&&(page.equals("search")||rsSaved.focused())?1:0,"track",current()==null?0:1,"saved",savedOnly?1:0);
     }
+    boolean sideNav(){return bars.indexOf('r')>=0;}
+    int bottomTabs(){return bars.indexOf('t')<0?0:blood?62:64;}
+    int contentWidth(){return Math.max(220,viewport(false)-(sideNav()?88:0));}
+    boolean showMini(){return current()!=null&&bars.indexOf('m')>=0;}
+    int pageInset(){return bottomTabs()+(showMini()?84:16);}
     private void systemBarStyle(boolean inverse){
         int bg=inverse?0xff030105:INK;
         Window window=getWindow();
@@ -304,19 +327,20 @@ public final class Main extends Activity {
         int width=viewport(false),height=viewport(true);
         if(op.equals("ui")){layoutWidth=width;layoutHeight=height;}
         return call(op,"origin",source[0],"originName",source[3],"width",contentWidth(),"height",height,
+            "eqArea",page.equals("equalizer")?Math.max(1,height-56-pageInset()):0,
             "bars",Math.round((root.getPaddingTop()+root.getPaddingBottom())/getResources().getDisplayMetrics().density),
             "isLocal",c!=null&&c.local()?1:0,"isWave",on("wave")?1:0,"checked",Updates.checked?1:0,"version",Updates.version,"ready",Updates.ready()?1:0,"cancellable",Updates.cancellable?1:0,"checking",Updates.checking?1:0,"staging",Updates.staging?1:0,"available",Updates.next==null?0:1,
             "nextVersion",Updates.next==null?"":Updates.next.version,"updateHint",Updates.message,"announcements",get("announcements"),"checks",get("checks"),"checkOnOpen",get("checkOnOpen"),"alerts",get("alerts"),"updateWifi",get("updateWifi"),"autoStage",get("autoStage"),"fullUpdate",get("fullUpdate"),"seamless",get("seamless"),
-            "tabs",get("tabs"),"action",action,"savedOnly",savedOnly?1:0,"performer",browse.hasArtist()?1:0,"recordLabel",browse.hasRecord()?browse.record.label:"","signed",Net.signed()?1:0,"offline",get("offline"),"login",get("login"),"heading",heading,
+            "tabs",get("tabs"),"action",action,"savedOnly",savedOnly?1:0,"performer",browse.hasArtist()?1:0,"recordLabel",browse.hasRecord()?browse.record.label:"","recordAbout",!blood&&browse.hasRecord()&&browse.record.spoken()&&browse.record.showAbout?1:0,"signed",Net.signed()?1:0,"offline",get("offline"),"login",get("login"),"heading",heading,
             "quality",get("quality"),"qualityLabel",qualityLabel(),"equalizer",get("equalizer"),"preset",page.equals("equalizer")||page.equals("settings")?ToneControls.label():"","wifi",get("wifi"),"left",Transfers.left(),"errors",Transfers.errors(),
-            "queueLoading",Transfers.loading?1:0,"queueWarning",Transfers.persistenceError?1:0,"transferStatus",Transfers.status,"running",Transfers.self!=null?1:0,
-            "fps",page.equals("settings")?Math.min(number("fps",30),RsPreferences.refresh(this)):30,"fadeOn",number("fade",0)>0?1:0,
+            "queueLoading",Transfers.loading?1:0,"queueWarning",Transfers.persistenceError?1:0,"total",Transfers.total(),"downloadPaused",Transfers.paused()?1:0,"transferStatus",Transfers.status,"running",Transfers.self!=null?1:0,
+            "fps",page.equals("settings")?RateControl.effective(number("fps",30),RsPreferences.refresh(this)):30,"fadeOn",number("fade",0)>0?1:0,
             "storeCovers",RsPreferences.artBudget()>0?1:0,"hasAudioCache",Offline.stream()>0?1:0,"budget",RsPreferences.artBudget()+" МБ","used",page.equals("storage")?mb(Offline.audio()):"",
             "musicCache",get("musicCache"),"audioLimit",number("audioMB",256)+" МБ","saveLikes",get("saveLikes"),
-            "publicMusic",Build.VERSION.SDK_INT>=29?1:2,"saveCopies",get("saveCopies"),"saveLabel",call("saveLabel","quality",get("downloadQuality")),
+            "publicMusic",Build.VERSION.SDK_INT>=29?1:2,"saveCopies",get("saveCopies"),"saveLabel",call("saveLabel","quality",get("downloadQuality")),"saveTier",get("downloadQuality"),
             "audioSize",page.equals("storage")?mb(Offline.stream()):"",
-            "artSize",page.equals("storage")?mb(Offline.art()):"","page",page,"title",c==null?"":c.title,"artist",c==null?"":c.artist,"active",c==null?0:1,
-            "listQuery",listFilter().isEmpty()?0:1,"minutes",totalMinutes,"theme",get("theme"),"amoled",get("amoled"),"private",get("private"),"preload",get("preload"),"savePrefetch",get("savePrefetch"),"saveArt",get("saveArt"),"saveMotion",get("saveMotion"),
+            "artSize",page.equals("storage")||page.equals("opt")?mb(Offline.art()):"","page",page,"title",c==null?"":c.title,"artist",c==null?"":c.artist,"active",c==null?0:1,
+            "listQuery",listFilter().isEmpty()?0:1,"minutes",totalMinutes,"theme",get("theme"),"amoled",get("amoled"),"private",get("private"),"preload",get("preload"),"savePrefetch",get("savePrefetch"),"saveArt",get("saveArt"),"saveMotion",get("saveMotion"),"motionDisabled",android.animation.ValueAnimator.areAnimatorsEnabled()?0:1,
             "addToEnd",get("addToEnd"),"fadeLabel",number("fade",0)==0?"Выключен":number("fade",0)+" с",
             "speedLabel",String.format(Locale.ROOT,"%.2f×",number("speed",100)/100f).replace('.',','),
             "transitions",get("transitions"),"section",browse.section,"listSort",get("listSort"),"landingTitle",landing.title(page),"sectionTitle",browse.section.equals("shelfCards")?browse.term:"","plainLyrics",get("plainLyrics"),"family",get("family"),"lessAi",get("lessAi"),"savingAi",Profile.savingAi()?1:0,
@@ -346,6 +370,20 @@ public final class Main extends Activity {
             case "transport":send(parts[1]);break;
             case "toggle":put(parts[1],on(parts[1])?"0":"1");
                 if("diagnostics".equals(parts[1]))Journal.rememberPeriod();
+                // Both switches on the compact update page explicitly describe
+                // work in the background. The independent job remains optional
+                // in the advanced panel, including for previously saved profiles.
+                if(page.equals("releaseSettings")&&!blood){
+                    if("autoStage".equals(parts[1])||"alerts".equals(parts[1])){
+                        put("checks",on("alerts")||on("autoStage")?"1":"0");
+                        Updates.schedule();
+                    }else if("checkOnOpen".equals(parts[1])){
+                        put("checks",on("checkOnOpen")&&(on("alerts")||on("autoStage"))?"1":"0");
+                        Updates.schedule();
+                    }
+                }
+                if("limit".equals(parts[1]))RateControl.apply(this);
+                if("musicCache".equals(parts[1])&&!on("musicCache"))StreamCache.clear(StreamCache.folder());
                 Journal.operation("preference",parts[1],on(parts[1])?1:0);
                 if("shuffle".equals(parts[1]))QueueOrder.toggle();else if(Playback.self!=null)Playback.self.option(parts[1]);if(parts[1].equals("wifi")||parts[1].equals("offline"))Transfers.policyChanged();if(parts[1].equals("checks")||parts[1].equals("updateWifi"))Updates.schedule();
                 if(Arrays.asList("preload","offline","private","family","eco","savePrefetch","wifi").contains(parts[1]))FirstWave.invalidate();
@@ -376,7 +414,7 @@ public final class Main extends Activity {
         if(a.equals("fadeSwitch")){
             int was=number("fade",0);
             if(was>0)put("priorFade",""+was);
-            put("fade",was>0?"0":""+Math.max(1,Math.min(12,number("priorFade",5))));
+            put("fade",was>0?"0":""+Math.max(1,Math.min(12,number("priorFade",6))));
             if(Playback.self!=null)Playback.self.option("fade");
             changed();return;
         }
@@ -393,7 +431,7 @@ public final class Main extends Activity {
         if(a.equals("listFilter")){
             EditText input=new EditText(this);input.setSingleLine();input.setHint("Трек или исполнитель");input.setText(listFilter());
             input.setSelection(input.length());inset(input,24,16);
-            new AlertDialog.Builder(this).setTitle("Поиск по списку").setView(input)
+            new RsPrompt(this).setTitle("Поиск по списку").setView(input)
                 .setPositiveButton("Найти",(d,i)->{listQueries.put(listKey(),input.getText().toString().trim());positions.remove(page);draw();})
                 .setNegativeButton("Отмена",null).setNeutralButton("Сбросить",(d,i)->act("clearFilter")).show();
         }
@@ -405,7 +443,9 @@ public final class Main extends Activity {
             });
         }
         if(a.equals("playlistSort")){
-            ChoiceSheet.show(this,"Сортировка","lists",String.valueOf(number("listSort",0)),id->{
+            if(!blood){RsCatalog.sort(this);return;}
+            String rows=call("choices","kind","lists");
+            ChoiceSheet.showRows(this,"Сортировка",rows,String.valueOf(number("listSort",0)),id->{
                 put("listSort",id);positions.remove(page);offsets.remove(page);draw();
             });
         }
@@ -414,7 +454,7 @@ public final class Main extends Activity {
         if(a.equals("login"))login();
         if(a.equals("account"))account();
         if(a.equals("clearLog")){
-            new AlertDialog.Builder(this).setTitle("Очистить журнал?").setMessage("События и ошибки будут удалены с этого устройства.")
+            new RsPrompt(this).setTitle("Очистить журнал?").setMessage("События и ошибки будут удалены с этого устройства.")
                 .setPositiveButton("Очистить",(d,i)->Journal.clear(ok->{
                     if(!isDestroyed()){toast(ok?"Журнал очищен":"Не все события удалось удалить");changed();}
                 })).setNegativeButton("Отмена",null).show();
@@ -427,6 +467,7 @@ public final class Main extends Activity {
         if(a.equals("flat"))ToneControls.select(this,1);
         if(a.equals("eqPick"))ToneControls.pick(this);
         if(a.equals("downloadQuality")){
+            if(!blood){RsSavePanel.preferences(this);return;}
             String choice=get("downloadQuality");
             ChoiceSheet.show(this,"Качество загрузок","downloadQuality",choice.isEmpty()?"inherit":choice,id->{
                 put("downloadQuality",id.equals("inherit")?"":id);changed();
@@ -439,7 +480,7 @@ public final class Main extends Activity {
         }
         if(a.equals("clearStream")){
             java.io.File dir=StreamCache.folder();
-            new AlertDialog.Builder(this).setTitle("Очистить кэш музыки?").setMessage("Скачанные треки останутся на месте.")
+            new RsPrompt(this).setTitle("Очистить кэш музыки?").setMessage("Скачанные треки останутся на месте.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,i)->StreamCache.clear(dir)).show();
         }
         if(a.equals("budget")){
@@ -451,7 +492,7 @@ public final class Main extends Activity {
             boolean covers=a.equals("clearArt");
             if(!covers&&Transfers.self!=null){toast("Сначала останови загрузки");return;}
             String account=Net.uid();
-            new AlertDialog.Builder(this).setTitle(covers?"Очистить кэш обложек?":"Удалить скачанные треки?")
+            new RsPrompt(this).setTitle(covers?"Очистить кэш обложек?":"Удалить скачанные треки?")
                 .setMessage(covers?"При следующем открытии обложки загрузятся заново.":"Файлы на телефоне и незавершённые загрузки останутся.").setNegativeButton("Отмена",null)
                 .setPositiveButton("Очистить",(d,i)->{
                     if(covers)worker.execute(()->{Artwork.clear(Artwork.folder());Offline.refresh();h.post(this::changed);});
@@ -463,8 +504,10 @@ public final class Main extends Activity {
         if(a.equals("install"))Updates.start(null);
         if(a.equals("cancelUpdate"))Updates.cancel();
         if(a.equals("installReady"))Updates.confirmReady(this);
-        if(a.equals("manualUpdate")){
-            try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),88);}
+        if(a.equals("manualUpdate")||a.equals("manualPatch")||a.equals("manualApk")){
+            if(Updates.staging||Updates.checking){toast("Дождись завершения проверки");return;}
+            int kind=a.equals("manualApk")?Updates.PICK_APK:a.equals("manualPatch")?Updates.PICK_PATCH:Updates.PICK_ANY;
+            try{startActivityForResult(Updates.fileIntent(kind),kind);}
             catch(Exception e){toast("Нет файлового менеджера");}
         }
         if((a.equals("fadeTime")||a.equals("tempo"))&&mix==null)mix=new MixPanel(this,a.equals("tempo"));
@@ -480,8 +523,11 @@ public final class Main extends Activity {
     private void activityResult(int rc,int code,Intent data){
         if(rc==DownloadPanel.TREE){downloads.treeResult(code,data);return;}
         if(rc==DownloadPanel.COPY){downloads.result(code,data);return;}
-        if(rc==88&&code==RESULT_OK&&data!=null&&data.getData()!=null&&"content".equals(data.getData().getScheme())){
-            page="updates";Updates.start(data.getData());return;
+        if(Updates.isPicker(rc)&&code==RESULT_OK&&data!=null&&data.getData()!=null&&"content".equals(data.getData().getScheme())){
+            if(Updates.staging||Updates.checking){toast("Дождись завершения проверки");return;}
+            remember();
+            while(!stack.isEmpty()&&("releaseSettings".equals(stack.peek())||"updates".equals(stack.peek())))stack.pop();
+            page="updates";Updates.fromFile(data.getData(),rc);return;
         }
         if(rc==89){
             if(active)Updates.afterPermission(this);
@@ -530,10 +576,11 @@ public final class Main extends Activity {
         signIn=new LoginPanel();signIn.start(this);
     }
     void account(){
+        if(options!=null)options.dismiss();
         String help=on("offline")?"Без сети выйдем только на этом устройстве. Доступ можно отозвать в Яндекс ID.":
             "Приложение запросит отзыв доступа BLD на этом устройстве. Вход в основную RS сохранится.";
-        new AlertDialog.Builder(this).setTitle(get("login")).setMessage("Выйти из YandexMusicBLD? "+help)
-            .setNegativeButton("Отмена",null).setPositiveButton("Выйти",(d,i)->{
+        options=new RsPrompt(this).setTitle("Выйти из аккаунта?").setMessage(get("login")+(on("offline")?"\n"+help:""))
+            .setNegativeButton("Остаться",null).setPositiveButton("Выйти",(d,i)->{
                 Net.invalidate();String sealed=on("offline")?"":get("access");
                 Reactions.clear();catalog.reset();wheel.clear();searchPanel.reset();query="";lookup++;
                 if(Transfers.self!=null)Transfers.self.finish("");
@@ -542,6 +589,7 @@ public final class Main extends Activity {
                 Net.io.execute(()->Net.revokeAfterLogout(session,sealed));
                 switchTab("home");
             }).show();
+        options.setOnDismissListener(d->{if(options==d)options=null;});
     }
     void syncLikes(){
         if(!Net.signed()){login();return;}
@@ -566,7 +614,7 @@ public final class Main extends Activity {
             case "chart":listing("chart","","Чарт");break;
             case "episodes":listing("episodes","","Новые выпуски");break;
             case "dislikedTracks":listing("dislikedTracks","","Скрытые треки");break;
-            case "history":listing("history","","История прослушивания");break;
+            case "history":if(blood)listing("history","","История прослушивания");else browse.browse("timeline","");break;
             case "newList":browse.create(null);break;
             case "listSettings":browse.menu();break;
             case "currentArtist":catalog.people(current());break;
@@ -581,9 +629,19 @@ public final class Main extends Activity {
     private void closeLyricsRequest(){
         if(pendingLyrics!=null){pendingLyrics.dismiss();pendingLyrics=null;}
     }
+    void showLyrics(Track t,Lyrics.Sheet sheet){
+        if(!active||isDestroyed()||sheet==null||sheet.lines.isEmpty())return;
+        if(lyricsPanel!=null)lyricsPanel.dismiss();
+        words.stop();
+        Lyrics panel=new Lyrics(this,t,sheet);lyricsPanel=panel;
+        panel.setOnDismissListener(d->{if(lyricsPanel==panel){lyricsPanel=null;words.sync();}});
+        panel.show();
+    }
     void lyrics(Track t){
         if(t.local()){toast("Для локального трека текст недоступен");return;}
         if(on("offline")){toast("Для текста нужно подключение к сети");return;}
+        Lyrics.Sheet available=words.cached(t);
+        if(available!=null){showLyrics(t,available);return;}
         int request=++lyricRequest,e=Net.epoch;
         String screen=page;
         closeLyricsRequest();
@@ -592,7 +650,7 @@ public final class Main extends Activity {
             LinearLayout content=row();inset(content,22,18);
             add(content,new ProgressBar(this),28,28);spacer(content,16);
             add(content,txt("Загружаем текст…",16,680,PAPER),0,W,1);
-            pendingLyrics=new AlertDialog.Builder(this).setTitle(t.title).setView(content)
+            pendingLyrics=new RsPrompt(this).setTitle(t.title).setView(content)
                 .setNegativeButton("Отмена",(d,i)->lyricRequest++)
                 .setOnCancelListener(d->lyricRequest++).show();
         };
@@ -605,10 +663,7 @@ public final class Main extends Activity {
                     closeLyricsRequest();
                     if(e!=Net.epoch||!active||!screen.equals(page)||isDestroyed())return;
                     if(sheet.lines.isEmpty()){toast("У трека нет текста");return;}
-                    if(lyricsPanel!=null)lyricsPanel.dismiss();
-                    Lyrics panel=new Lyrics(this,t,sheet);lyricsPanel=panel;
-                    panel.setOnDismissListener(d->{if(lyricsPanel==panel)lyricsPanel=null;});
-                    panel.show();
+                    if(!"player".equals(screen)||current()==t)showLyrics(t,sheet);
                 });
             }catch(Exception error){
                 Journal.error("api_error","lyrics",error,0);
@@ -617,7 +672,7 @@ public final class Main extends Activity {
                     closeLyricsRequest();
                     if(e!=Net.epoch||!active||!screen.equals(page)||isDestroyed())return;
                     if(error instanceof Net.Status&&((Net.Status)error).code==404){toast("У трека нет текста");return;}
-                    pendingLyrics=new AlertDialog.Builder(this).setTitle("Текст не загрузился")
+                    pendingLyrics=new RsPrompt(this).setTitle("Текст не загрузился")
                         .setMessage(Net.explain(error)).setNegativeButton("Закрыть",null)
                         .setPositiveButton("Повторить",(d,i)->lyrics(t)).show();
                 });
@@ -628,16 +683,19 @@ public final class Main extends Activity {
         if(!t.local()&&!Net.signed()){login();return;}
         Reactions.toggle(t,false);
     }
-    void menu(Track t){
-        String rows=call(blood?"trackSheet":"rsMenu","fromDevice",page.equals("likes")&&savedOnly?1:0,"offline",get("offline"),"local",t.local()?1:0,"isLiked",likes.contains(t.id)?1:0,"saved",Transfers.saved(t)?1:0,"pending",Transfers.pending(t)?1:0,
-            "hidden",page.equals("listing")&&browse.entity.equals("dislikedTracks")?1:0,"owned",browse.ownList()?1:0,"playing",current()!=null?1:0,"queued",page.equals("queue")&&queue.indexOf(t)!=index?1:0,
+    void menu(Track t){menu(t,-1);}
+    private void menu(Track t,int row){
+        int occurrence=page.equals("queue")&&row>=0?queueFrom+row:-1;
+        String rows=call(blood?"trackSheet":"rsMenu","deck",!blood&&page.equals("player")&&current()==t&&row<0?1:0,"noLyrics",words.unavailable()?1:0,
+            "fromDevice",page.equals("likes")&&savedOnly?1:0,"offline",get("offline"),"local",t.local()?1:0,"isLiked",likes.contains(t.id)?1:0,"saved",Transfers.saved(t)?1:0,"pending",Transfers.pending(t)?1:0,
+            "hidden",browse.hiddenTrackList()?1:0,"owned",browse.ownList()?1:0,"playing",current()!=null?1:0,"queued",occurrence>=0&&occurrence!=index?1:0,
             "album",t.albumId.isEmpty()?0:1,"artist",t.artistId.isEmpty()?0:1);
         TrackSheet.open(this,t,rows,key->{
             switch(key){
                 case "like":like(t);break;
                 case "toList":browse.choose(t);break;
                 case "fromList":browse.edit(t,browse.entityId,true);break;
-                case "unqueue":Core.removeQueued(t);changed();break;
+                case "unqueue":Core.removeQueued(t,occurrence);changed();break;
                 case "playNext":case "enqueue":Core.enqueue(t,key.equals("playNext"));toast("Добавлено в очередь");changed();break;
                 case "save":downloads.request(Collections.singletonList(t),false);break;
                 case "copyFile":downloads.export(t);break;
@@ -648,20 +706,23 @@ public final class Main extends Activity {
                 case "undislike":
                     fetch("undislike",t.id,()->Net.api("undislike",t.id,""),ok->{
                         toast("Трек снова в рекомендациях");
-                        if(page.equals("listing")&&browse.entity.equals("dislikedTracks")){results.removeIf(r->r.id.equals(t.id));changed();}
+                        if(browse.onDislikes())browse.allowed(t.id,false);
+                        else if(page.equals("listing")&&browse.entity.equals("dislikedTracks")){results.removeIf(r->r.id.equals(t.id));changed();}
                     });break;
                 case "dislike":Reactions.toggle(t,true);break;
                 case "trackwave":wave(t.id);break;
                 case "similar":listing("similar",t.id,"Похожие треки");break;
                 case "album":listing("album",t.albumId,"Альбом");break;
                 case "artist":catalog.people(t);break;
+                case "trailer":if(current()==t)details.trailer();break;
+                case "timer":case "signalInfo":if(current()==t)act(key);break;
                 case "lyrics":lyrics(t);break;
                 case "share":now.share(t);break;
                 case "about":TrackSheet.about(this,t);break;
             }
         });
     }
-    int activeBand=4;
+    int activeBand=4,eqScroll;
     void eq(){new BandEditor(this).render();}
     private boolean sortable(){return page.equals("local")||page.equals("downloads")||page.equals("likes")||page.equals("listing")||page.equals("recent");}
     private String listKey(){return page.equals("likes")&&savedOnly?"saved":page;}
@@ -670,9 +731,8 @@ public final class Main extends Activity {
         loadVisible();totalMinutes=0;
         if(!sortable()&&!page.equals("queue"))return;
         if(sortable()){
-            String[] q=Track.terms(listFilter());
-            if(q==null)visible.clear();
-            else if(q.length!=0)visible.removeIf(t->!t.matches(q));
+            boolean device=rsSaved.enabled();
+            Offline.Totals totals=device?Offline.deviceRows(visible):null;
             int sort=number("sort."+listKey(),0);
             switch(sort){
                 case 1:Collections.reverse(visible);break;
@@ -680,7 +740,13 @@ public final class Main extends Activity {
                 case 3:visible.sort(Comparator.comparing(t->t.artist,String.CASE_INSENSITIVE_ORDER));break;
                 case 4:visible.sort(Comparator.comparingInt(t->t.ms));break;
                 case 5:visible.sort(Comparator.comparingInt(t->-t.ms));break;
+                default:if(device)visible.sort(Comparator.comparing((Track t)->t.artist,String.CASE_INSENSITIVE_ORDER)
+                    .thenComparing(t->t.title,String.CASE_INSENSITIVE_ORDER).thenComparing(t->t.id));
             }
+            if(device)rsSaved.snapshot(totals);
+            String[] q=Track.terms(listFilter());
+            if(q==null)visible.clear();
+            else if(q.length!=0)visible.removeIf(t->!t.matches(q));
         }
         for(Track t:visible)totalMinutes+=Math.max(0,t.ms);
         totalMinutes/=60000;
@@ -706,6 +772,13 @@ public final class Main extends Activity {
                 if(t!=null)visible.add(t);
                 if(mode.equals("preview")&&visible.size()==3)break;
             }
+            return;
+        }
+        queueFrom=0;
+        if(mode.equals("queue")&&immersiveQueue()){
+            String[] window=call("nextWindow","count",queue.size(),"at",index).split("\t");
+            queueFrom=Integer.parseInt(window[0]);
+            visible.addAll(queue.subList(queueFrom,Integer.parseInt(window[1])));
             return;
         }
         List<Track> src=mode.equals("queue")?queue:mode.equals("remote")?results:library;
@@ -746,9 +819,12 @@ public final class Main extends Activity {
     void draw(){
         if(!active)return;
         long viewBegan=Journal.now();
-        searchPanel.detach();landing.detach();details.detach();Art.theme();root.setBackgroundColor(INK);
+        searchPanel.detach();landing.detach();details.detach();words.detach();Art.theme();
         if(current()==null&&page.equals("player"))page=tab;
-        rsLibrary.begin();
+        measureBars();
+        transitions.prepare(this,previous,page,returning);
+        root.setBackgroundColor(INK);
+        rsLibrary.begin();rsSaved.detach();testing=null;
         shownTrack=current();playButtons.clear();deferredLayout=false;
         filter();h.removeCallbacks(tick);seek=null;strip=null;albumArt=null;alpha=null;waveSurface=null;deck=null;releases=null;
         prefPanel=!blood&&RsPreferences.accepts(page)?new RsPreferences(this):null;search=null;list=null;scrubbing=false;
@@ -756,20 +832,48 @@ public final class Main extends Activity {
         boolean wavePage=!blood&&page.equals("home");
         root.setOrientation(sideNav()?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
         root.setBackgroundColor(wavePage?0xff030105:INK);
-        systemBarStyle(wavePage||!blood&&(page.equals("updates")||page.equals("player")));
+        systemBarStyle(wavePage||page.equals("testing")||immersiveQueue()||!blood&&(page.equals("updates")||page.equals("player")));
         if(sideNav()){nav();chrome=add(root,col(),0,F,1);}
         else chrome=root;
         boolean updateScreen=!blood&&page.equals("updates");
         entityHero=RsEntity.accepts(this)?new RsEntity(this):null;
         boolean overlay=entityHero!=null&&entityHero.overlay();
-        FrameLayout stack=updateScreen||overlay?add(chrome,new FrameLayout(this),F,0,1):null;
+        boolean immersive=!blood&&page.equals("player");
+        // Only the painted surfaces extend under the status bar. Keep
+        // controls, scrolling, hit testing and the viewport in the safe area.
+        boolean backdrop=wavePage||updateScreen||overlay;
+        int inset=backdrop?root.getPaddingTop():0;
+        // The frame paints across the top padding. clipToPadding alone
+        // does not disable clipping to the bounds of the weighted slot.
+        root.setClipToPadding(inset==0);root.setClipChildren(inset==0);
+        if(sideNav())chrome.setClipChildren(inset==0);
+        // A weighted first child of LinearLayout cannot have a negative
+        // top margin. Android clamps its contribution to zero on the first
+        // measure pass, moving every following control upward by the inset.
+        // Expand only the inner frame so the dock still reaches the bottom.
+        FrameLayout slot=backdrop||immersive?add(chrome,new FrameLayout(this),F,0,1):null;
+        FrameLayout stack=slot;
+        if(inset>0){
+            slot.setClipChildren(false);
+            stack=layer(slot,new FrameLayout(this),F,F,0,0,0);
+            ((FrameLayout.LayoutParams)stack.getLayoutParams()).topMargin=-inset;
+        }
+        if(wavePage){
+            boolean wide=viewport(false)>=540&&viewport(false)>viewport(true);
+            waveSurface=layer(stack,new WaveSurface(this,false,wide),F,F,0,0,0);
+        }
         LinearLayout area=stack!=null?layer(stack,col(),F,F,0,0,0):add(chrome,col(),F,0,1);
+        if(inset>0&&!overlay)((FrameLayout.LayoutParams)area.getLayoutParams()).topMargin=inset;
         if(updateScreen){
             spacer(area,56);header=row();
             releases=new RsReleases(this,stack);
-        }else if(overlay)header=layer(stack,row(),F,56,Gravity.TOP,0,0);
+        }else if(overlay){
+            header=layer(stack,row(),F,56,Gravity.TOP,0,0);
+            header.getLayoutParams().height=dp(56)+inset;
+        }
         else header=add(area,row(),F,blood?53:56);
         inset(header,blood?6:4,0);
+        if(overlay)header.setPadding(dp(4),inset,dp(4),0);
         scroll=add(area,new Gestures.PageScroll(this),F,0,1);
         if(blood&&page.equals("updates")){scroll.setVerticalFadingEdgeEnabled(true);scroll.setFadingEdgeLength(dp(18));}
         scroll.setVerticalScrollBarEnabled(false);
@@ -779,10 +883,12 @@ public final class Main extends Activity {
         for(String line:ask("ui","").split("\n")){
             if(!line.isEmpty())render(line.split("\t",-1));
         }
-        if(prefPanel!=null)spacer(body,16);
-        if(!page.equals("player")){
+        if(prefPanel!=null)spacer(body,8);
+        if(immersive&&deck!=null)deck.overlay(stack);
+        if(!page.equals("player")&&!immersiveQueue()){
             if(showMini())mini();
-            if(!sideNav())nav();
+            else if(!blood&&!wavePage)spacer(chrome,16);
+            if(bottomTabs()>0)nav();
         }
         int pos=positions.getOrDefault(page,0);
         if(list!=null)list.setSelectionFromTop(pos,positions.containsKey(page)?offsets.getOrDefault(page,0):0);
@@ -790,30 +896,45 @@ public final class Main extends Activity {
         if(!previous.equals(page)){
             Journal.operation("screen",page,this.stack.size(),Journal.span(viewBegan)
                 .n("back",returning?1:0).n("width",layoutWidth).n("height",layoutHeight).n("rows",visible.size()));
-            Gestures.animate(area,previous,page,returning);
+            if(blood)Gestures.animate(area,previous,page,returning);
+            else transitions.arrive(this,slot!=null?slot:area);
         }else if(Journal.elapsed(viewBegan)>=70){
             Journal.operation("slow_draw",page,Journal.elapsed(viewBegan),new TraceLine().n("rows",visible.size()));
         }
+        if(!blood&&page.equals("search")&&search!=null&&!returning&&!previous.equals(page)){
+            EditText field=search;
+            field.post(()->{
+                if(!active||field!=search||!field.isAttachedToWindow()||!page.equals("search"))return;
+                field.requestFocus();
+                getSystemService(InputMethodManager.class).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
         previous=page;returning=false;tick.run();
-        if(page.equals("home")&&on("announcements"))news.check(false);
+        news.entered();
         h.removeCallbacks(warmStation);
         if(page.equals("home")&&on("preload")&&current()==null)h.postDelayed(warmStation,450);
     }
     void note(String s){TextView v=add(body,txt(s,14,540,DIM),F,W);inset(v,21,10);v.setLineSpacing(dp(2),1);}
     void render(String[] f){
         if(prefPanel!=null){
-            if(!f[0].equals("item")&&!f[0].equals("cacheLimit"))prefPanel.reset();
+            if(!f[0].equals("item")&&!f[0].equals("cacheLimit")&&!f[0].equals("tabChoice")&&!f[0].equals("fadeChoices"))prefPanel.reset();
             switch(f[0]){
                 case "head":prefPanel.header(f);return;
-                case "group":prefPanel.section(f[1]);return;
+                case "group":prefPanel.section(f[1],f.length>2?f[2]:"");return;
+                case "tabChoice":prefPanel.navigation(f);return;
+                case "prefAction":prefPanel.action(f[1],f[2]);return;
+                case "updateFiles":prefPanel.files();return;
+                case "rsEq":new RsEqualizer(this,prefPanel,f).render();return;
                 case "signalTile":prefPanel.source();return;
                 case "item":if(!page.equals("quality")||!f[1].startsWith("quality:"))
                     prefPanel.item(f[1],f[2],f[3],f[4]);return;
                 case "text":prefPanel.text(f[1]);return;
                 case "identity":prefPanel.identity();return;
                 case "brand":prefPanel.brand();return;
+                case "feature":prefPanel.feature(f[1],f[2]);return;
                 case "profileShortcuts":prefPanel.shortcuts();return;
                 case "themeStrip":prefPanel.themes();return;
+                case "fadeChoices":prefPanel.fadeChoices();return;
                 case "frameCard":prefPanel.limit();return;
                 case "rsJournal":prefPanel.journal();return;
                 case "cacheLimit":prefPanel.cache(f[1]);return;
@@ -825,6 +946,8 @@ public final class Main extends Activity {
                 if(entityHero!=null){entityHero.install();break;}
                 if(!blood&&(page.equals("collection")||page.equals("likes"))){rsLibrary.title(f[1]);break;}
                 if(releases!=null){releases.header();break;}
+                if(!blood&&landing.page()){RsShelves.header(this,f[1],!page.startsWith("tag/"));break;}
+                if(!blood&&page.equals("browse")){RsShelves.header(this,f[1],false);break;}
                 if(!f[2].isEmpty())add(header,icon(f[2],f[2],f[2].equals("back")?"Назад":"Профиль",PAPER,22),46,46);
                 TextView title=add(header,one(f[1],20,800,page.equals("home")?MARK:PAPER),0,F,1);title.setGravity(Gravity.CENTER);
                 if(f[3].equals("raise"))navigation.raise();
@@ -838,12 +961,17 @@ public final class Main extends Activity {
             case "shortcuts":landing.shortcuts();break;
             case "tabChoice":navigation.choice(f);break;
             case "jump":navigation.jumps(f);break;
+            case "rsSections":rsLibrary.group(f[1]);break;
             case "group":TextView g=add(body,txt(f[1],20,800,PAPER),F,W);g.setPadding(dp(19),dp(19),dp(16),dp(10));break;
             case "text":
-                if(releases==null||Updates.failed||!Updates.checked||Updates.staging)note(f[1]);
+                if(releases==null||Updates.showDetail())note(f[1]);
                 break;
             case "item":item(f[1],f[2],f[3],f[4]);break;
             case "button":cta(body,f[1],f[2]);break;
+            case "rsTesting":testing=new RsTesting(this,f);break;
+            case "testWelcome":testing.welcome(f);break;
+            case "testHint":testing.hint(f);break;
+            case "testDock":testing.dock(f);break;
             case "dock":Updates.action(this,f[1],f[2]);break;
             case "brand":case "alpha":
                 if(releases!=null){releases.hero(f);break;}
@@ -880,7 +1008,7 @@ public final class Main extends Activity {
                 layer(card,new Art(this,"liked",WHITE,48),86,80,Gravity.RIGHT|Gravity.CENTER_VERTICAL,0,0);break;
             case "tracks":tracks();break;
             case "rsLikeTools":rsLibrary.tools(f[1],listAction(),listFilter());break;
-            case "playall":if(entityHero==null)listControls(f[1]);else spacer(body,10);break;
+            case "playall":if(entityHero==null)listControls(f[1]);break;
             case "filters":if(blood)tabs();else rsLibrary.tabs();break;
             case "search":searchBar();break;
             case "searchTypes":searchTypes();break;
@@ -904,12 +1032,14 @@ public final class Main extends Activity {
                 Journal.recent(issuesOnly,text->{if(!isDestroyed()&&logs.getParent()==body)logs.setText(text);});
                 break;
             }
+            case "playlistTools":RsCatalog.tools(this,f[1]);break;
             case "cards":browse.render();break;
             case "playerHead":
                 if(blood)now.header(f[1],f[2]);
                 else{deck=new RsDeck(this);deck.header(f[1],f[2]);}
                 break;
             case "rsPlayer":deck.layout(f);break;
+            case "queueHead":deck.queue(f[1],f[2]);break;
             case "playerBody":now.layout(f);break;
             case "trackinfo":if(deck!=null)deck.info(f[1],f[2]);else now.info(f[1],f[2]);break;
             case "timeline":
@@ -1020,24 +1150,11 @@ public final class Main extends Activity {
         a.setBackground(rounded(light?0xfffffbfc:0xff41333b,dp(25)));
     }
     private void rsMini(){
-        Track t=current();if(t==null)return;
-        LinearLayout outer=add(chrome,row(),F,74);outer.setGravity(Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM);
+        if(current()==null)return;
+        LinearLayout outer=add(chrome,row(),F,84);outer.setGravity(Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM);
+        outer.setPadding(0,0,0,dp(6));
         int width=Math.min(680,contentWidth()-24);
-        FrameLayout panel=add(outer,new FrameLayout(this),width,64);
-        panel.setBackground(panel(MINI,20,light?0x12000000:0x1fffffff));panel.setClipToOutline(true);
-        hit(panel,"player","Открыть плеер");Gestures.protect(panel);
-        LinearLayout row=layer(panel,row(),F,F,0,0,0);inset(row,8,7);
-        ImageView art=add(row,new CoverView(this),46,46);artwork(art,t,144);spacer(row,12);
-        boolean failed=!Playback.error.isEmpty()&&!Playback.playing();
-        LinearLayout labels=add(row,col(),0,W,1);
-        add(labels,new TrackName(this,18,800,PAPER,false).song(t,t.title),F,23);
-        LinearLayout artist=add(labels,row(),F,21);
-        if(!t.local()&&Offline.saved(t))add(artist,new Art(this,"check",MARK,15),17,F);
-        add(artist,one(failed?Playback.error:t.artist,15,510,failed?DANGER:DIM),0,F,1);
-        if(width>=264)add(row,heart(),48,48);
-        Art button=add(row,icon(Playback.playing()?"pause":"play","play",Playback.playing()?"Пауза":"Играть",ON_ACCENT,24),40,40);
-        button.setBackground(rounded(ACCENT,dp(22)));button.setClipToOutline(true);
-        strip=layer(panel,new SeekStrip(this),F,2,Gravity.BOTTOM,0,0);
+        add(outer,RsMini.build(this,width,false),width,64);
     }
     void nav(){navigation.draw();}
     void tabs(){
@@ -1075,7 +1192,8 @@ public final class Main extends Activity {
         boolean here=t!=null&&visible.stream().anyMatch(x->x.id.equals(t.id));
         return call("listControl","page",page,"playing",Playback.playing()?1:0,"savedOnly",savedOnly?1:0,
             "filtered",listFilter().isEmpty()?0:1,"containsCurrent",here?1:0,"origin",source[0],"originId",source[1],
-            "originOwner",source[2],"kind",browse.entity,"owner",browse.owner,"id",browse.entityId).split("\t");
+            "originOwner",source[2],"kind",browse.entity,"owner",browse.owner,"id",browse.entityId,
+            "station",get("station"),"rs",!blood&&browse.hasArtist()?1:0,"wave",get("wave"),"active",t!=null?1:0).split("\t");
     }
     void fps(){
         int max=Math.max(15,Math.round(getWindowManager().getDefaultDisplay().getRefreshRate()));
@@ -1091,25 +1209,53 @@ public final class Main extends Activity {
             public void onStopTrackingTouch(SeekBar s){}
         });
     }
+    private static boolean startsInside(View target,MotionEvent event){
+        if(target==null||!target.isShown())return false;
+        Rect bounds=new Rect();
+        return target.getGlobalVisibleRect(bounds)&&bounds.contains((int)event.getRawX(),(int)event.getRawY());
+    }
+    private void cancelPlayerTouch(MotionEvent event){
+        MotionEvent stop=MotionEvent.obtain(event);
+        stop.setAction(MotionEvent.ACTION_CANCEL);
+        try{super.dispatchTouchEvent(stop);}finally{stop.recycle();}
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
-            artworkGesture=null;
-            if(albumArt!=null&&page.equals("player")&&scroll!=null&&scroll.getScrollY()==0){
-                Rect bounds=new Rect();albumArt.getGlobalVisibleRect(bounds);
-                if(bounds.contains((int)event.getRawX(),(int)event.getRawY())){
-                    artworkGesture=new Gestures(this);artworkGesture.start(event,false);
+            artworkGesture=null;capturedPull=false;
+            if(page.equals("player")&&scroll!=null&&!startsInside(seek,event)){
+                boolean atTop=scroll.getScrollY()==0;
+                boolean onArt=!words.onCover()&&startsInside(albumArt,event)&&!startsInside(header,event);
+                if(onArt||!blood&&atTop){
+                    gestureOrigin=onArt?(atTop?"art":"artScrolled"):"player";
+                    artworkGesture=new Gestures(this);
+                    artworkGesture.start(event,false);
                 }
             }
         }else if(artworkGesture!=null){
+            boolean player=page.equals("player")&&scroll!=null;
             if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
-                String result=artworkGesture.end(event,"art");artworkGesture=null;
-                if(page.equals("player")&&(result.equals("back")||result.equals("prev")||result.equals("next"))){
-                    MotionEvent stop=MotionEvent.obtain(event);stop.setAction(MotionEvent.ACTION_CANCEL);
-                    try{super.dispatchTouchEvent(stop);}finally{stop.recycle();}
+                String result=artworkGesture.end(event,gestureOrigin);artworkGesture=null;
+                boolean captured=capturedPull;capturedPull=false;
+                boolean back=player&&scroll.getScrollY()==0&&result.equals("back");
+                if(!back)transitions.rebound(root);
+                boolean change=player&&!captured&&(result.equals("prev")||result.equals("next"));
+                if(back||change){
+                    if(!captured)cancelPlayerTouch(event);
                     act(result);return true;
                 }
-            }else artworkGesture.move(event);
+                if(captured)return true;
+            }else{
+                artworkGesture.move(event);
+                if(player&&!blood&&!gestureOrigin.equals("artScrolled")&&scroll.getScrollY()==0){
+                    float drag=artworkGesture.drop(event);
+                    if(!capturedPull&&drag>0){
+                        capturedPull=true;cancelPlayerTouch(event);
+                    }
+                    if(capturedPull)transitions.pull(root,drag);
+                }
+                if(capturedPull)return true;
+            }
         }
         return super.dispatchTouchEvent(event);
     }
@@ -1128,7 +1274,7 @@ public final class Main extends Activity {
     void offeredLink(){
         if(received.isEmpty())return;
         String link=received;received="";
-        new AlertDialog.Builder(this).setTitle("Открыть в BLD?")
+        new RsPrompt(this).setTitle("Открыть в BLD?")
             .setMessage("Ссылка ведёт в Яндекс Музыку.").setNegativeButton("Отмена",null)
             .setPositiveButton("Открыть",(d,i)->openMusicLink(link)).show();
     }
@@ -1172,7 +1318,7 @@ public final class Main extends Activity {
     }
     void searchTypes(){
         if(!Net.signed()||on("offline"))return;
-        if(!blood){suggestionBar();return;}
+        if(!blood)return;
         HorizontalScrollView bar=add(body,new HorizontalScrollView(this),F,56);
         bar.setHorizontalScrollBarEnabled(false);
         LinearLayout buttons=row();bar.addView(buttons);inset(buttons,15,6);
@@ -1201,6 +1347,7 @@ public final class Main extends Activity {
         scroll.removeView(body);parent.removeView(scroll);
         if(fixedHeader)add(parent,body,F,W);
         list=add(parent,new Gestures.Songs(this),F,0,1);list.setDivider(null);
+        if(!blood)list.setVerticalScrollBarEnabled(false);
         if(!fixedHeader)list.addHeaderView(body,null,false);
     }
     void tracks(){
@@ -1208,65 +1355,104 @@ public final class Main extends Activity {
             for(int i=0;i<visible.size();i++){final int id=i;View line=trackRow(i,null);add(body,line,F,blood?66:76);line.setOnClickListener(v->now.choose(visible,id));}
             return;
         }
-        asList(page.equals("search"));
+        boolean device=rsSaved.enabled();
+        asList(page.equals("search")||device);
         BaseAdapter adapter=new BaseAdapter(){
-            public int getCount(){return visible.size();}
-            public Object getItem(int i){return visible.get(i);}
+            public int getCount(){
+                if(page.equals("search"))return searchPanel.trackCount();
+                return device?Math.max(1,visible.size()):visible.size();
+            }
+            public Object getItem(int i){return empty()?null:visible.get(i);}
+            private boolean empty(){return device&&visible.isEmpty();}
+            public int getViewTypeCount(){return device?2:1;}
+            public int getItemViewType(int i){return empty()?1:0;}
+            public boolean areAllItemsEnabled(){return !device;}
+            public boolean isEnabled(int pos){return !empty();}
             public long getItemId(int i){return i;}
-            public View getView(int i,View view,ViewGroup p){return trackRow(i,(LinearLayout)view);}
+            public View getView(int i,View view,ViewGroup p){return empty()?rsSaved.empty(view):trackRow(i,(LinearLayout)view);}
         };
         if(page.equals("search"))searchPanel.attach(adapter);
+        if(device)rsSaved.attach(adapter);
         if(entityHero!=null){
             LinearLayout wave=entityHero.waveCard();
             if(wave!=null)list.addFooterView(wave,null,false);
         }
         list.setAdapter(adapter);
         if(page.equals("queue"))list.setOnItemLongClickListener((p,v,i,id)->{
-            int from=i-list.getHeaderViewsCount();if(from<0||from>=queue.size())return false;
-            new AlertDialog.Builder(this).setTitle(queue.get(from).title).setItems(new String[]{"Выше","Ниже","В начало","В конец"},(d,choice)->{
-                int[] targets={from-1,from+1,0,queue.size()-1};
+            int relative=i-list.getHeaderViewsCount(),from=queueFrom+relative;
+            if(relative<0||relative>=visible.size()||from>=queue.size()||queue.get(from)!=visible.get(relative))return false;
+            Track occurrence=queue.get(from);
+            int first=queueFrom;
+            new RsPrompt(this).setTitle(occurrence.title).setItems(new String[]{"Выше","Ниже","В начало","В конец"},(d,choice)->{
+                if(from>=queue.size()||occurrence!=queue.get(from)||first>0&&first!=index+1)return;
+                int[] targets={Math.max(first,from-1),from+1,first,queue.size()-1};
                 Core.moveQueued(from,targets[choice]);
             }).show();return true;
         });
         list.setOnItemClickListener((p,v,i,id)->{
-            int pos=i-list.getHeaderViewsCount();if(pos>=0&&pos<visible.size())now.choose(visible,pos);
+            int pos=i-list.getHeaderViewsCount();
+            if(pos<0||pos>=visible.size())return;
+            if(device)rsSaved.hide();
+            if(immersiveQueue()){
+                int at=queueFrom+pos;
+                if(queueFrom!=index+1||at>=queue.size()||queue.get(at)!=visible.get(pos))return;
+                jumpTo(at);
+                if(!stack.isEmpty()&&"player".equals(stack.peek()))onBackPressed();
+                else go("player");
+            }else now.choose(visible,pos);
         });
     }
-    LinearLayout trackRow(int i,LinearLayout l){return trackRow(visible.get(i),l,i);}
-    LinearLayout trackRow(Track t,LinearLayout l){return trackRow(t,l,-1);}
-    private LinearLayout trackRow(Track t,LinearLayout l,int n){
+    LinearLayout trackRow(int i,LinearLayout l){return trackRow(visible.get(i),l,i,browse.rank(i));}
+    LinearLayout rankedRow(Track t,int rank){return trackRow(t,null,-1,rank);}
+    LinearLayout trackRow(Track t,LinearLayout l){return trackRow(t,l,-1,0);}
+    private LinearLayout trackRow(Track t,LinearLayout l,int n,int rank){
+        boolean queuePage=immersiveQueue();
+        boolean immersive=queuePage||!blood&&page.equals("player");
         if(l==null){
             l=row();l.setPadding(dp(16),dp(blood?8:12),dp(blood?16:6),dp(blood?8:12));
             if(blood){add(l,new CoverView(this),48,48);spacer(l,11);}
             else{
                 boolean listing=n>=0&&page.equals("listing");
-                RsRowLead lead=new RsRowLead(this,listing&&browse.entity.equals("album"),listing&&browse.entity.equals("chart"));
+                RsRowLead lead=new RsRowLead(this,listing&&browse.entity.equals("album"),rank>0||listing&&browse.entity.equals("chart"));
                 add(l,lead,lead.span(),52);
                 spacer(l,0);
             }
             LinearLayout labels=add(l,col(),0,W,1);
-            add(labels,new TrackName(this,blood?15:17,blood?740:550,PAPER,false).library(),F,blood?23:25);
+            add(labels,new TrackName(this,blood?15:16,blood?740:600,PAPER,false).library(),F,23);
             add(labels,one("",blood?13:15,blood?520:490,DIM),F,blood?20:22);
-            add(l,new Art(this,"menu",DIM,23),44,48);
+            if(queuePage){
+                TextView time=add(l,one("",13,500,0xb3ffffff),W,48);
+                time.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+                time.setMinWidth(dp(44));time.setMaxWidth(dp(66));time.setPadding(dp(9),0,dp(10),0);
+            }else add(l,new Art(this,"menu",immersive?0xbfffffff:DIM,23),44,48);
         }
-        boolean cur=current()!=null&&current().id.equals(t.id);
+        boolean cur=!queuePage&&current()!=null&&current().id.equals(t.id)&&(!"queue".equals(page)||n==index);
         if(blood)artwork((ImageView)l.getChildAt(0),t,135);
         LinearLayout col=(LinearLayout)l.getChildAt(2);
-        TrackName title=(TrackName)col.getChildAt(0);title.song(t,t.title);title.setTextColor(cur&&blood?MARK:PAPER);
+        TrackName title=(TrackName)col.getChildAt(0);title.song(t,t.title);title.setTextColor(immersive?WHITE:cur&&blood?MARK:PAPER);
         if(!blood){
-            title.setTypeface(type(cur?810:540));
+            title.setTypeface(type(cur?810:queuePage?600:540));
             if(cur){
                 if(l.getBackground()==null)l.setBackground(new android.graphics.drawable.InsetDrawable(rounded(SELECTED,dp(16)),dp(8),dp(3),dp(8),dp(3)));
             }else if(l.getBackground()!=null)l.setBackground(null);
-            RsRowLead lead=(RsRowLead)l.getChildAt(0);lead.bind(t,cur,n);
-            l.setPadding(dp(lead.gutter()),dp(12),dp(6),dp(12));
+            RsRowLead lead=(RsRowLead)l.getChildAt(0);lead.bind(t,cur,rank>0?rank-1:n);
+            int pad=queuePage?Math.max(0,(contentWidth()-680)/2):0;
+            l.setPadding(dp(pad+lead.gutter()),dp(queuePage?6:12),dp(pad+6),dp(queuePage?10:12));
         }
         TextView subtitle=(TextView)col.getChildAt(1);
-        boolean noCredit=!blood&&(t.artist.isEmpty()||n>=0&&page.equals("listing")&&browse.entity.equals("album")
-            &&browse.record!=null&&browse.record.credit.equals(t.artist));
+        boolean podcast=!blood&&n>=0&&page.equals("listing")&&browse.entity.equals("album")&&browse.record!=null&&"Подкаст".equals(browse.record.label);
+        String by=podcast?t.episodeDate():t.artist;
+        boolean noCredit=!blood&&(by.isEmpty()||n>=0&&page.equals("listing")&&browse.entity.equals("album")
+            &&browse.record!=null&&!podcast&&browse.record.credit.equals(t.artist));
         subtitle.setVisibility(noCredit?View.GONE:View.VISIBLE);
-        subtitle.setText(blood&&Offline.saved(t)?"↓  "+t.artist:t.artist);
-        View menu=l.getChildAt(3);menu.setOnClickListener(v->menu(t));menu.setFocusable(false);menu.setContentDescription("Ещё · "+t.title);
+        if(immersive)subtitle.setTextColor(queuePage?0xb8ffffff:0x99ffffff);
+        if(queuePage){subtitle.setTextSize(14);subtitle.setTypeface(type(400));}
+        subtitle.setText(blood&&Offline.saved(t)?"↓  "+by:by);
+        View menu=l.getChildAt(3);
+        String duration=queuePage&&t.ms>0?clock(t.ms):"";
+        if(queuePage)((TextView)menu).setText(duration.isEmpty()?"…":duration);
+        menu.setOnClickListener(v->menu(t,n));menu.setFocusable(false);
+        menu.setContentDescription("Ещё · "+t.title+(duration.isEmpty()?"":" · "+duration));
         return l;
     }
 }

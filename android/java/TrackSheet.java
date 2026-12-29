@@ -65,6 +65,12 @@ final class TrackSheet {
         frame.present(null);
     }
     static void about(Main h,Track song){
+        if(!blood&&!song.local()&&!on("offline")&&Net.signed()){
+            RsInfoSheets.about(h,song);return;
+        }
+        metadata(h,song);
+    }
+    static void metadata(Main h,Track song){
         if(current()!=null&&current().id.equals(song.id)){h.now.signal();return;}
         ChoiceSheet.Frame frame=new ChoiceSheet.Frame(h,"Сведения о треке");
         heading(h,frame,song);

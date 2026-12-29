@@ -7,6 +7,20 @@ import static app.local.yandexmusicbld.Core.*;
 /** Android owns the track references and a persistent queue. Blood chooses
  * each slot once, so the preview, previous/next and crossfade use one order. */
 final class QueueOrder {
+    // Never edit the user's queue when an item is temporarily unavailable.
+    // Once the filter is off, the same IDs and positions are usable again.
+    static int playable(List<Track> items,int from,int direction,boolean wrap,boolean family,boolean offline){
+        int n=items.size(),at=from;
+        for(int visited=0;visited<n;visited++,at+=direction){
+            if(at<0||at>=n){
+                if(!wrap)return -1;
+                at=direction<0?n-1:0;
+            }
+            Track song=items.get(at);
+            if((!family||!song.explicit)&&(!offline||Offline.playable(song)))return at;
+        }
+        return -1;
+    }
     static List<Track> permute(List<Track> input,int first){
         int total=input.size();
         if(total<2)return new ArrayList<>(input);

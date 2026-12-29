@@ -175,21 +175,40 @@ fn rsMenu(s:Map<str,str>) -> str {
     let out=""
     let local=yes(s,"local")
     let saved=yes(s,"fromDevice") || local
-    let order=["trackwave","like","playNext","enqueue","share","save","toList","album","artist","about","dislike","undislike","copyFile","cancelOne","erase","similar","lyrics","credits","unqueue","fromList","remove"]
+    let player=yes(s,"deck")
+    let available=!local && !yes(s,"offline")
+    if player {
+        out.push("artistLine\tИсполнитель\tprofile\tbyline\tИсполнитель\n")
+        if !available {
+            out.push("signalInfo\tКачество звука\tquality\trow\tКачество звука\n")
+            out.push("timer\tТаймер сна\ttimer\trow\tТаймер сна\n")
+        }
+    }
+    let order=["trackwave","like","playNext","enqueue","share","save","cancelOne","copyFile","toList","album","artist","lyrics","about","dislike","undislike","erase","similar","credits","unqueue","fromList","remove"]
     for id in order {
         for line in source.lines() {
             let f=line.split("\t")
             if f.len()<3 || f[0]!=id { continue }
-            let role=match id {
+            let role=if player {
+                match id {
+                    "trackwave"=>"wave",
+                    "like"=>if available { "round" } else { "other" },
+                    "lyrics"=>if available && !yes(s,"noLyrics") { "row" } else { "other" },
+                    "share"|"save"|"cancelOne"|"copyFile"|"toList"|"dislike"|"undislike"=> "row",
+                    "about"=>if available { "row" } else { "other" },
+                    _=>"other",
+                }
+            } else { match id {
                 "trackwave"=>if saved { "other" } else { "wave" },
                 "like"=>if local { "other" } else { "round" },
                 "playNext"|"enqueue"=>"round",
                 "copyFile"|"cancelOne"|"erase"|"save"|"toList"|"album"|"artist"|"about"|"dislike"|"undislike"|"share"=>if saved { "other" } else { "row" },
                 _=>"other",
-            }
-            let glyph=if id=="playNext" { "play" } else { f[2].clone() }
+            } }
+            let glyph=if id=="playNext" { "play" } else if id=="about" { "attention" } else { f[2].clone() }
             let label=match id {
                 "like"=>if local { f[1].clone() } else { "Нравится" },
+                "lyrics"=>if player { "Показать текст песни" } else { f[1].clone() },
                 "playNext"=>"Следующим","enqueue"=>"В очередь","toList"=>"Добавить в плейлист",
                 "artist"=>"Перейти к исполнителю","about"=>"О треке","dislike"=>"Не нравится",
                 "undislike"=>"Убрать из «Не нравится»",
@@ -197,6 +216,9 @@ fn rsMenu(s:Map<str,str>) -> str {
             }
             let desc=f[1].clone()
             out.push("$id\t$label\t$glyph\t$role\t$desc\n")
+            if player && id=="like" && yes(s,"album") && available {
+                out.push("trailer\tТрейлер\ttrailer\tround\tТрейлер альбома\n")
+            }
         }
     }
     out
@@ -214,4 +236,18 @@ test "RS track action sheet matches device and catalog layouts" {
     assert file.contains("like\tМне нравится\tlike\tother")
     assert file.contains("playNext\tСледующим\tplay\tround")
     assert !file.contains("trackwave") && file.contains("remove\tУбрать из библиотеки\tdelete\tother")
+}
+
+test "the current track has a separate player menu and keeps queue actions" {
+    let source="op\trsMenu\ndeck\t1\nalbum\t1\nplaying\t1\n"
+    let playing=dispatch(source)
+    assert playing.starts_with("artistLine")
+    assert playing.contains("trailer\tТрейлер\ttrailer\tround")
+    assert playing.contains("lyrics\tПоказать текст песни\tlyrics\trow")
+    assert playing.contains("playNext\tСледующим\tplay\tother")
+    assert !dispatch("$source\nnoLyrics\t1").contains("\tlyrics\trow")
+    let file=dispatch("$source\nlocal\t1")
+    assert file.contains("timer\tТаймер сна\ttimer\trow")
+    assert !file.contains("trailer")
+    assert !dispatch("$source\noffline\t1").contains("trackwave")
 }

@@ -84,8 +84,15 @@ fn patchOrFile(s:Map<str,str>) -> str {
     if yes(s,"full") { return "apk" }
     let a=n(s,"apk")
     let p=n(s,"patch")
-    if a>0 && a<=134217728 && p>0 && p<a && p*100<a*75 { return "patch" }
+    if a>0 && a<=134217728 && p>0 && p<a && (p*100<a*75 || yes(s,"picked")) { return "patch" }
     "apk"
+}
+test "only an explicit choice can override automatic patch savings" {
+    let a="op\tupdateFile\napk\t1288000\n"
+    assert dispatch("$a\npatch\t1221000")=="apk"
+    assert dispatch("$a\npatch\t1221000\npicked\t1")=="patch"
+    assert dispatch("$a\npatch\t1300000\npicked\t1")=="apk"
+    assert dispatch("$a\npatch\t100000\nfull\t1")=="apk"
 }
 fn updatePanel(s:Map<str,str>) -> str {
     let ui=head("Обновления","back","releaseSettings")
@@ -127,6 +134,37 @@ test "launch checks honor mobile data and reattachment" {
 }
 
 fn releaseSettings(s:Map<str,str>) -> str {
+    if appearance(s)=="blood" { return releaseAdvanced(s) }
+    let ui=head("Обновления","back","")
+    ui.push(group("Автообновление"))
+    ui.push(item("toggle:checkOnOpen","Искать новые версии","Проверять версию при входе в приложение","refresh"))
+    if yes(s,"checkOnOpen") || yes(s,"checks") {
+        ui.push(item("toggle:alerts","Уведомления о выпусках","Проверять в фоне и сообщать о новой версии","clock"))
+        ui.push(item("toggle:autoStage","Загружать по Wi-Fi","Только без лимита трафика. Установку нужно подтвердить","download"))
+    }
+    ui.push(group("Установка из файла"))
+    if yes(s,"staging") { ui.push(text("Дождись завершения загрузки или проверки файла.")) }
+    else if yes(s,"checking") { ui.push(text("Дождись окончания проверки обновлений.")) }
+    else { ui.push("updateFiles\n") }
+    ui.push(group("Новости BLD"))
+    ui.push(item("toggle:announcements","Показывать на главной","Проверять новости и открывать новые сообщения один раз","radio"))
+    ui.push("prefAction\tsite:release\tВсе выпуски на GitHub\n")
+    ui.push("prefAction\treleaseMore\tДополнительно\n")
+    ui
+}
+test "manual update choices are independent of network and gated while busy" {
+    let a="op\tui\npage\treleaseSettings\noffline\t1\n"
+    assert dispatch(a).contains("updateFiles\n") && !dispatch(a).contains("toggle:autoStage")
+    assert dispatch("$a\nchecks\t1\n").contains("toggle:autoStage")
+    assert !dispatch("$a\nchecking\t1\n").contains("updateFiles")
+    assert !dispatch("$a\nstaging\t1\n").contains("updateFiles")
+    for choice in ["manualPatch","manualApk"] {
+        assert dispatch("op\tevent\naction\t$choice\n")=="dialog\t$choice"
+    }
+    assert dispatch("op\tevent\naction\tsite:release\n")=="site\thttps://github.com/ExtraTools/YandexMusicBLD/releases"
+    assert dispatch("op\tui\npage\treleaseMore\n").contains("toggle:seamless")
+}
+fn releaseAdvanced(s:Map<str,str>) -> str {
     let ui=head("Обновления Alpha","back","")
     ui.push(opt(s,"checkOnOpen","Проверять при входе","refresh"))
     ui.push(opt(s,"checks","Проверять в фоне","clock"))
@@ -221,4 +259,24 @@ test "GitHub headings, separators and downloads are kept out of the notes" {
     assert releaseBullets(github)=="Плеер. Появилась очередь. • Моя волна."
     assert releaseBullets("Простой текст")=="Простой текст"
     assert releaseBullets("## Что нового\n\n## Установка\nКнопка")==""
+}
+
+// Same destination as RS 2.3.2 when Alpha is already present. No second
+// installer, cross-application login or update-channel change.
+fn alphaInvitation(s:Map<str,str>) -> str {
+    let v=val(s,"version")
+    let version=if alphaVersion(v)>0 { v.clone() } else { "0.1.0" }
+    let ui="rsTesting\t$version\tОбновления\tRS ALPHA\tAndroid 8+ · ARM64\n"
+    ui.push("testWelcome\tСпасибо за тестирование!\tYandexMusicBLD — тестовая версия RS на языке Blood. Послушай «Мою волну» и проверь, как работает плеер на твоём телефоне.\n")
+    if yes(s,"signed") { ui.push("testHint\t1\thome\tСлушай «Мою волну» или выбери музыку с телефона.\n") }
+    else { ui.push("testHint\t1\tlogin\tВойди в аккаунт или выбери музыку с телефона.\n") }
+    ui.push("testHint\t2\tjournal\tЗаметил ошибку? В настройках Alpha открой «Журнал событий» и сохрани TXT.\n")
+    ui.push("testDock\thome\tОткрыть Alpha\tAlpha установлена отдельно.\tОсновная RS останется на телефоне.\n")
+    ui
+}
+test "installed Alpha invites testing and opens a local diagnostic or home" {
+    assert dispatch("op\tevent\naction\ttesting\n")=="open\ttesting"
+    let page=dispatch("op\tui\npage\ttesting\nversion\t0.1.0\n")
+    assert page.starts_with("rsTesting\t0.1.0") && page.contains("\tjournal\t")
+    assert !page.contains("install") && !page.contains("notes")
 }

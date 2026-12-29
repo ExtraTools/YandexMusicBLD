@@ -59,7 +59,7 @@ final class UserLibrary {
     static void rememberLikes(){
         if(!Net.signed())return;
         StringJoiner order=new StringJoiner(",");
-        for(String id:likes)if(Store.numeric(id))order.add(id);
+        for(String id:likes)if(Store.trackKey(id))order.add(id);
         put(Store.userKey("savedLikes"),order.toString());
     }
     static void signedIn(Snapshot account){

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline';style-src 'unsafe-inline';img-src data:">
+<title>Яндекс Музыка · RS и BLD</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#fafafa;background:#0a0a0b;font:15px/1.4 system-ui,Arial,sans-serif}
+main{width:min(1140px,100%);margin:auto;padding:20px;--red:#ff6676;--lemon:#ffec14}
+header,nav,.bar,.key,.metrics,.counts,.caption{display:flex;align-items:center;gap:8px}
+header{margin-bottom:20px;justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,3vw,34px);font-weight:770;letter-spacing:-.05em}
+h2{font-size:18px;letter-spacing:-.02em}strong{font-variant-numeric:tabular-nums}
+small,summary,.key,aside p{color:#a7a7b0;font-size:13px}
+b{color:var(--lemon)}i{color:var(--red);font-style:normal}
+button,select{background:#202024;border:1px solid #333338;border-radius:12px;padding:12px 14px;font:inherit;color:inherit;cursor:pointer;min-height:44px}
+button:active{transform:scale(.97)}
+button:hover,select:hover{border-color:#74747c}
+:focus-visible{outline:2px solid #fff;outline-offset:3px}
+select{max-width:100%;width:100%;min-width:0}
+button[aria-pressed=true]{color:#111;background:#f8f8fb;border-color:transparent;font-weight:650}
+nav{display:grid;grid-template-columns:135px minmax(100px,1fr) auto auto}
+nav button{font-size:22px;min-width:46px;padding:5px}
+.layout{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(320px,.9fr);gap:28px;padding-top:12px}
+section,aside{min-width:0}
+.bar{margin:8px 0;gap:4px}
+.bar button{flex:1;font-size:14px;padding:8px 6px}
+#view{max-height:75vh;overflow:auto;border-radius:12px;background:#000;position:relative;overscroll-behavior:contain}
+#stage{position:relative;margin:auto;max-width:none;line-height:0}
+canvas{display:block;width:100%;height:auto;touch-action:pan-y;image-rendering:pixelated}
+#divider{position:absolute;height:100%;top:0;width:2px;box-shadow:0 0 2px #000;background:white;pointer-events:none}
+#divider:after{position:absolute;content:'‹ ›';font:600 16px/28px system-ui;top:48%;text-align:center;left:-15px;width:32px;height:30px;border-radius:14px;background:white;color:#111;box-shadow:0 1px 5px #0008}
+[hidden]{display:none!important}
+#handle{flex:1;min-width:58px;accent-color:var(--lemon)}
+.caption{justify-content:space-between;margin:9px 0}
+.key{justify-content:space-between}
+#swipe{display:flex;align-items:center;gap:10px;height:42px}
+#scale{width:90px;padding:5px;min-height:36px;font-size:13px}
+#probe{min-height:52px;font:13px/1.6 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;white-space:pre-wrap;overflow-wrap:anywhere}
+aside{padding:10px 0}
+.metrics{border-top:1px solid #323235;margin-top:8px;padding:14px 0}
+.metrics div{flex:1;display:grid;gap:4px}
+.metrics strong{font-size:24px;letter-spacing:-1px}
+.meter{height:5px;overflow:hidden;border-radius:6px;margin:6px 0 12px;background:var(--red)}
+.meter div{height:100%;background:var(--lemon)}
+.counts{justify-content:space-between;padding:8px 0;border-bottom:1px solid #252529;font-size:13px}
+.counts span{color:#c7c7cf}
+#info,.info{margin:16px 0}
+#frameList{max-height:274px;overflow:auto;scrollbar-width:thin;margin-top:10px}
+#frameList button{width:100%;display:flex;gap:8px;align-items:center;justify-content:space-between;background:none;border:0;border-bottom:1px solid #252529;border-radius:0;text-align:left;font-size:13px}
+#frameList strong{color:var(--red);white-space:nowrap}
+#frameList [aria-current=true]{background:#222225}
+summary{cursor:pointer;padding:12px 0}
+details{margin-top:16px}
+#meta{display:block;margin-top:2px}
+#mapkey{font-size:12px;color:#b1b1b9}
+@media(max-width:740px){
+main{padding:14px}.layout{grid-template-columns:1fr;padding-top:2px;gap:0}
+#view{max-height:68svh}header{margin-bottom:12px}
+nav{grid-template-columns:96px minmax(92px,1fr) 44px 44px;gap:5px}
+select{font-size:13px;padding:9px 4px}nav button{min-width:40px}
+.bar button{font-size:13px}
+}
+</style>
+<main>
+<header><div><h1>Музыка <b>RS</b> и <i>BLD</i></h1><small id="meta"></small></div><small id="index"></small></header>
+<nav><select id="port" aria-label="Размер кадра"></select><select id="name" aria-label="Экран"></select><button id="prev" aria-label="Предыдущий кадр">←</button><button id="next" aria-label="Следующий кадр">→</button></nav>
+<div class="layout"><section>
+<div class="bar" id="modes"><button data-mode="a">RS</button><button data-mode="split">Шторка</button><button data-mode="b">BLD</button><button data-mode="delta">Разница</button><button data-mode="mask">Маска</button></div>
+<div id="view"><div id="stage"><canvas id="frame" aria-label="Сравнение экранов" role="img"></canvas><div id="divider"></div></div></div>
+<div class="caption"><div id="swipe"><b>RS</b><input type="range" min="0" max="1000" value="500" id="handle" aria-label="Граница сравнения"><i>BLD</i></div><select id="scale" aria-label="Масштаб"><option value="0">Вписать</option><option value="1">100%</option><option value="2">200%</option><option value="4">400%</option><option value="8">800%</option></select></div>
+<p id="probe" aria-live="polite"></p>
+<p id="mapkey"></p></section>
+<aside>
+<h2 id="title"></h2>
+<div class="metrics"><div><small>Одинаковые пиксели</small><strong id="same"></strong></div><div><small>Отличаются</small><strong id="changed"></strong></div></div>
+<div class="key"><b id="rate"></b><span id="size"></span></div><div class="meter"><div id="share"></div></div>
+<div class="counts"><span>Разница от 1 до 16</span><strong id="tiny"></strong></div>
+<div class="counts"><span>От 17 до 64</span><strong id="medium"></strong></div>
+<div class="counts"><span>От 65 до 255</span><strong id="high"></strong></div>
+<div class="counts"><span>Средняя разница по RGB</span><strong id="mae"></strong></div>
+<p id="info"></p>
+<h2>Все кадры</h2><p class="info" id="total"></p>
+<div id="frameList"></div>
+<details><summary>Как проходила проверка</summary><p>Слева мобильный интерфейс RS 2.3.2, отрисованный через Slint и Skia. Справа интерфейс BLD, отрисованный средствами Android. Использованы тестовые данные. В обоих кадрах один и тот же размер в пикселях. Координаты отсчитываются от левого верхнего угла.</p>
+<p class="info">В расчёт вошли все пиксели исходных PNG, включая версии, подписи, индикаторы и фон. Для каждого пикселя разница равна наибольшему отклонению из четырёх каналов RGBA. Отдельно показано среднее абсолютное отклонение трёх цветовых каналов по всему кадру. Масштаб просмотра не влияет на подсчёт.</p><p id="absent"></p></details>
+</aside></div>
+</main>
+<script>
+const report=/*REPORT*/, frames=report.frames, $=id=>document.getElementById(id),
+fmt=n=>n.toLocaleString("ru-RU"),pct=n=>n.toFixed(2).replace('.',',')+"%",
+labels={album:"Альбом",playlist:"Плейлист",podcast:"Подкаст","podcast-about":"О подкасте",startup:"Получение кода",login:"Вход",minilong:"Длинное название в мини-плеере","logs-issue":"Журнал · проблемы","opt-light":"Оптимизация · светлая",wave:"Моя волна","wave-new":"До запуска",long:"Длинные названия","player-long":"Длинное название в плеере",player:"Плеер","player-paused":"Плеер на паузе","player-bright":"Светлая обложка",profile:"Профиль",files:"Скачанные · светлая","files-dark":"Скачанные",settings:"Настройки","settings-light":"Настройки · светлая",opt:"Оптимизация","opt-oled":"Оптимизация · AMOLED",navigation:"Нижняя панель",equalizer:"Эквалайзер","equalizer-on":"Эквалайзер включён",quality:"Качество звука",cache:"Память и кэш","cache-light":"Память и кэш · светлая",collection:"Коллекция",likes:"Мне нравится",updates:"Обновления",upgrade:"Есть обновление","upgrade-progress":"Загрузка обновления",testing:"Приглашение в Alpha",about:"О приложении",search:"Поиск",releaseSettings:"Настройки обновлений",queue:"Очередь",logs:"Журнал","logs-light":"Журнал · светлая",appearance:"Оформление",playback:"Воспроизведение",transfers:"Загрузки"},
+scene=r=>labels[r.scene]||r.scene,size=r=>r.width+"×"+r.height;
+let cur,mode="split",src,serial=0;
+const canvas=$("frame"), ctx=canvas.getContext('2d',{alpha:false});
+$("meta").textContent=report.context;
+const s=report.summary;
+$("total").textContent=fmt(s.frames)+" пар · "+fmt(s.total)+" пикселей. Совпало "+fmt(s.exact)+" ("+pct(100-s.changedPercent)+"). Полностью одинаковых кадров — "+s.identical+".";
+$("absent").textContent=report.missingReference.length?"Отдельно остались экраны без прямой пары в RS. Они исключены из суммы и перечислены здесь. "+report.missingReference.join(", "):"Для всех выбранных кадров подготовлены обе стороны сравнения.";
+const bySize=[...new Set(frames.map(size))].sort((a,b)=>(a.startsWith('390')?-1:b.startsWith('390')?1:parseInt(a)-parseInt(b)));
+let ports=bySize.map((k,i)=>new Option(k,k));$("port").replaceChildren(...ports);
+frames.sort((a,b)=>bySize.indexOf(size(a))-bySize.indexOf(size(b))||Object.keys(labels).indexOf(a.scene)-Object.keys(labels).indexOf(b.scene));
+frames.forEach((f,i)=>{
+ const b=document.createElement("button"),r=document.createElement("strong");
+ b.textContent=size(f)+" · "+scene(f);r.textContent=pct(f.changedPercent);
+ b.appendChild(r);b.onclick=()=>{show(i);if(matchMedia("(max-width:740px)").matches)window.scrollTo(0,0)};
+ $("frameList").appendChild(b)
+});
+function zoom(){
+ if(!cur)return;
+ let v=+$("scale").value,n=v?cur.width*v:Math.min($("view").clientWidth,(window.innerHeight*(innerWidth<=740?.68:.75))*cur.width/cur.height,cur.width*1.35);
+ $("stage").style.width=Math.round(n)+"px";
+ canvas.style.touchAction=v?"auto":"pan-y"
+}
+function paint(){
+ if(!src)return;
+ const x=Math.round($("handle").value/1000*cur.width);
+ let image=src[mode]||src.a;
+ ctx.putImageData(image,0,0);
+ if(mode==="split"&&x<cur.width)ctx.putImageData(src.b,0,0,x,0,cur.width-x,cur.height);
+ $("divider").hidden=mode!=="split";$("divider").style.left=100*x/cur.width+"%";
+ $("swipe").style.visibility=mode==="split"?"visible":"hidden";
+ $("mapkey").textContent=mode==="mask"?"Красным отмечено любое отличие, даже на единицу. Чёрным — полное совпадение.":mode==="delta"?"Яркость показывает величину отличия без усиления. Ноль — чёрный, 255 — белый.":"Коснись кадра, чтобы узнать значения выбранного пикселя.";
+ for(const b of $("modes").children)b.setAttribute("aria-pressed",b.dataset.mode===mode)
+}
+function inspect(x,y){
+ if(!src)return;
+ const index=4*(y*cur.width+x),hex=arr=>"#"+Array.from(arr.data.slice(index,index+4)).map(n=>n.toString(16).padStart(2,"0")).join("").toUpperCase();
+ $("probe").textContent="x "+x+"  y "+y+"    Δ "+src.delta.data[index]+"\nRS "+hex(src.a)+"   BLD "+hex(src.b)
+}
+async function decode(data){
+ let im=new Image();im.src="data:image/png;base64,"+data;await im.decode();
+ const cv=document.createElement("canvas");cv.width=im.width;cv.height=im.height;
+ const g=cv.getContext("2d");g.drawImage(im,0,0);return g.getImageData(0,0,cv.width,cv.height)
+}
+async function show(i){
+ const own=++serial;i=(i+frames.length)%frames.length;cur=frames[i];src=null;
+ $("index").textContent=(i+1)+" / "+frames.length;
+ $("port").value=size(cur);$("name").replaceChildren(...frames.filter(r=>size(r)===size(cur)).map(f=>new Option(scene(f),f.id)));$("name").value=cur.id;
+ const {exact,changed,over16,over64,maeRGB,changedPercent,width,height,scene:id}=cur;
+ $("title").textContent=scene(cur);$("same").textContent=fmt(exact);$("changed").textContent=fmt(changed);
+ $("rate").textContent=pct(100-changedPercent)+" совпадает";$("size").textContent=size(cur)+" px";
+ $("share").style.width=(100-changedPercent)+"%";$("tiny").textContent=fmt(changed-over16);
+ $("medium").textContent=fmt(over16-over64);$("high").textContent=fmt(over64);$("mae").textContent=maeRGB.toFixed(2).replace('.',',')+" / 255";
+ $("info").textContent=(id==="updates"||id==="releaseSettings"||id.startsWith("upgrade")||id==="about")?"BLD использует собственную версию, историю и ссылки. Они входят в подсчёт.":id.startsWith("logs")?"Записи в журнале зависят от событий приложения.":id==="wave-new"?"В названии сохранены разные обозначения клиентов.":"";
+ Array.from($("frameList").children).forEach((b,k)=>b.setAttribute("aria-current",k===i));
+ canvas.width=width;canvas.height=height;zoom();$("view").scrollTop=0;$("view").scrollLeft=0;
+ const [a,b,delta]=await Promise.all([cur.a,cur.b,cur.d].map(decode));if(own!==serial)return;
+ const mask=ctx.createImageData(width,height);
+ for(let j=0;j<mask.data.length;j+=4){
+   if(delta.data[j]){mask.data[j]=255;mask.data[j+1]=60;mask.data[j+2]=92}
+   mask.data[j+3]=255
+ }
+ src={a,b,delta,mask};paint();inspect(Math.floor(width/2),Math.floor(height/2))
+}
+$("modes").onclick=e=>{if(e.target.dataset.mode){mode=e.target.dataset.mode;paint()}};
+$("prev").onclick=()=>show(frames.indexOf(cur)-1);$("next").onclick=()=>show(frames.indexOf(cur)+1);
+$("port").onchange=()=>{let id=$("port").value;let find=frames.find(r=>size(r)===id&&r.scene===cur.scene)||frames.find(r=>size(r)===id);show(frames.indexOf(find))};
+$("name").onchange=()=>show(frames.findIndex(r=>r.id===$("name").value));
+$("scale").onchange=zoom;window.onresize=zoom;$("handle").oninput=paint;
+function pointer(e){
+ const bounds=canvas.getBoundingClientRect();
+ const x=Math.max(0,Math.min(.999999,(e.clientX-bounds.left)/bounds.width)),y=Math.max(0,Math.min(.999999,(e.clientY-bounds.top)/bounds.height));
+ if(mode==="split"&&(e.buttons||e.type==="pointerdown")&&+$("scale").value===0){$("handle").value=x*1000;paint()}
+ inspect(Math.floor(x*cur.width),Math.floor(y*cur.height))
+}
+canvas.onpointerdown=e=>{if(e.pointerId!=null)canvas.setPointerCapture(e.pointerId);pointer(e)};
+canvas.onpointermove=pointer;
+show(0).catch(()=>{$("probe").textContent="Не удалось прочитать кадр. Открой файл в браузере."});
+</script></html>

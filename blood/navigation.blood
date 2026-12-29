@@ -5,7 +5,7 @@ namespace bld
 fn tabName(id:str) -> str {
     match id {
         "home"=>"Моя волна\twave",
-        "overview"=>"Обзор\tradio",
+        "overview"=>"Обзор\tlanding",
         "concerts"=>"Концерты\tconcert",
         "collection"=>"Коллекция\tcollection",
         "likes"=>"Лайки\tlike",
@@ -67,6 +67,30 @@ fn tabBar(s:Map<str,str>) -> str {
 }
 fn navigationSettings(s:Map<str,str>) -> str {
     let ui=head("Нижняя панель","back","")
+    if val(s,"theme")!="blood" {
+        ui.push(text("Кнопки идут в порядке включения. Если выбрать больше пяти, часть попадёт в «Ещё»."))
+        let order=tabOrder(val(s,"tabs")).split(",")
+        let enabled=Map.new<str,str>()
+        for i in 0..order.len() {
+            let up=if i>0 { "1" } else { "0" }
+            let down=if i+1<order.len() { "1" } else { "0" }
+            enabled.insert(order[i].clone(),"1\t$up\t$down")
+        }
+        let all="home,overview,concerts,collection,likes,playlists,favoriteAlbums,history,favoriteArtists,blocked".split(",")
+        for i in 0..all.len() {
+            let id=all[i]
+            if i==0 { ui.push(group("Основные разделы")) }
+            if i==4 {
+                if (enabled.get("collection") ?? "")=="" { ui.push(text("Профиль доступен слева вверху на экране «Моя волна».")) }
+                ui.push(group("Из коллекции"))
+            }
+            let label=if id=="likes" { "Мне нравится\tlike" } else if id=="home" { "Моя волна\tburst" } else { tabName(id) }
+            let choice=enabled.get(id) ?? "0\t0\t0"
+            ui.push("tabChoice\t$id\t$label\t$choice\n")
+        }
+        ui.push("prefAction\tresetTabs\tВернуть стандартную панель\n")
+        return ui
+    }
     ui.push(text("Меняй порядок стрелками. Если выбрать больше пяти разделов, остальные появятся в «Ещё»."))
     let shown=Map.new<str,str>()
     let order=tabOrder(val(s,"tabs")).split(",")
@@ -109,5 +133,9 @@ test "navigation editor never empties the bar" {
     assert dispatch("${op}toggle")=="home,overview"
     assert dispatch("op\teditTabs\ntabs\tlikes\nid\tlikes\ndirection\ttoggle")=="likes"
     assert dispatch("op\teditTabs\ntabs\tlikes\nid\thome\ndirection\ttoggle")=="likes,home"
-    assert dispatch("op\tui\npage\tnavigation").contains("tabChoice\tfavoriteArtists")
+    let panel=dispatch("op\tui\npage\tnavigation\ntabs\thome,likes,history")
+    assert panel.contains("tabChoice\tfavoriteArtists") && panel.contains("Основные разделы")
+    assert panel.contains("tabChoice\tlikes\tМне нравится\tlike\t1\t1\t1")
+    assert panel.contains("Профиль доступен") && panel.contains("prefAction\tresetTabs")
+    assert !dispatch("op\tui\npage\tnavigation\ntheme\tblood").contains("prefAction")
 }

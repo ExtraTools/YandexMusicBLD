@@ -23,11 +23,11 @@ fn musicLink(raw:str) -> str {
     }
     if parts.len()==7 && route!="album" { return "" }
     if route=="playlists" && musicOwner(key) { return "uuidList\t$key" }
+    if route=="track" && musicTrackId(key) { return "tracks\t$key" }
     if !numberId(key) { return "" }
-    if route=="track" { return "tracks\t$key" }
     if route=="album" {
         if parts.len()==7 {
-            if parts[5]!="track" || !numberId(parts[6]) { return "" }
+            if parts[5]!="track" || !musicTrackId(parts[6]) { return "" }
             let id=parts[6]
             return "tracks\t$id" }
         return "album\t$key"
@@ -41,7 +41,7 @@ fn shareLink(s:Map<str,str>) -> str {
     let album=val(s,"album")
     let root="https://music.yandex.ru"
     if kind=="uuidList" && validKey(id) { return "$root/playlists/$id" }
-    if !numberId(id) { return "" }
+    if !numberId(id) && !(kind=="tracks" && musicTrackId(id)) { return "" }
     if kind=="album" || kind=="artist" { return "$root/$kind/$id" }
     if kind=="playlist" || kind=="sharedList" {
         let uid=val(s,"uid")
@@ -133,3 +133,32 @@ test "legacy links become identifiers only and invalid tails stay inert" {
     assert musicLink("https://music.yandex.com/users/a%2Fb/playlists/5")==""
 }
 
+
+// The device header reports physical storage. Search changes the count but
+// never invents a new disk size. Some document providers omit the length.
+fn deviceSummary(s:Map<str,str>) -> str {
+    let count=songCount(n(s,"visible"))
+    let bytes=n(s,"bytes")
+    let copies=n(s,"copies")
+    if !yes(s,"incomplete") && bytes>0 {
+        if bytes<1048576 { count.push(" · <1 МБ") }
+        else if bytes<1073741824 {
+            let mb=(bytes+524288)/1048576
+            count.push(" · $mb МБ")
+        } else {
+            let tenth=(bytes/1073741824)*10+((bytes%1073741824)*10+536870912)/1073741824
+            let gb=tenth/10
+            let tail=tenth%10
+            count.push(" · $gb,$tail ГБ")
+        }
+    }
+    if copies>0 { count.push(" · Копий: $copies") }
+    count
+}
+test "saved music header includes confirmed bytes and distinct copies" {
+    let request="op\tdeviceSummary\nvisible\t16\n"
+    assert dispatch("${request}bytes\t316669952\ncopies\t2\n")=="16 треков · 302 МБ · Копий: 2"
+    assert dispatch("${request}bytes\t1\n")=="16 треков · <1 МБ"
+    assert dispatch("${request}bytes\t1610612736\n")=="16 треков · 1,5 ГБ"
+    assert dispatch("${request}bytes\t1610612736\nincomplete\t1\n")=="16 треков"
+}

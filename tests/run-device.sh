@@ -19,8 +19,11 @@ case "$suite" in
     visual) shots=(login-tall login-wide fps-enabled storage updates-dark blood-updates launcher presets profile settings appearance-light updates-light home-light appearance-black navigation equalizer player-long player-landscape settings-landscape);;
     panels) shots=(imported timer speed fade-time download-quality);;
     cloud) shots=(cloud-likes save-sheet cloud-artist cloud-album track-menu cloud-player cloud-signal cloud-details cloud-collection cloud-home cloud-nav cloud-overview cloud-search);;
+    device) shots=(device-all device-zero device-result device-wide);;
+    focus) shots=(focus-devices focus-queue focus-inline focus-full focus-related focus-prompt);;
     fade) shots=(playback);;
-    remote|library) shots=();;
+    parity|narrow|landscape|tablet|phone|sections) shots=();;
+    remote|library|news|catalog|actions) shots=();;
     logs) shots=(journal journal-issues);;
     search) shots=(cloud-likes cloud-search);;
     *) echo "Unknown suite" >&2; exit 2;;
@@ -60,14 +63,25 @@ adb shell -T run-as "$p" cat files/qa-results |tee "$report"
 [[ "$(head -1 "$report")" == "run-$run" && "$(tail -1 "$report")" == PASS ]] || exit 5
 dir=$reports/${SCREENS_DIR:-screens}
 mkdir -p "$dir"
-for item in "${shots[@]}";do
-    adb shell -T run-as "$p" cat "files/qa-$item.png" > "$dir/$item.tmp"
-    python3 - "$dir/$item.tmp" <<'PY'
-from pathlib import Path
-import sys
-b=Path(sys.argv[1]).read_bytes()
-assert b.startswith(b'\x89PNG\r\n\x1a\n') and b.endswith(b'IEND\xaeB' + b'\x60\x82'), "incomplete PNG"
-PY
-    mv "$dir/$item.tmp" "$dir/$item.png"
-done
-
+if [[ "$suite" =~ ^(parity|narrow|landscape|tablet|phone|sections)$ ]];then
+    # Match the exact set rendered by this installed APK. The probe fails
+    # before PASS on any missing scene or layout assertion.
+    mapfile -t shots < <(grep -E '^rs-[0-9]+-[A-Za-z0-9-]+$' "$report")
+    case "$suite" in
+        parity) viewports=(390 320 720 800);minimum=47;;
+        phone) viewports=(390);minimum=31;;
+        sections) viewports=(390);minimum=20;;
+        narrow) viewports=(320);minimum=31;;
+        landscape) viewports=(720);minimum=31;;
+        tablet) viewports=(800);minimum=31;;
+    esac
+    [[ ${#shots[@]} -ge $minimum ]] || exit 6
+    for viewport in "${viewports[@]}";do
+        grep -qx "rs-$viewport-wave" "$report" || exit 6
+    done
+fi
+if (( ${#shots[@]} ));then
+    files=()
+    for item in "${shots[@]}";do files+=("files/qa-$item.png");done
+    adb exec-out run-as "$p" tar cf - "${files[@]}" | python3 tests/read_frames.py "$dir" "${shots[@]}"
+fi

@@ -94,6 +94,13 @@ class Art extends View {
             if(shape!=null)shape.setTint(col);
         }
     }
+    void reaction(String glyph,int tint){
+        if(mode.equals(glyph)&&color==tint)return;
+        Drawable next=RsResources.symbol(glyph);
+        if(next==null)return;
+        mode=glyph;color=tint;shape=next;
+        shape.setTint(tint);invalidate();
+    }
     void transport(boolean playing){
         String glyph=playing?"pause":"play";
         if(mode.equals(glyph))return;

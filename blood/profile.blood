@@ -31,6 +31,21 @@ fn appearancePage(s:Map<str,str>) -> str {
 fn aboutPage(s:Map<str,str>) -> str {
     let ui=head("О приложении","back","")
     ui.push("brand\n")
+    if appearance(s)!="blood" {
+        ui.push(group("Что нового"))
+        ui.push("feature\tburst\tНа экране обновлений появилась живая волна и история версий. Коснись номера, чтобы раскрыть изменения.\n")
+        ui.push("feature\tdownload\tПатч и полный APK можно сравнить по размеру и скачать прямо над мини-плеером.\n")
+        ui.push("feature\tbolt\tАвтообновление и установка из файла теперь под шестерёнкой на экране обновлений.\n")
+        ui.push(item("site:release","Выпуски на GitHub","","external"))
+        ui.push(item("licenses","Компоненты и лицензия","YandexMusicBLD · GPL-3.0-only","folder"))
+        ui.push(group("Документы сервиса"))
+        ui.push(item("site:terms","Соглашение сервиса","","external"))
+        ui.push(item("site:privacy","Политика конфиденциальности","","external"))
+        ui.push(item("site:recommendations","Правила рекомендаций","","external"))
+        ui.push(text("Это неофициальный клиент Яндекс Музыки. Название и логотип сервиса принадлежат правообладателю. Сервис может содержать материалы для взрослых."))
+        ui.push("prefAction\tsite:help\tСправка Яндекс Музыки\n")
+        return ui
+    }
     ui.push(group("YandexMusicBLD"))
     ui.push(text("Независимый клиент Яндекс Музыки для Android. Эта версия работает отдельно от RS. Для музыки из каталога нужны аккаунт и доступ к сервису."))
     ui.push(item("updates","Обновления",val(s,"version"),"refresh"))
@@ -43,6 +58,7 @@ fn aboutPage(s:Map<str,str>) -> str {
 }
 fn publicSite(key:str) -> str {
     match key {
+        "release"=>"https://github.com/ExtraTools/YandexMusicBLD/releases",
         "account"=>"https://id.yandex.ru/personal",
         "plus"=>"https://plus.yandex.ru/my",
         "help"=>"https://yandex.ru/support/music-app-android/",

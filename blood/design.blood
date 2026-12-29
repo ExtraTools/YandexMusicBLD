@@ -1,6 +1,6 @@
 namespace bld
 
-// Semantic colors of mobile RS 2.3.1 (android/ui/common.slint, global T).
+// Semantic colors of mobile RS 2.3.2 (android/ui/common.slint, global T).
 // text, muted, mark, panel, canvas, highlighted row, primary, on-primary,
 // mini player, raised, destructive, sheet, separator and strong text.
 // Blood is a separate choice, never selected implicitly by night mode.
@@ -40,26 +40,28 @@ fn capDp(v:u64,lo:u64,hi:u64) -> u64 { std.num.min(std.num.max(v,lo),hi) }
 fn rsWave(s:Map<str,str>) -> str {
     let w=capDp(n(s,"width"),220,8192)
     let available=capDp(n(s,"height"),210,8192)
-    let wide=w>=540 && w>available
+    let top=std.num.min(n(s,"top"),132u64)
+    let wide=yes(s,"wide") || !yes(s,"safe") && w>=540 && w>available
     let h=std.num.max(available,if wide { 254u64 } else { 350u64 })
     let playing=yes(s,"current")
     let col=if wide { std.num.min(600u64,(w*52+50)/100) } else { std.num.min(560u64,w) }
     let left=if wide { 0u64 } else { (w-col)/2 }
     let edge=if playing { capDp((std.num.max(col,284u64)-284)*10/34,10,32) } else { capDp(col*76/1000,12,32) }
-    let wheel=if wide { std.num.max(52u64,(h-176)/2) }
+    let wheel=if wide { std.num.max(lowered(76,top),lowered((h+top-176)/2,top)) }
         else { std.num.max(242u64,h-capDp((h*26+50)/100,142,202)) }
     let pad=if playing && wheel>=284 { 106u64 } else { 68u64 }
-    let track=if wide { std.num.min(std.num.max(184u64,(h*64+50)/100),h-66) }
+    let track=if wide { std.num.min(std.num.max(184u64,lowered(((h+top)*64+50)/100,top)),h-66) }
         else { std.num.min(h-66,wheel-capDp((h*16+50)/100,pad,138)) }
     let size=capDp(std.num.max(track,130u64)-130,48,96)
     let art=track-size-12
+    let base=if playing && (yes(s,"hideArt") || art<88) { track } else { art }
     let caption=if playing { 78u64 } else { 98u64 }
-    let name=std.num.max(52u64,std.num.max(art,caption)-caption)
-    let height=std.num.min(std.num.max(art,name)-name,if playing { 64u64 } else { 74u64 })
+    let name=std.num.max(52u64,lowered(base,caption))
+    let height=if !playing && art<89 { 0u64 } else { std.num.min(lowered(base,name),if playing { 64u64 } else { 74u64 }) }
     let transport=if playing { 56u64 } else { 0u64 }
-    let badge=if (wide && h>=track+96) || (!wide && wheel>=track+96) { "yes" } else { "no" }
+    let badge=if playing && ((wide && h>=track+106) || (!wide && wheel>=track+106)) { "yes" } else { "no" }
     let wheelLeft=if wide { col } else { 0u64 }
-    let wheelH=if wide { std.num.min(196u64,h-wheel) } else { h-wheel }
+    let wheelH=h-wheel
     "$h\t$left\t$col\t$edge\t$art\t$size\t$track\t$name\t$height\t$transport\t$badge\t$wheelLeft\t$wheel\t$wheelH"
 }
 test "RS portrait anchors match 390 x 842 after removing 24 px and the navigation bar" {
@@ -77,6 +79,11 @@ test "short displays retain the controls, wide mode puts the wheel to the right"
         assert z>y+56
     }
     assert dispatch("op\trsWave\nwidth\t640\nheight\t320").contains("\t333\t")
+    let car=dispatch("op\trsWave\nwidth\t512\nheight\t316\ntop\t24\nwide\t1\ncurrent\t1").split("\t")
+    assert car[2]=="266" && car[6]=="194" && car[12]=="58" && car[13]=="258"
+    let noArt=dispatch("op\trsWave\nwidth\t390\nheight\t754\ncurrent\t1\nhideArt\t1").split("\t")
+    assert noArt[7]=="359" && noArt[8]=="64"
+    assert dispatch("op\trsWave\nwidth\t390\nheight\t754").split("\t")[10]=="no"
 }
 
 // RS colour stations, emitted in shader order. The per-track seed keeps the
@@ -142,7 +149,7 @@ fn rsPlayer(s:Map<str,str>) -> str {
     let base=if split { std.num.max(controlY,lowered(top+size,298)) } else {controlY}
     let card=if split && !fits { std.num.max(base+300,h+6) }
         else { std.num.max(base+310,if h<base+324 {h+6} else {0u64}) }
-    "rsPlayer\t$left\t$body\t$edge\t$coverX\t$top\t$size\t$controlX\t$controlY\t$col\t$scrub\t$mid\t$tools\t$play\t$inset\t$skip\t$card\n"
+    "rsPlayer\t$left\t$body\t$edge\t$coverX\t$top\t$size\t$controlX\t$controlY\t$col\t$scrub\t$mid\t$tools\t$play\t$inset\t$skip\t$card\t$base\n"
 }
 test "player copies RS portrait and short landscape anchors" {
     let plan=dispatch("op\tui\npage\tplayer\nwidth\t390\nheight\t818\nbars\t24\n")
@@ -154,7 +161,7 @@ test "player copies RS portrait and short landscape anchors" {
         let x=a[0]
         let y=a[1]
         let f=dispatch("op\tui\npage\tplayer\nwidth\t$x\nheight\t$y").lines()[1].split("\t")
-        assert f.len()==17
+        assert f.len()==18
         let box=std.num.parse_u64(f[4]) ?? 0
         let side=std.num.parse_u64(f[6]) ?? 0
         let w=std.num.parse_u64(x) ?? 0
@@ -162,8 +169,73 @@ test "player copies RS portrait and short landscape anchors" {
         assert box+side<=w && side>=102
         let mainX=std.num.parse_u64(f[7]) ?? 0
         let mainY=std.num.parse_u64(f[8]) ?? 0
+        let base=std.num.parse_u64(f[17]) ?? 0
+        let card=std.num.parse_u64(f[16]) ?? 0
+        assert base>=mainY && base+210<card
         let tools=std.num.parse_u64(f[12]) ?? 0
         assert mainY+tools+48<=h
         if w>h && w>=440 { assert mainX>=box+side }
     }
+}
+
+// Viewport of the circular station list. Only a small buffer of slots
+// is laid out, independently of the size of the station feed.
+fn rsStations(s:Map<str,str>) -> str {
+    let w=capDp(n(s,"width"),96,8192)
+    let wide=yes(s,"wide")
+    let count=if wide && w>=520 {5u64} else {3u64}
+    let pitch=if wide {capDp((w+count/2)/count,80,174)} else {capDp((w+1)/3,92,131)}
+    let pool=(w+pitch-1)/pitch+3
+    let rise=if yes(s,"animate") {std.num.min(150u64,lowered(n(s,"height"),130))} else {0u64}
+    "$pitch\t$pool\t$rise"
+}
+test "station recycling uses visible slots plus a buffer" {
+    assert dispatch("op\trsStations\nwidth\t390\nheight\t196\nanimate\t1")=="130\t6\t66"
+    assert dispatch("op\trsStations\nwidth\t540\nheight\t320\nwide\t1")=="108\t8\t0"
+    assert dispatch("op\trsStations\nwidth\t240\nheight\t66\nanimate\t1")=="92\t6\t0"
+    assert dispatch("op\trsStations\nwidth\t1210\nheight\t900\nwide\t1\nanimate\t1")=="174\t10\t150"
+}
+
+// Android RS app.slint: reserve the keyboard, navigation and player as one
+// decision before constructing page content. Width and height exclude insets.
+// The compact saved list keeps its search field and the first result reachable.
+fn rsChrome(s:Map<str,str>) -> str {
+    let w=n(s,"width")
+    let h=n(s,"height")
+    let page=val(s,"page")
+    if page=="player" || page=="about" || page=="queue" && yes(s,"track") { return "" }
+    let rail=w>=600 && h+std.num.min(n(s,"insets"),256u64)>=300
+    let pane=if rail { w-88 } else { w }
+    let space=lowered(h,56)
+    let device=page=="likes" && yes(s,"saved")
+    let tabs=!rail && (page=="home" || !yes(s,"typing") && space>=if device { 300u64 } else { 144u64 })
+    let need=if device { 220u64 }
+        else if page=="testing" || page=="updates" { 254u64 }
+        else if page=="equalizer" { if pane>=488 { 214u64 } else { 342u64 } }
+        else { 80u64 }
+    let base=if tabs { 148u64 } else { 84u64 }
+    let out=if rail { "r" } else if tabs { "t" } else { "" }
+    if page!="home" && yes(s,"track") && space>=base+need { out.push("m") }
+    out
+}
+test "rail and compact page bar follow the RS reference breakpoints" {
+    let base="op\trsChrome\ntrack\t1\n"
+    let rail="$base\nwidth\t720\nheight\t316\n"
+    assert dispatch("$rail\npage\thome")=="r"
+    assert dispatch("$rail\npage\tlikes\nsaved\t1")=="r"
+    assert dispatch("$rail\npage\ttesting")=="r"
+    assert dispatch("$rail\npage\tsettings")=="rm"
+    assert dispatch("$rail\npage\tequalizer")=="r"
+    assert dispatch("$rail\npage\tqueue")==""
+    assert dispatch("$rail\npage\tabout")==""
+    assert dispatch("$base\nwidth\t390\nheight\t818\npage\tabout")==""
+    let compact="$base\nwidth\t390\npage\tlikes\nsaved\t1\n"
+    assert dispatch("$compact\nheight\t355")==""
+    assert dispatch("$compact\nheight\t356")=="t"
+    assert dispatch("$compact\nheight\t423")=="t"
+    assert dispatch("$compact\nheight\t424")=="tm"
+    assert dispatch("$compact\nheight\t424\ntyping\t1")=="m"
+    assert dispatch("$base\nwidth\t390\nheight\t818\npage\tupdates")=="tm"
+    assert dispatch("$base\nwidth\t800\nheight\t456\npage\tequalizer")=="rm"
+    assert dispatch("$base\nwidth\t600\nheight\t276\ninsets\t24\npage\thome")=="r"
 }

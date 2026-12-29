@@ -229,3 +229,43 @@ test "download queue spares the remaining files after five failures" {
     assert dispatch("$q\nleft\t0")=="5\tcontinue"
     assert dispatch("op\tsaveAdvance\nleft\t12")=="1\tcontinue"
 }
+
+// The settings sheet and the queue draft use the same four quality tiers.
+// A saved preference is independent of the current playback quality.
+fn saveOptions(s:Map<str,str>) -> str {
+    let labels=["Без потерь","Высокое","Оптимальное","Экономичное"]
+    let details=["FLAC или лучший MP3","MP3 до 320 кбит/с","MP3 до 192 кбит/с","Минимальный битрейт"]
+    let names=["lossless","high","normal","low"]
+    let sizes=saveProfiles(s).lines()
+    let out=""
+    let prefs=yes(s,"prefs")
+    if !prefs && sizes.len()!=4 { return "" }
+    let subtitle=if prefs { "Для новых лайков и ручных загрузок. На воспроизведение не влияет" }
+        else { let count=songCount(n(s,"count"))
+            "$count · примерный размер" }
+    let action=if prefs { "Сохранить" } else { "Скачать" }
+    out.push("Качество загрузок\t$subtitle\t$action\n")
+    for i in 0..4 {
+        let q=names[i]
+        let label=labels[i]
+        let hint=details[i]
+        let info=if prefs { "\t0" } else {
+            let fields=sizes[i].split("\t")
+            if fields.len()!=4 { return "" }
+            let size=fields[2]
+            let bytes=fields[3]
+            "≈ $size\t$bytes"
+        }
+        out.push("$q\t$label\t$hint\t$info\n")
+    }
+    out
+}
+test "save prefs use the same tier order without sizes or implicit downloads" {
+    let settings=dispatch("op\tsaveOptions\nprefs\t1")
+    assert settings.contains("\tСохранить\nlossless\tБез потерь\tFLAC или лучший MP3\t\t0\n")
+    assert !settings.contains("≈")
+    let track=dispatch("op\tsaveOptions\nseconds\t177\ncount\t1")
+    assert track.contains("1 трек · примерный размер\tСкачать")
+    assert track.contains("normal\tОптимальное\tMP3 до 192 кбит/с\t≈ 4 МБ\t4248000")
+    assert dispatch("op\tsaveOptions\ncount\t1")==""
+}

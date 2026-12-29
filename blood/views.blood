@@ -23,18 +23,7 @@ fn home(s:Map<str,str>) -> str {
         else if n(s,"count")>0 { "Из моей музыки" } else { "Выбрать музыку" }
     let status = if yes(s,"playing") { "pause" } else { "play" }
     if appearance(s)!="blood" {
-        ui="rsHome\t$detail\n"
-        if yes(s,"signed") && !yes(s,"offline") {
-            ui.push(item("tuner","Настроить Мою волну","Настроение и рекомендации","settings"))
-            ui.push(item("radio","Новая волна","Начать заново","burst"))
-            ui.push(item("stationDashboard","Все волны","Под настроение и занятие","wave"))
-            ui.push(item("discover","Открыть музыку","Чарт, подборки и новые плейлисты","music"))
-        } else {
-            if !yes(s,"signed") { ui.push(accountRow(s)) }
-            ui.push(item("import","Музыка с устройства","Файлы, папки и медиатека","folder"))
-        }
-        if n(s,"visible")>0 { ui.push("historyTitle\ntracks\trecent\n") }
-        return ui
+        return "rsHome\t$detail\n"
     }
     ui.push("wave\t$detail\t$status\n")
     ui.push("modes\n")
@@ -48,6 +37,14 @@ fn home(s:Map<str,str>) -> str {
     }
     ui
 }
+fn libraryMore(s:Map<str,str>) -> str {
+    let choices="transfers\tЗагрузки\nlocal\tНа устройстве\n"
+    if yes(s,"signed") && !yes(s,"offline") {
+        choices.push("history\tИстория прослушивания\npins\tЗакреплённое\nlikedWaves\tМои волны\n")
+        choices.push("favoriteLists\tИзбранные плейлисты\nfavoriteArtists\tЛюбимые исполнители\nshelf\tМоя полка\nsyncLikes\tОбновить лайки\n")
+    }
+    choices
+}
 fn collection(s:Map<str,str>) -> str {
     let ui=head("Коллекция","profile","search")
     let liked=n(s,"liked")
@@ -59,16 +56,11 @@ fn collection(s:Map<str,str>) -> str {
         if yes(s,"signed") && !yes(s,"offline") {
             if n(s,"visible")>0 { ui.push("tracks\tpreview\n") }
             ui.push("rsFavorites\tfavoriteArtists\tЛюбимые исполнители\n")
-            ui.push(group("Разделы коллекции"))
-            ui.push("pair\tplaylists\tПлейлисты\tqueue\tfavoriteAlbums\tАльбомы\talbum\n")
+            ui.push("rsSections\tРазделы коллекции\n")
+            ui.push("pair\tplaylists\tПлейлисты\tplaylist\tfavoriteAlbums\tАльбомы\talbum\n")
             ui.push("pair\tclips\tКлипы\tclip\tbookshelf\tКниги\tbook\n")
             ui.push("pair\tshows\tПодкасты\tpodcast\tkids\tДетям\tkids\n")
             ui.push("rsLink\tblocked\tВаши дизлайки\n")
-            ui.push("rsLink\thistory\tИстория прослушивания\n")
-            ui.push("pair\tpins\tЗакреплённое\tpin\tlikedWaves\tМои волны\twave\n")
-            ui.push("pair\tfavoriteLists\tИзбранные плейлисты\tliked\tshelf\tМоя полка\tbook\n")
-            ui.push("pair\ttransfers\tЗагрузки\tdownload\tlocal\tНа устройстве\tfolder\n")
-            ui.push(item("syncLikes",if yes(s,"syncing") { "Обновляем лайки…" } else { "Обновить лайки" },"","refresh"))
             return ui
         }
     } else { ui.push("collection\t$liked\n") }
@@ -97,7 +89,10 @@ test "collection keeps local actions without dead cloud panels offline" {
     let offline=dispatch("$view\noffline\t1\n")
     assert offline.contains("transfers") && offline.contains("historyTitle") && offline.contains("toggle:offline") && !offline.contains("pins")
     let live=dispatch(view)
-    assert live.contains("pair\tplaylists") && live.contains("favoriteArtists") && live.contains("likedWaves")
+    assert live.contains("pair\tplaylists") && live.contains("favoriteArtists")
+    assert live.ends_with("rsLink\tblocked\tВаши дизлайки\n")
+    assert dispatch("op\tlibraryMore\nsigned\t1").contains("likedWaves\tМои волны")
+    assert !dispatch("op\tlibraryMore\nsigned\t1\noffline\t1").contains("likedWaves")
 }
 fn library(s:Map<str,str>, title:str, source:str) -> str {
     let label=val(s,"recordLabel")
@@ -105,9 +100,17 @@ fn library(s:Map<str,str>, title:str, source:str) -> str {
     if source == "local" { ui.push(item("import","Добавить музыку","Файлы, папки и медиатека","plus")) }
     if source == "listing" {
         ui.push("listTools\n")
+        if yes(s,"recordAbout") { return ui }
     }
     if source == "likes" {
         ui.push("filters\t$source\n")
+        // Keep the search surface mounted for no matches and for an empty
+        // directory. The Android list adapter changes below it in place.
+        if yes(s,"savedOnly") && val(s,"theme")!="blood" {
+            ui.push(listHeader(s))
+            ui.push("tracks\t$source\n")
+            return ui
+        }
         if yes(s,"signed") && !yes(s,"savedOnly") && !yes(s,"offline") {
             if n(s,"visible")==0 && !yes(s,"listQuery") {
                 if yes(s,"syncing") { ui.push(text("Загружаем твою коллекцию…"))
@@ -129,12 +132,27 @@ fn library(s:Map<str,str>, title:str, source:str) -> str {
     }
     ui
 }
+fn queuePage(s:Map<str,str>) -> str {
+    if !yes(s,"active") || val(s,"theme")=="blood" { return library(s,"Очередь","queue") }
+    let source=val(s,"originName")
+    let name=if source=="" { "Сейчас играет" } else { source }
+    let fmt=if val(s,"theme")=="blood" { val(s,"format") } else { signalCaption(s) }
+    let next=if n(s,"visible")==0 { "В очереди пока нет треков" } else { "Дальше" }
+    "playerHead\t$name\t$fmt\nqueueHead\tСейчас играет\t$next\ntracks\tqueue\n"
+}
+
+test "immersive queue uses the current source, not a second play-all toolbar" {
+    let v=dispatch("op\tui\npage\tqueue\nactive\t1\nvisible\t30\noriginName\tМоя волна")
+    assert v.contains("playerHead\tМоя волна") && v.contains("queueHead\tСейчас играет\tДальше")
+    assert v.contains("tracks\tqueue") && !v.contains("playall")
+    assert dispatch("op\tui\npage\tqueue\nactive\t1\ntheme\tblood").starts_with("head\tОчередь")
+}
 fn player(s:Map<str,str>) -> str {
     let source=val(s,"originName")
     let name=if source=="" { "Сейчас играет" } else { source }
     let title=val(s,"title")
     let artist=val(s,"artist")
-    let fmt=val(s,"format")
+    let fmt=if val(s,"theme")=="blood" { val(s,"format") } else { signalCaption(s) }
     let page="playerHead\t$name\t$fmt\n"
     if val(s,"theme")=="blood" { page.push(playerLayout(s)) } else { page.push(rsPlayer(s)) }
     page.push("trackinfo\t$title\t$artist\n")
@@ -168,7 +186,7 @@ fn settings(s:Map<str,str>) -> str {
     ui.push(item("playback","Воспроизведение","Переходы, скорость и очередь","play"))
     ui.push(item("timer","Таймер сна",val(s,"timerLabel"),"clock"))
     ui.push(group("Рекомендации"))
-    ui.push(opt(s,"family","Скрывать в волне треки Explicit","profile"))
+    ui.push(opt(s,"family","Скрывать контент 18+","profile"))
     if yes(s,"signed") {
         let state=if yes(s,"savingAi") { "Сохраняем в аккаунте…" } else if yes(s,"lessAi") { "Включено для аккаунта" } else { "Выключено для аккаунта" }
         ui.push(item("toggle:lessAi","Меньше ИИ-музыки в волне",state,"wave"))
@@ -217,6 +235,7 @@ fn screen(s:Map<str,str>) -> str {
     }
     match page {
         "home" => home(s),
+        "testing" => alphaInvitation(s),
         "about" => aboutPage(s),
         "appearance" => appearancePage(s),
         "navigation" => navigationSettings(s),
@@ -234,12 +253,13 @@ fn screen(s:Map<str,str>) -> str {
         "likes" => library(s,"Мне нравится","likes"),
         "downloads" => library(s,"Скачанные","downloads"),
         "local" => library(s,"На устройстве","local"),
-        "queue" => library(s,"Очередь","queue"),
+        "queue" => queuePage(s),
         "settings" => settings(s),
         "opt" => optimize(s),
         "profile" => profile(s),
         "updates" => updatePanel(s),
         "releaseSettings" => releaseSettings(s),
+        "releaseMore" => releaseAdvanced(s),
         "player" => player(s),
         "search" => "head\tПоиск\tback\t\nsearch\nsearchTypes\ntracks\tsearch\n",
         _ => home(s),
@@ -253,7 +273,7 @@ fn event(s:Map<str,str>) -> str {
         "about" | "appearance" | "navigation" | "overview" | "concerts" => "open\t$a",
         "dislikedTracks" => "remote\t$a",
         "resetTabs" => "dialog\t$a",
-        "queue" | "player" | "settings" | "profile" | "updates" | "releaseSettings" | "search" | "opt" | "local" | "downloads" => "open\t$a",
+        "queue" | "player" | "settings" | "profile" | "updates" | "releaseSettings" | "releaseMore" | "search" | "opt" | "local" | "downloads" => "open\t$a",
         "back" => "back",
         "import" => "import",
         "scan" => "dialog\tscan",
@@ -270,9 +290,9 @@ fn event(s:Map<str,str>) -> str {
         "shuffle" => "toggle\tshuffle",
         "listFilter" | "clearFilter" | "sort" | "news" => "dialog\t$a",
         "devices" => "remote\tdevices",
-        "playback" | "journal" => "open\t$a",
+        "playback" | "journal" | "testing" => "open\t$a",
         "clearLog" => "dialog\tclearLog",
-        "fadeSwitch" | "artStorage" | "timer" | "tempo" | "fadeTime" | "like" | "menu" | "check" | "manualUpdate" | "install" | "installReady" | "cancelUpdate" => "dialog\t$a",
+        "fadeSwitch" | "artStorage" | "timer" | "tempo" | "fadeTime" | "like" | "menu" | "check" | "manualUpdate" | "manualPatch" | "manualApk" | "install" | "installReady" | "cancelUpdate" => "dialog\t$a",
         _ => {
             if a=="toggle:lessAi" { return "remote\treduceAi" }
             if a.starts_with("toggle:") {
@@ -308,4 +328,25 @@ test "settings shortcuts always point to exactly one available row" {
         assert plan.contains("item\topt\tОптимизация")
         assert !plan.contains("item\ttoggle:motion\t")
     }
+}
+
+fn waveMenu(s:Map<str,str>) -> str {
+    let rows=""
+    if yes(s,"signed") && !yes(s,"offline") {
+        rows.push("tuner\tНастроить Мою волну\nradio\tНовая волна\n")
+        rows.push("stationDashboard\tВсе волны\ndiscover\tОткрыть музыку\n")
+    } else {
+        if !yes(s,"signed") {rows.push("login\tВойти в Яндекс\n")}
+        rows.push("import\tМузыка с устройства\n")
+    }
+    if n(s,"history")>0 { rows.push("recent\tНедавно слушали\n") }
+    rows
+}
+test "one viewport for the wave, all actions still available from its header" {
+    let ui=dispatch("op\tui\npage\thome\nsigned\t1\nvisible\t3")
+    assert ui.lines().len()==1 && ui.starts_with("rsHome")
+    let menu=dispatch("op\twaveMenu\nsigned\t1\nhistory\t3\n")
+    assert menu.contains("stationDashboard") && menu.contains("tuner") && menu.contains("recent")
+    let offline=dispatch("op\twaveMenu\noffline\t1\nsigned\t1")
+    assert offline.contains("import") && !offline.contains("radio") && !offline.contains("login")
 }
