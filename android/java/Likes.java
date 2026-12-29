@@ -19,11 +19,32 @@ final class Likes {
         for(String id:ids)if(Store.numeric(id))joined.add(id);
         return joined.toString();
     }
-    private static List<Track> fetch(List<Track> cached,boolean full)throws Exception{
-        String raw=Net.decode("likes",Net.bytes("likes","",""));
-        LinkedHashSet<String> order=new LinkedHashSet<>();
-        for(String key:raw.split("\n"))if(Store.numeric(key))order.add(key);
-        if(order.isEmpty()&&!raw.isEmpty()||order.size()>150000)throw new IOException();
+    static final class Snapshot {
+        final LinkedHashSet<String> order=new LinkedHashSet<>();
+        final List<Track> tracks=new ArrayList<>();
+        int skipped,missing;
+    }
+    static Snapshot references(byte[] body)throws IOException{
+        Snapshot snapshot=new Snapshot();
+        String raw;
+        try{raw=Net.decode("likes",body);}
+        catch(IOException|RuntimeException invalid){
+            Journal.event("likes_parse_error",body.length);throw invalid;
+        }
+        for(String key:raw.split("\n")){
+            if(Store.numeric(key))snapshot.order.add(key);
+            else if(key.startsWith("@skipped\t")&&snapshot.skipped==0){
+                snapshot.skipped=Integer.parseInt(key.substring(9));
+                if(snapshot.skipped<=0)throw new IOException();
+            }else if(!key.isEmpty())throw new IOException();
+        }
+        if(snapshot.order.isEmpty()&&!raw.isEmpty()||snapshot.order.size()>150000)throw new IOException();
+        Journal.event("likes_snapshot",snapshot.order.size(),new TraceLine().n("bytes",body.length).n("skipped",snapshot.skipped));
+        return snapshot;
+    }
+    private static Snapshot fetch(List<Track> cached,boolean full)throws Exception{
+        Snapshot snapshot=references(Net.bytes("likes","",""));
+        LinkedHashSet<String> order=snapshot.order;
         Map<String,Track> models=new HashMap<>();
         if(!full)for(Track t:cached)if(order.contains(t.id))models.put(t.id,t);
         // Keep individual native messages small even for very large libraries.
@@ -39,16 +60,32 @@ final class Likes {
                 for(Track t:Net.batch("tracks",group,"").tracks)if(order.contains(t.id))models.put(t.id,t);
             }
         }
-        List<Track> result=new ArrayList<>(ids.size());
-        for(String key:ids)if(models.containsKey(key))result.add(models.get(key));
-        if(!order.isEmpty()&&result.isEmpty())throw new IOException();
-        return result;
+        for(String key:ids){
+            Track track=models.get(key);
+            if(track!=null)snapshot.tracks.add(track);
+            else snapshot.missing++;
+        }
+        if(snapshot.skipped+snapshot.missing>0)
+            Journal.event("likes_partial",snapshot.skipped+snapshot.missing,new TraceLine()
+                .n("resolved",snapshot.tracks.size()).n("skipped",snapshot.skipped).n("missing",snapshot.missing));
+        if(!order.isEmpty()&&snapshot.tracks.isEmpty())throw new IOException();
+        return snapshot;
     }
-    private static void commit(List<Track> result,Set<String> before,boolean full,boolean manual){
+    private static void commit(Snapshot snapshot,Set<String> before,boolean full,boolean manual){
+        List<Track> result=snapshot.tracks;
         LinkedHashSet<String> updated=new LinkedHashSet<>();
         for(String key:likes)if(key.startsWith("content:"))updated.add(key);
         LinkedHashSet<String> remote=new LinkedHashSet<>();
-        for(Track t:result)remote.add(t.id);
+        // Keep a cached track if the detail endpoint omitted it. If even one
+        // reference could not be decoded, the snapshot proves additions but
+        // cannot prove removals. Concurrent taps are reconciled below.
+        if(snapshot.missing==0)remote.addAll(snapshot.order);
+        else{
+            HashSet<String> resolved=new HashSet<>();
+            for(Track t:result)resolved.add(t.id);
+            for(String key:snapshot.order)if(resolved.contains(key)||library.lookup(key)!=null)remote.add(key);
+        }
+        if(snapshot.skipped>0)for(String id:before)if(Store.numeric(id))remote.add(id);
         if(before.equals(likes)){
             updated.addAll(remote);
         }else{
@@ -69,10 +106,12 @@ final class Likes {
         }
         String now=String.valueOf(System.currentTimeMillis()/1000);
         put(Store.userKey("checkedLikes"),now);
-        if(full)put(Store.userKey("checkedModels"),now);
+        if(full&&snapshot.missing==0)put(Store.userKey("checkedModels"),now);
         if(Playback.self!=null&&newOrder)Playback.self.publish(false);
         update();
-        if(manual&&listener!=null)hint("Треков в лайках · "+likes.size());
+        if(manual&&listener!=null)hint(snapshot.skipped+snapshot.missing>0
+            ?"Часть треков недоступна. Загружено "+result.size()
+            :"Треков в лайках · "+likes.size());
     }
     static void refresh(boolean manual){
         final int e=Net.epoch;
@@ -91,7 +130,7 @@ final class Likes {
         update();
         Net.async(e,()->{
             try{
-                List<Track> result=fetch(cached,full);
+                Snapshot result=fetch(cached,full);
                 Journal.operation("api_success_ms","likes",(int)Math.min(Integer.MAX_VALUE,SystemClock.elapsedRealtime()-begun));
                 Net.ui.post(()->{
                     if(e!=Net.epoch)return;
@@ -100,7 +139,7 @@ final class Likes {
                     else update();
                 });
             }catch(Exception ex){
-                Journal.operation("api_error","likes",ex instanceof Net.Status?((Net.Status)ex).code:-1);
+                Journal.error("api_error","likes",ex,begun);
                 Net.ui.post(()->{
                     if(e!=Net.epoch)return;
                     active=-1;failedSession=e;retryAt=SystemClock.elapsedRealtime()+60000;

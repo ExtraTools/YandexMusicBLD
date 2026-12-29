@@ -87,6 +87,7 @@ final class Net {
         }
     }
     static String explain(Exception e){
+        if(e instanceof DeviceReply.Refusal)return ((DeviceReply.Refusal)e).hint();
         if(e instanceof Status)return ((Status)e).hint;
         if(e instanceof UnknownHostException || e instanceof ConnectException)return "Нет подключения к сервису";
         if(e instanceof SocketTimeoutException)return "Сервис долго не отвечает";

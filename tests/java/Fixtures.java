@@ -15,6 +15,7 @@ final class Fixtures {
     static volatile int network,streamError,waveError;
     static final java.util.concurrent.atomic.AtomicInteger blockedRequests=new java.util.concurrent.atomic.AtomicInteger();
     static volatile boolean retryBlock,holdLogin,likesError;
+    static volatile String customLikes="";
     private static volatile byte[] media;
     static final java.util.concurrent.atomic.AtomicInteger artReads=new java.util.concurrent.atomic.AtomicInteger();
     static final String user="1010101030";
@@ -55,6 +56,7 @@ final class Fixtures {
             else throw new Net.Status(503);
         }else if(path.equals(base+"/likes/tracks")){
             if(likesError)throw new Net.Status(503);
+            if(!customLikes.isEmpty())return customLikes;
             JSONArray liked=new JSONArray();
             for(int i:new int[]{4,1,6,3,5,2})liked.put(new JSONObject().put("id",i));
             obj.put("library",new JSONObject().put("tracks",liked));

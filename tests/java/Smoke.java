@@ -444,7 +444,7 @@ public final class Smoke extends Instrumentation {
         });
         note("downloaded-tab");
     }
-    private boolean quick,fixture,searchOnly,visual,panels,remote,logs;
+    private boolean quick,fixture,searchOnly,visual,panels,remote,logs,libraryCheck;
     private static final class Observer implements Application.ActivityLifecycleCallbacks {
         volatile Main last;
         public void onActivityResumed(Activity a){if(a instanceof Main)last=(Main)a;}
@@ -653,6 +653,57 @@ public final class Smoke extends Instrumentation {
         });
         ui(()->main.onBackPressed());
     }
+    private void accountRegression()throws Exception{
+        // Exercise the real Java -> JNI -> Blood path around the 32 KiB boundary.
+        // Payload lengths, not account values, are taken from the bug report.
+        StringBuilder body=new StringBuilder("{\"result\":{\"library\":{\"tracks\":[");
+        for(int i=0;i<409;i++){
+            if(i!=0)body.append(',');
+            body.append("{\"id\":\"").append(i==107?"i-unavailable":i==207?"1234:56":Integer.toString(10000000+i))
+                .append("\",\"albumId\":\"12345678\",\"timestamp\":\"2026-01-30T12:23:46+00:00\"}");
+        }
+        body.append("]}}}");
+        expect(body.length()<32895,"response size");
+        while(body.length()<32895)body.append(' ');
+        for(int len:new int[]{32895,32896}){
+            Likes.Snapshot ref=Likes.references(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            expect(ref.order.size()==408&&ref.skipped==1&&ref.order.contains("1234")&&ref.order.contains("10000408"),"partial snapshot");
+            String[] groups=call("likesBatches","order",String.join(",",ref.order),"known","").split("\n");
+            expect(groups.length==5&&groups[4].split(",").length==8,"like batches");
+            for(String ids:groups)expect(call("request","kind","tracks","id",ids).startsWith("POST\t/tracks\ttrack-ids\t"),"tracks plan");
+            note("references-"+len);body.append(' ');
+        }
+        String before=String.join(",",likes);
+        expect(before.equals("4,1,6,3,5,2"),"initial likes order");
+        Fixtures.customLikes="{\"result\":{\"library\":{\"tracks\":[{\"id\":\"1:33\"},{\"track\":{\"id\":4}},null,{\"id\":\"i-file\"},2]}}}";
+        int requests=Collections.frequency(Fixtures.events,"/tracks");
+        ui(main::syncLikes);
+        await("likes-keep-cache",()->!Likes.updating()&&String.join(",",likes).equals("1,4,2,6,3,5"));
+        expect(Collections.frequency(Fixtures.events,"/tracks")==requests,"cached models reused");
+        Fixtures.customLikes="{\"result\":{\"library\":{\"tracks\":[{}]}}}";
+        ui(main::syncLikes);
+        await("likes-invalid-keeps-cache",()->!Likes.updating()&&likes.size()==6&&library.lookup("3")!=null);
+        Fixtures.customLikes="";
+        ui(main::syncLikes);
+        await("likes-retry-complete",()->!Likes.updating()&&before.equals(String.join(",",likes)));
+        DeviceReply.validate(new org.json.JSONObject("{\"devices\":[],\"error\":{}}"),DeviceReply.STATE);
+        DeviceReply.validate(new org.json.JSONObject("{\"player_state\":{},\"error\":{\"code\":\"OK\",\"message\":\"\"}}"),DeviceReply.STATE);
+        DeviceReply.validate(new org.json.JSONObject("{\"devices\":[],\"error\":false}"),DeviceReply.STATE);
+        for(String bad:new String[]{"{\"error\":{}}","{\"devices\":[],\"error\":{\"code\":7}}","{\"devices\":[],\"error\":{\"message\":\"x\"}}","{\"error\":\"x\"}","{}"}){
+            try{DeviceReply.validate(new org.json.JSONObject(bad),DeviceReply.STATE);throw new AssertionError("expected rejection");}
+            catch(DeviceReply.Refusal ok){expect(ok.code!=0,"non-success status");}
+        }
+        try{DeviceReply.validate(new org.json.JSONObject("{\"error\":{}}"),DeviceReply.COMMAND);throw new AssertionError("ambiguous response");}
+        catch(DeviceReply.Refusal ok){}
+        note("device-reply-contract");
+        String handset="0123456789abcdef0123456789abcdef";
+        String hello=call("device","action","hello","observer",1,"own",handset,"version",Updates.name());
+        org.json.JSONObject state=new org.json.JSONObject(hello).getJSONObject("update_full_state");
+        org.json.JSONObject device=state.getJSONObject("device");
+        expect(!state.getBoolean("is_currently_active")&&device.getBoolean("is_shadow")&&device.getJSONObject("info").getString("device_id").equals(handset),"passive session identity");
+        expect(!device.getJSONObject("capabilities").getBoolean("can_be_remote_controller")&&device.getJSONObject("volume_info").getDouble("volume")==0,"read-only session");
+        note("device-read-only");
+    }
     private void cloud()throws Exception{
         expect(main.checkSelfPermission("android.permission.INTERNET")!=0,"fixture must not have Internet access");
         expect(News.allowed("<p>Волна <b>тут</b></p>"),"news formatting");
@@ -679,6 +730,7 @@ public final class Smoke extends Instrumentation {
         ui(()->expect(library.lookup("2")!=null&&library.deviceCount()==0,"remote lookup"));
         expect(library.lookup("3").explicit&&!library.lookup("3").title.contains("🅴"),"mapped warning");
         note("indexed-library");
+        if(libraryCheck){accountRegression();return;}
         if(searchOnly){
             ui(()->main.switchTab("likes"));
             likesScreen();
@@ -1322,7 +1374,8 @@ public final class Smoke extends Instrumentation {
         runId=b==null?"":b.getString("runId","");
         panels="panels".equals(mode);visual="visual".equals(mode);
         logs="logs".equals(mode);
-        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
+        libraryCheck="library".equals(mode);
+        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
         start();
     }
     @Override public void onStart(){

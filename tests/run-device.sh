@@ -20,7 +20,7 @@ case "$suite" in
     panels) shots=(imported timer speed fade-time download-quality);;
     cloud) shots=(cloud-likes save-sheet cloud-artist cloud-album track-menu cloud-player cloud-signal cloud-details cloud-collection cloud-home cloud-nav cloud-overview cloud-search);;
     fade) shots=(playback);;
-    remote) shots=();;
+    remote|library) shots=();;
     logs) shots=(journal journal-issues);;
     search) shots=(cloud-likes cloud-search);;
     *) echo "Unknown suite" >&2; exit 2;;

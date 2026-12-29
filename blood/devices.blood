@@ -117,7 +117,10 @@ fn devicePlan(s:Map<str,str>) -> str {
         if op=="resume" { return remoteQueue(state) ?? "" }
         return deviceRows(state,me) ?? ""
     }
-    let id=if yes(s,"player") { me.clone() } else { "$me-ctl" }
+    // A snapshot is read-only. Request control only when the user has
+    // actually selected a playback destination.
+    let passive=op=="hello" && yes(s,"observer")
+    let id=if passive || yes(s,"player") { me.clone() } else { "$me-ctl" }
     let ts=if op=="hello" { 0 } else { n(s,"time") }
     let version="{\"device_id\":\"$id\",\"version\":$ts,\"timestamp_ms\":$ts}"
     let rid=if op=="hello" { id.clone() } else { "$id-$ts" }
@@ -158,12 +161,29 @@ fn devicePlan(s:Map<str,str>) -> str {
     let playlist="{\"current_playable_index\":$index$shuffle,\"entity_id\":\"$entity\",\"entity_type\":\"$kind\",\"options\":{\"repeat_mode\":\"$repeat\"},\"playable_list\":[$songs],\"entity_context\":\"BASED_ON_ENTITY_BY_DEFAULT\",\"version\":$version,\"from_optional\":\"$from\"}"
     let state="{\"player_queue\":$playlist,\"status\":$status}"
     if active { return "{$envelope,\"update_player_state\":{\"player_state\":$state}}" }
-    let canPlay=if yes(s,"player") { "true" } else { "false" }
-    let shadow=if yes(s,"player") { "false" } else { "true" }
-    let caps="{\"can_be_player\":$canPlay,\"can_be_remote_controller\":true,\"volume_granularity\":0}"
-    let info="{\"device_id\":\"$id\",\"type\":\"ANDROID\",\"title\":\"YandexMusicBLD\",\"app_name\":\"YandexMusicBLD\",\"app_version\":\"0.1.0\"}"
-    let device="{\"info\":$info,\"capabilities\":$caps,\"volume_info\":{\"volume\":1,\"version\":$version},\"is_shadow\":$shadow}"
+    let player=yes(s,"player") && !passive
+    let canPlay=if player { "true" } else { "false" }
+    let shadow=if player { "false" } else { "true" }
+    let control=if passive || player { "false" } else { "true" }
+    let volume=if player { "1" } else { "0" }
+    let steps=if player { "100" } else { "0" }
+    let app=val(s,"version")
+    let appVersion=if validKey(app.replace(".","-")) { app.clone() } else { "0.1.0" }
+    let caps="{\"can_be_player\":$canPlay,\"can_be_remote_controller\":$control,\"volume_granularity\":$steps}"
+    let info="{\"device_id\":\"$id\",\"type\":\"ANDROID\",\"title\":\"Музыка\",\"app_name\":\"YandexMusicBLD\",\"app_version\":\"$appVersion\"}"
+    let device="{\"info\":$info,\"capabilities\":$caps,\"volume_info\":{\"volume\":$volume,\"version\":$version},\"is_shadow\":$shadow}"
     "{$envelope,\"update_full_state\":{\"player_state\":$state,\"device\":$device,\"is_currently_active\":false}}"
+}
+test "device list and resume read a passive snapshot without taking over audio" {
+    let msg="op\tdevice\naction\thello\nown\tabc\nversion\t0.1.0\n"
+    let passive=dispatch("${msg}observer\t1\n")
+    assert passive.contains("\"device_id\":\"abc\"") && !passive.contains("-ctl")
+    assert passive.contains("\"can_be_remote_controller\":false") && passive.contains("\"can_be_player\":false")
+    assert passive.contains("\"volume\":0") && passive.contains("\"is_shadow\":true")
+    assert passive.contains("\"is_currently_active\":false") && passive.contains("\"player_action_timestamp_ms\":0")
+    let control=dispatch("${msg}observer\t0\n")
+    assert control.contains("\"device_id\":\"abc-ctl\"") && control.contains("\"can_be_remote_controller\":true")
+    assert control.contains("\"volume\":0")
 }
 test "device handoff only connects to trusted endpoints" {
     assert deviceServer("ynison.music.yandex.ru")

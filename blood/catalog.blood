@@ -30,6 +30,44 @@ fn numberId(id:str) -> bool {
     }
     true
 }
+// Track and album IDs can arrive together in an imported favourite. A
+// reference to an upload, a missing song or an unknown variant must never
+// turn into a catalogue request, or hide the other tracks in the response.
+fn likeKey(s:str) -> str {
+    let v=s.trim()
+    if numberId(v) { return v.clone() }
+    let parts=v.split(":")
+    if parts.len()==2 && numberId(parts[0]) && numberId(parts[1]) { return parts[0].clone() }
+    ""
+}
+fn likedReference(row:std.json.Cursor) -> str {
+    let direct=likeKey(stringField(row,"id"))
+    if !direct.is_empty() { return direct }
+    let track=row.field("track") ?? row
+    let nested=likeKey(stringField(track,"id"))
+    if !nested.is_empty() { return nested }
+    for key in ["trackId","track_id"] {
+        let value=likeKey(stringField(row,key))
+        if !value.is_empty() { return value }
+    }
+    likeKey(row.as_str() ?? num(row.as_u64() ?? { return "" }))
+}
+fn likeRows(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let collection=v.field("library") ?? v
+    let rows=collection.field("tracks")?
+    let ids=""
+    let ignored:u64=0
+    loop {
+        let .Some(row)=rows.next_elem()? else { break }
+        let key=likedReference(row)
+        if key.is_empty() { ignored+=1 }
+        else { ids.push("$key\n") }
+    }
+    if ignored==0 { return ids }
+    if ids.is_empty() { return "!malformed" }
+    ids.push("@skipped\t$ignored\n")
+    ids
+}
 fn averageColor(track:std.json.Cursor) -> str fails { std.json.Bad } {
     let v=stringField(track.field("derivedColors")?,"average")
     if v.len()!=6 && v.len()!=7 { return "" }
@@ -96,6 +134,7 @@ fn readCatalog(kind:str, data:[u8]) -> str fails { std.json.Bad } {
     let v = top.field("result") ?? top
     let result = ""
     match kind {
+        "likes"=>{ return likeRows(v)? },
         "artistSummary"=>{ return artistIdentity(v) },
         "artistRelease"=>{ return releaseCard(v) },
         "artistPopular" | "artistStudio" | "artistMixes" | "artistComps" | "artistSimilar"=>{ return blockCards(v) },
@@ -176,7 +215,6 @@ fn readCatalog(kind:str, data:[u8]) -> str fails { std.json.Bad } {
         "tracksPage" => { let tracks=v.field("tracks") ?? { return "" }
             tracks.field("results") ?? { return "" } },
         "wave" => v.field("sequence")?,
-        "likes" => v.field("library")?.field("tracks")?,
         "playlist" | "sharedList" | "uuidList" => v.field("tracks")?,
         "artist" => v.field("tracks")?,
         "similar" => v.field("similarTracks")?,
@@ -204,10 +242,6 @@ fn readCatalog(kind:str, data:[u8]) -> str fails { std.json.Bad } {
                 }
                 result.push("\n")
             }
-        } else if kind == "likes" {
-            let id = stringField(r,"id")
-            if !numberId(id) { return "!malformed" }
-            result.push("$id\n")
         } else {
             let track = r.field("track") ?? r
             let model = line(track)
@@ -248,11 +282,33 @@ test "accept both wrapped and plain batches" {
     assert decode("wave",raw)? == "@session\tnew-session\n21\tПолночь\tX\t\t0\t\t11\t7\n"
 }
 
-test "never replace the offline collection with a partial ID response" {
-    let bad=r#"{"result":{"library":{"tracks":[{"id":"123"},{}]}}}"#
+test "invalid likes are reported separately from an empty collection" {
+    let partial=r#"{"result":{"library":{"tracks":[{"id":"123"},{}]}}}"#
+    let bad=r#"{"result":{"library":{"tracks":[null,{"id":"i-bad"}]}}}"#
     let empty=r#"{"result":{"library":{"tracks":[]}}}"#
+    assert decode("likes",partial)?=="123\n@skipped\t1\n"
     assert decode("likes",bad)?=="!malformed"
     assert decode("likes",empty)?==""
+    assert dispatch("op\tdecode\nkind\tlikes\njson\t{}")=="!malformed"
+}
+test "normalise single, compound and nested music library keys without accepting arbitrary values" {
+    let rows=r#"{"result":{"library":{"tracks":[{"id":123},{"id":"125:23"},{"trackId":"725"},{"track_id":151},{"track":{"id":"15:11"}},null,181,"244","123:22:90",{"id":"123,7"},{"id":"x-4"},{"id":-3},{"id":"1:../../2"},{"id":"9"}]}}}"#
+    assert decode("likes",rows)?=="123\n125\n725\n151\n15\n181\n244\n9\n@skipped\t6\n"
+    assert decode("likes",r#"{"tracks":[{"id":"23"}]}"#)?=="23\n"
+}
+test "a mixed response over 32 KiB keeps both sides of an unavailable entry" {
+    let json="{\"result\":{\"library\":{\"tracks\":["
+    for i in 0..440 {
+        if i>0 { json.push(",") }
+        let key=if i==101 { "i-imported" } else { num(100000000+i) }
+        json.push("{\"id\":\"$key\",\"albumId\":\"12345678\",\"timestamp\":\"2026-01-30T12:23:46+00:00\"}")
+    }
+    json.push("]}}}")
+    assert json.len()>32768
+    let keys=decode("likes",json)?
+    assert keys.starts_with("100000000\n100000001\n")
+    assert keys.contains("100000100\n100000102\n")
+    assert keys.ends_with("100000439\n@skipped\t1\n")
 }
 test "audio options accept the alternate bitrate field and require full tracks" {
     let raw=r#"{"result":{"downloadInfo":{"codec":"mp3","bitrate":320000,"urls":["https://audio.invalid/f"]}}}"#

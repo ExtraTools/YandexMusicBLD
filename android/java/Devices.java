@@ -54,24 +54,30 @@ final class Devices {
             Net.guard();
             if(!connectBlocking(12,TimeUnit.SECONDS))throw new SocketTimeoutException();
         }
-        String receive()throws Exception{
+        String receive(int stage)throws Exception{
             String raw=data.poll(12,TimeUnit.SECONDS);
             if(raw==null)throw new SocketTimeoutException();
             if(raw.isEmpty()||raw.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>CAP)throw new IOException();
             JSONObject body=new JSONObject(raw);
-            if(body.has("error")&&!body.isNull("error"))throw new IOException();
+            try{DeviceReply.validate(body,stage);}
+            catch(DeviceReply.Refusal refusal){
+                Journal.event("device_reply_error",refusal.code,new TraceLine().n("stage",stage)
+                    .n("state",body.has("player_state")?1:0).n("devices",body.has("devices")?1:0));
+                throw refusal;
+            }
             return raw;
         }
     }
     interface Link<T>{T run(Socket link,String raw)throws Exception;}
-    private <T> T connect(Link<T> body)throws Exception{
+    private <T> T connect(boolean control,Link<T> body)throws Exception{
         Net.guard();
         String access=Net.access();
         JSONObject meta=new JSONObject().put("app_name","YandexMusicBLD").put("type",2);
-        JSONObject protocol=new JSONObject().put("Ynison-Device-Id",own+"-ctl").put("Ynison-Device-Info",meta.toString());
+        String endpoint=control?own+"-ctl":own;
+        JSONObject protocol=new JSONObject().put("Ynison-Device-Id",endpoint).put("Ynison-Device-Info",meta.toString());
         Socket first=new Socket(DIRECTORY,access,protocol);
         JSONObject reply;
-        try{first.begin();reply=new JSONObject(first.receive());}finally{first.close();}
+        try{first.begin();reply=new JSONObject(first.receive(DeviceReply.DIRECTORY));}finally{first.close();}
         String server=reply.getString("host");
         if(server.indexOf('\n')>=0||server.indexOf('\r')>=0||server.indexOf('\t')>=0||
                 !call("device","action","server","host",server).equals("ok"))throw new IOException();
@@ -84,8 +90,8 @@ final class Devices {
         Socket next=new Socket(address,access,protocol);
         try{
             next.begin();Net.guard();
-            next.send(call("device","action","hello","own",own));
-            String state=next.receive();Net.guard();
+            next.send(call("device","action","hello","own",own,"observer",control?0:1,"version",Updates.name()));
+            String state=next.receive(DeviceReply.STATE);Net.guard();
             return body.run(next,state);
         }finally{next.close();}
     }
@@ -146,7 +152,7 @@ final class Devices {
     }
     private void remote(){
         int rev=++ticket;host.toast("Ищем устройства…");
-        host.fetch("devices","",()->connect((socket,raw)->parse(raw)),state->{
+        host.fetch("devices","",()->connect(false,(socket,raw)->parse(raw)),state->{
             if(rev!=ticket||!host.active)return;
             if(state.options.isEmpty()){host.toast("Открой Яндекс Музыку на другом устройстве");return;}
             String[] values=state.options.values().toArray(new String[0]);
@@ -193,14 +199,14 @@ final class Devices {
         int rev=++ticket;Track chosen=current();long stamp=System.currentTimeMillis();
         if(chosen!=null&&chosen.local()){host.toast("Файлы с телефона доступны только на нём");return;}
         String message=queueMessage(stamp);
-        host.fetch("handoff","",()->connect((socket,raw)->{
+        host.fetch("handoff","",()->connect(true,(socket,raw)->{
             State s=parse(raw);if(!s.options.containsKey(key))throw new IOException();
             if(!message.isEmpty()&&(s.active.isEmpty()||s.active.equals(own))){
-                Net.guard();socket.send(message);socket.receive();
+                Net.guard();socket.send(message);socket.receive(DeviceReply.COMMAND);
             }
             String cmd=call("device","action","move","own",own,"target",key,"time",stamp+1);
             if(cmd.isEmpty())throw new IOException();
-            Net.guard();socket.send(cmd);socket.receive();return s.options.get(key);
+            Net.guard();socket.send(cmd);socket.receive(DeviceReply.COMMAND);return s.options.get(key);
         }),name->{
             if(rev!=ticket)return;
             if(Playback.playing()&&current()==chosen)Playback.self.pause();
@@ -217,7 +223,7 @@ final class Devices {
         host.toast("Запрашиваем очередь…");
         int rev=++ticket;
         host.fetch("resume","",()->{
-            String raw=connect((socket,json)->call("device","action","resume","own",own,"json",json));
+            String raw=connect(false,(socket,json)->call("device","action","resume","own",own,"json",json));
             String[] f=raw.split("\t",-1);
             if(f.length!=6&&f.length!=7)return null;
             String[] ids=f[5].split(",");
