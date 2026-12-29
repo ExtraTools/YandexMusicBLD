@@ -1,0 +1,74 @@
+namespace bld
+
+// Timestamps may use tenths, hundredths or thousandths of a second.
+fn timecode(tag:str) -> Option<u64> {
+    let chunks = tag.split(":")
+    if chunks.len() != 2 || !numberId(chunks[0]) { return .None }
+    let mins = std.num.parse_u64(chunks[0]) ?? { return .None }
+    let units = chunks[1].split(".")
+    if units.len() > 2 || !numberId(units[0]) { return .None }
+    let seconds = std.num.parse_u64(units[0]) ?? { return .None }
+    if mins > 10000 || seconds >= 60 { return .None }
+    let fraction = if units.len() == 2 { units[1].clone() } else { "0" }
+    if !numberId(fraction) || fraction.len() > 3 { return .None }
+    let x = std.num.parse_u64(fraction) ?? { return .None }
+    let mult = if fraction.len() == 1 { 100 } else if fraction.len() == 2 { 10 } else { 1 }
+    .Some(mins*60000 + seconds*1000 + x*mult)
+}
+
+fn timedText(source:str) -> str {
+    let rows = ""
+    if source.len() > 524288 { return rows }
+    for raw in source.lines() {
+        let line = raw.trim().clone()
+        if !line.starts_with("[") { continue }
+        let times = Vec.new<u64>()
+        let pos = 0
+        while pos < line.len() && line.byte(pos) == 91 && times.len() < 12 {
+            let close = line.find_from("]",pos+1) ?? { break }
+            let .Some(ms) = timecode(line[pos+1..close]) else { break }
+            times.push(ms)
+            pos = close+1
+        }
+        let words = safe(line[pos..].clone()).trim()
+        if !words.is_empty() && words.len() < 4096 {
+            for stamp in times { rows.push("$stamp\t$words\n") }
+        }
+        if rows.len() > 1048576 { break }
+    }
+    rows
+}
+test "lyrics can have multiple stamps" {
+    let words = dispatch("op\tlrc\n[ti:Title]\n[00:00.1]Один\n[01:02.03][02:34.456]Припев\n[bad]\n[00:40]\n")
+    assert words == "100\tОдин\n62030\tПрипев\n154456\tПрипев\n"
+}
+test "ignore broken timestamps and metadata" {
+    assert timecode("10000:59").is_some()
+    assert timecode("9:66.22").is_none()
+    assert timecode("01:02.0003").is_none()
+    assert timedText("Нет меток\n[音] текст") == ""
+}
+
+
+// Schedule the next change, rather than waking the activity five times a
+// second for lyrics. Play, pause, seek and window focus trigger re-evaluation.
+fn lyricDelay(s:Map<str,str>) -> str {
+    if !yes(s,"playing") || !yes(s,"current") || yes(s,"buffering") { return "" }
+    let next=n(s,"next")
+    let at=n(s,"position")
+    if next==0 { return "" }
+    let speed=std.num.clamp(n(s,"speed"),50,200)
+    let delay=if next>at { (next-at)*100/speed+12 } else { 40u64 }
+    let min=if yes(s,"eco") { 155u64 } else { 40u64 }
+    num(std.num.clamp(delay,min,6000))
+}
+test "lyrics use the next timestamp, pauses have no scheduled wakeup" {
+    let line="op\tlyricDelay\ncurrent\t1\nposition\t9000\nnext\t13000\n"
+    assert dispatch(line)==""
+    assert dispatch("$line\nplaying\t1\nspeed\t100")=="4012"
+    assert dispatch("$line\nplaying\t1\nspeed\t200")=="2012"
+    assert dispatch("$line\nplaying\t1\nspeed\t50")=="6000"
+    assert dispatch("$line\nplaying\t1\nspeed\t100\nbuffering\t1")==""
+    assert dispatch("$line\nplaying\t1\ncurrent\t0")==""
+    assert dispatch("$line\nplaying\t1\nnext\t0")==""
+}

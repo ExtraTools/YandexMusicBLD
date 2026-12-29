@@ -1,0 +1,194 @@
+namespace bld
+
+// Privacy boundary. Only short application verbs, never free-form messages,
+// identifiers, queries, file names or error bodies, may enter a log.
+fn opCode(raw:str) -> str {
+    if raw.starts_with("https:") || raw.starts_with("content:") || raw.starts_with("file:") || raw.starts_with("http:") { return "other" }
+    let name=raw.split(":")[0]
+    if name.is_empty() || name.len()>28 { return "other" }
+    for i in 0..name.len() {
+        let c=name.byte(i)
+        if !(c>=97 && c<=122) && !(c>=65 && c<=90) { return "other" }
+    }
+    name.clone()
+}
+fn journalPage(s:Map<str,str>) -> str {
+    if val(s,"theme")!="blood" {
+        let page=head("Журнал событий","back","")
+        page.push("rsJournal\n")
+        return page
+    }
+    let ui=head("Журнал событий","back","")
+    ui.push(opt(s,"diagnostics","Журнал работы","queue"))
+    ui.push(text("До 100 МБ на устройстве. Сохраняются действия в приложении, время отклика, работа плеера, сети и загрузок. Логины, пароли, поисковые запросы и названия треков в журнал не попадают."))
+    ui.push(item("export","Сохранить журнал","Текстовый файл · без автоотправки","download"))
+    ui.push(item("clearLog","Очистить журнал","","delete"))
+    ui.push(group("Последние события"))
+    ui.push("logFilter\n")
+    ui.push("logPreview\n")
+    ui
+}
+test "journal action names cannot include user-provided arguments" {
+    assert opCode("toggle:musicCache")=="toggle"
+    assert opCode("song:1234567")=="song"
+    assert opCode("https://example.test")=="other"
+    assert opCode("content://storage/1")=="other"
+    assert opCode("id-12")=="other"
+    assert opCode("Моя музыка")=="other"
+    assert dispatch("op\tevent\naction\tjournal\n")=="open\tjournal"
+}
+
+// Filter a recent page in one native call. No untrusted text enters a new
+// entry. A failed parse is never displayed as a successful operation.
+fn journalFailure(tag:str) -> bool {
+    tag=="crash" || tag=="slow_draw" || tag.ends_with("_blocked") || tag.ends_with("_error") || tag.ends_with("_failed") ||
+    tag.ends_with("_unavailable") || tag.ends_with("_invalid") ||
+    tag.ends_with("_fallback") || tag.ends_with("_retry") || tag.ends_with("_missing")
+}
+fn journalRows(lines:str) -> str {
+    let output=""
+    for row in lines.lines() {
+        let fields=row.split(" ")
+        if fields.len()<3 { continue }
+        if journalFailure(fields[1]) {
+            output.push(row)
+            output.push("\n")
+        }
+    }
+    output
+}
+test "journal failures include decoder recovery and system failures" {
+    let rows=dispatch("op\tissues\n1700000000000 playing 100\n1700000000001 api_error track 403\n1700000000002 crash 4\n1700000000003 save_failed 1\n1700000000004 decoder_retry 1\n")
+    assert rows.contains("api_error") && rows.contains("decoder_retry") && rows.contains("crash") && rows.contains("save_failed")
+    assert !rows.contains("playing")
+}
+
+// The on-device page uses short localized descriptions. The complete technical
+// record and all timings remain available in the manually exported text file.
+fn logName(key:str) -> str {
+    match key {
+        "home" | "wave" => "Моя волна",
+        "likes" | "liked" => "Мне нравится",
+        "collection" => "Коллекция",
+        "journal" => "Журнал событий",
+        "profile" => "Профиль",
+        "updates" => "Обновления",
+        "settings" => "Настройки",
+        "player" | "playback" => "Плеер",
+        "opt" => "Оптимизация",
+        "tracks" => "Треки",
+        "quality" | "downloadQuality" => "Качество",
+        "timer" => "Таймер",
+        "album" => "Альбом",
+        "artist" => "Исполнитель",
+        "playlist" => "Плейлист",
+        "equalizer" => "Эквалайзер",
+        "queue" => "Очередь",
+        "lyrics" => "Текст песни",
+        "search" => "Поиск",
+        "local" => "На устройстве",
+        "storage" => "Память и кэш",
+        "transfers" | "save" => "Загрузки",
+        "appearance" | "theme" => "Оформление",
+        "offline" => "Офлайн",
+        "document" => "Локальный файл",
+        "stream" => "Поток",
+        "cache" => "Кэш",
+        "pause" => "Пауза",
+        "resume" => "Продолжить",
+        "play" => "Воспроизвести",
+        "next" => "Следующий трек",
+        "prev" => "Предыдущий трек",
+        "end" => "Конец трека",
+        "stop" => "Стоп",
+        "back" => "Назад",
+        "toggle" => "Переключение",
+        "diagnostics" => "Запись журнала",
+        "like" => "Лайк",
+        "login" => "Вход",
+        "export" => "Экспорт",
+        "menu" => "Меню трека",
+        "devices" => "Устройства",
+        "art" | "covers" => "Обложки",
+        "speed" => "Скорость",
+        "shuffle" => "Перемешать",
+        "repeat" => "Повтор",
+        "check" => "Проверка",
+        "wifi" => "Wi-Fi",
+        _ => key.clone()
+    }
+}
+fn logLabel(tag:str,op:str,value:str) -> str {
+    let name=logName(op)
+    match tag {
+        "process_start" => "Запуск · $value бит",
+        "launch" => "Приложение · Открыто",
+        "foreground" => "Приложение · На экране",
+        "background" => "Приложение · В фоне",
+        "memory_trim" => "Память · Очистка кэша",
+        "action" => "Действие · $name",
+        "tab" | "screen" => "Экран · $name",
+        "slow_draw" => "Экран · $name · $value мс",
+        "preference" => if value=="1" { "Включено · $name" } else { "Выключено · $name" },
+        "player_start" => "Плеер · Запуск",
+        "audio_source" => "Источник · $name",
+        "audio_ready" => "Плеер · Трек готов",
+        "playing" => "Плеер · Воспроизведение",
+        "paused" => "Плеер · Пауза",
+        "media_command" | "queue_step" => "Плеер · $name",
+        "queue_changed" => "Очередь · Треков $value",
+        "seek" => "Плеер · Перемотка",
+        "buffer_start" => "Плеер · Буферизация",
+        "buffer_end" => "Плеер · Буфер заполнен",
+        "audio_unplug" => "Звук · Устройство отключено",
+        "audio_focus" => "Звук · Аудиофокус $value",
+        "timer_minutes" => if value=="-1" {"Таймер · До конца трека"} else if value=="0" {"Таймер · Выключен"} else {"Таймер · $value мин"},
+        "transition_ms" => "Переход · $value мс",
+        "session_end" => "Плеер · Остановлен",
+        "session_stop" => "Плеер · Команда остановки от системы",
+        "media_stale" => "Плеер · Команда предыдущего сеанса пропущена",
+        "library_ms" => "Медиатека · Загрузка за $value мс",
+        "library_rows" => "Медиатека · Прочитано $value",
+        "library_saved" => "Медиатека · Сохранено $value",
+        "api_start" => "Запрос · $name",
+        "api_response" => "Ответ · $name · $value Б",
+        "api_success_ms" => "Сеть · $name · $value мс",
+        "request_error" | "api_error" => if value=="-1" { "Сеть · Ошибка · $name" } else { "Сеть · $name · HTTP $value" },
+        "update_start" => "Обновления · Проверка",
+        "update_result" => "Обновления · Найдено версий $value",
+        "update_verified" => "Обновления · Подпись проверена",
+        "news_result" => "Объявлений · $value",
+        "download_enqueue" => "Загрузки · Добавлено $value",
+        "download_start" => "Загрузки · Попытка $value",
+        "download_bytes" => "Загрузки · Получено $value Б",
+        "download_command" => "Загрузки · $name",
+        "download_error" => "Загрузки · Ошибка $value",
+        "download_finish" => "Загрузки · Осталось $value",
+        "media_error" => "Плеер · Сбой декодера $value",
+        "decoder_retry" => "Плеер · Перезапуск декодера",
+        "crash" | "process_exit_error" => "Сбой приложения · Код $value",
+        "process_exit" => "Завершение · Код $value",
+        _ => if journalFailure(tag) { "Проблема · $tag · $value" } else { "$tag · $value" }
+    }
+}
+fn journalLabels(raw:str) -> str {
+    let out=""
+    for line in raw.lines() {
+        let cols=line.split(" ")
+        if cols.len()<3 || cols[0].len()!=8 { continue }
+        let verb=if cols.len()==4 { cols[2].clone() } else { "" }
+        let label=logLabel(cols[1],verb,cols[cols.len()-1])
+        out.push(cols[0])
+        out.push("   ")
+        out.push(label)
+        out.push("\n")
+    }
+    out
+}
+test "journal screen and localized events preserve errors without raw arguments" {
+    let labels=dispatch("op\tlogLabels\n18:34:12 api_error tracks 403\n18:34:51 paused 1\n18:35:12 timer_minutes -1\n")
+    assert labels.contains("18:34:12   Сеть · Треки · HTTP 403") && labels.contains("Плеер · Пауза")
+    assert labels.contains("До конца трека")
+    assert dispatch("op\tui\npage\tjournal\ntheme\tdark\n").contains("rsJournal")
+    assert dispatch("op\tui\npage\tjournal\ntheme\tblood\n").contains("logPreview")
+}

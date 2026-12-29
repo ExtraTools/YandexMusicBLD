@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Run only against an expendable AVD. Refuse to replace an installed phone
+# build. Verify each run.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${ANDROID_SERIAL:?select an isolated test emulator}"
+[[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]] || exit 2
+abi=$(adb shell getprop ro.product.cpu.abi |tr -d '\r')
+case "$abi" in
+    x86_64)    mode=qa; root=build/x86_64; reports=build;;
+    arm64-v8a) mode=qa-arm64; root=build/qa-arm64-v8a; reports=build/device-arm64;;
+    *) echo "Unsupported ABI $abi" >&2; exit 2;;
+esac
+p=app.local.yandexmusicbld
+suite=${1:-smoke}
+name=$suite
+case "$suite" in
+    smoke) name=qa; shots=(home updates opt likes player collection updates-mini playback);;
+    visual) shots=(login-tall login-wide fps-enabled storage updates-dark blood-updates launcher presets profile settings appearance-light updates-light home-light appearance-black navigation equalizer player-long player-landscape settings-landscape);;
+    panels) shots=(imported timer speed fade-time download-quality);;
+    cloud) shots=(cloud-likes save-sheet cloud-artist cloud-album track-menu cloud-player cloud-signal cloud-details cloud-collection cloud-home cloud-nav cloud-overview cloud-search);;
+    fade) shots=(playback);;
+    remote) shots=();;
+    logs) shots=(journal journal-issues);;
+    search) shots=(cloud-likes cloud-search);;
+    *) echo "Unknown suite" >&2; exit 2;;
+esac
+case ${2:-} in
+    --built|--reuse) ;;
+    '') ./build.sh "$mode";;
+    *) echo "Use --built or --reuse" >&2;exit 2;;
+esac
+apk="$root/YandexMusicBLD-0.1.0-$abi.apk"
+aapt="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+manifest=$("$aapt" dump xmltree --file AndroidManifest.xml "$apk")
+if [[ "$manifest" == *android.permission.INTERNET* || "$manifest" != *android:testOnly*"=true"* || "$manifest" != *'".Smoke"'* ]]; then
+    echo "Expected only an isolated instrumentation APK" >&2; exit 3
+fi
+before=$(adb shell dumpsys package "$p" |tr -d '\r')
+if [[ "$before" == *"Package [$p]"* && "$before" != *'TEST_ONLY'* ]]; then
+    echo "Use an empty emulator. A regular BLD installation is present." >&2;exit 4
+fi
+mkdir -p "$reports"
+if [[ ${2:-} == --reuse ]];then
+    [[ "$before" == *'TEST_ONLY'* ]] || { echo 'Missing instrumentation build' >&2;exit 4; }
+    base=$(adb shell pm path "$p" |tr -d '\r'|sed -n 's/^package:\(.*\/base\.apk\)$/\1/p')
+    [[ "$base" =~ ^/data/app/[[:alnum:]_+=./~-]+/base\.apk$ ]] || exit 4
+    localSha=$(sha256sum "$apk" |cut -d' ' -f1)
+    deviceSha=$(adb shell -T "sha256sum '$base'"|cut -d' ' -f1|tr -d '\r')
+    [[ "$localSha" == "$deviceSha" ]] || { echo 'Installed QA APK differs from requested build' >&2;exit 4; }
+else
+    adb install -r -t -g --no-streaming "$apk"
+fi
+run="$(date +%s)-$$-$RANDOM"
+log="$reports/$name-run.txt"
+if [[ $name == qa ]];then log="$reports/qa.txt";fi
+adb shell am instrument -w -e runId "$run" -e mode "$suite" "$p/.Smoke" |tee "$log" || echo 'Reading durable test report'
+report="$reports/$name-report.txt"
+adb shell -T run-as "$p" cat files/qa-results |tee "$report"
+[[ "$(head -1 "$report")" == "run-$run" && "$(tail -1 "$report")" == PASS ]] || exit 5
+dir=$reports/${SCREENS_DIR:-screens}
+mkdir -p "$dir"
+for item in "${shots[@]}";do
+    adb shell -T run-as "$p" cat "files/qa-$item.png" > "$dir/$item.tmp"
+    python3 - "$dir/$item.tmp" <<'PY'
+from pathlib import Path
+import sys
+b=Path(sys.argv[1]).read_bytes()
+assert b.startswith(b'\x89PNG\r\n\x1a\n') and b.endswith(b'IEND\xaeB' + b'\x60\x82'), "incomplete PNG"
+PY
+    mv "$dir/$item.tmp" "$dir/$item.png"
+done
+

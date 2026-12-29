@@ -1,0 +1,217 @@
+namespace bld
+
+// HTTP plans are restricted to the two API origins in the platform adapter.
+fn validKey(value:str) -> bool {
+    if value.is_empty() || value.len() > 160 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) && c != 45 && c != 95 { return false }
+    }
+    true
+}
+fn idsOnly(value:str) -> bool {
+    if value.is_empty() || value.len() > 12000 { return false }
+    for id in value.split(",") {
+        if !numberId(id) { return false }
+    }
+    true
+}
+fn plan(s: Map<str,str>) -> str {
+    let kind = val(s,"kind")
+    let uid = val(s,"uid")
+    let id = val(s,"id")
+    let q = val(s,"q")
+    let ts = val(s,"ts")
+    if kind=="wheel" || kind=="likedWaves" || kind=="shareWave" || kind=="likeWave" || kind=="unlikeWave" { return wheelPlan(s) }
+    let performer=artistRequest(kind,id)
+    if performer!="" { return performer }
+    let landing=landingPlan(s)
+    if landing!="" { return landing }
+    let discover=discoveryPlan(s)
+    if discover!="" { return discover }
+    let ext = collectionPlan(s)
+    if ext != "" { return ext }
+    if kind == "account" { return "GET\t/account/status" }
+    if kind=="accountSettings" { return "GET\t/account/settings" }
+    if kind=="reduceAi" && (q=="1" || q=="0") {
+        let enabled=if q=="1" { "true" } else { "false" }
+        return "POST\t/account/settings\taiContentReductionEnabled\t$enabled"
+    }
+    if kind == "search" {
+        if q.trim().is_empty() || q.len() > 500 { return "" }
+        return "GET\t/search\ttext\t$q\ttype\ttrack\tpage\t0\tnocorrect\tfalse"
+    }
+    if kind == "wave" { return wavePlan(s) }
+    if kind == "more" && validKey(id) {
+        let history = if idsOnly(q) { q.replace(",","\",\"") } else { "" }
+        if history == "" { return "JSON\t/rotor/session/$id/tracks\t{\"queue\":[]}" }
+        return "JSON\t/rotor/session/$id/tracks\t{\"queue\":[\"$history\"]}"
+    }
+    if kind == "tracks" && idsOnly(id) { return "POST\t/tracks\ttrack-ids\t$id" }
+    if kind == "likes" && numberId(uid) { return "GET\t/users/$uid/likes/tracks" }
+    if kind == "playlists" && numberId(uid) { return "GET\t/users/$uid/playlists/list" }
+    if !numberId(id) { return "" }
+    match kind {
+        "like" | "unlike" | "dislike" => {
+            if !numberId(uid) { return "" }
+            let target = if kind == "dislike" { "dislikes" } else { "likes" }
+            let method = if kind == "unlike" { "remove" } else { "add-multiple" }
+            "POST\t/users/$uid/$target/tracks/$method\ttrack-ids\t$id"
+        },
+        "playlist" => if numberId(uid) { "GET\t/users/$uid/playlists/$id" } else { "" },
+        "artist" => "GET\t/artists/$id/tracks",
+        "album" => "GET\t/albums/$id/with-tracks",
+        "similar" => "GET\t/tracks/$id/similar",
+        "lyrics" => {
+            if !numberId(ts) { return "" }
+            let fmt = if q == "LRC" { "LRC" } else { "TEXT" }
+            "LYRICS\t/tracks/$id/lyrics\t$id$ts\tformat\t$fmt\ttimeStamp\t$ts"
+        },
+        "stream" => {
+            if !numberId(ts) { return "" }
+            let quality = match q { "lossless" => "lossless", "low" | "save-low" => "lq", "high" | "save-high" => "hq", _ => "nq" }
+            let codecs = match q {
+                "lossless" => "flac,flac-mp4",
+                "save-low" | "save-high" | "save-normal" => "mp3",
+                _ => "mp3,aac,he-aac",
+            }
+            let packed = codecs.replace(",","")
+            let sign = "$ts$id$quality$packed"
+            "FILE\t/get-file-info\t${sign}raw\tts\t$ts\ttrackId\t$id\tquality\t$quality\tcodecs\t$codecs\ttransports\traw"
+        },
+        _ => "",
+    }
+}
+
+fn authStep(s:Map<str,str>) -> str {
+    if yes(s,"cancelled") { return "cancel" }
+    if n(s,"elapsed") >= n(s,"lifetime") { return "expired" }
+    let status = val(s,"status")
+    let seconds = std.num.clamp(n(s,"interval"),2,60)
+    match status {
+        "ok" => "account",
+        "authorization_pending" => num(seconds),
+        "slow_down" | "retry" => num(std.num.min(seconds + 5,60)),
+        "access_denied" => "denied",
+        _ => "expired",
+    }
+}
+
+test "routes reject untrusted resource ids" {
+    assert dispatch("op\trequest\nkind\tstream\nid\t../x\nts\t7\n") == ""
+    assert dispatch("op\trequest\nkind\tplaylist\nuid\t9\nid\thttps://example.com\n") == ""
+    assert dispatch("op\trequest\nkind\ttracks\nid\t4,2\n") == "POST\t/tracks\ttrack-ids\t4,2"
+}
+test "device authorization backoff and expiry" {
+    assert dispatch("op\tauth\nlifetime\t20\ninterval\t5\nstatus\tslow_down\n") == "10"
+    assert dispatch("op\tauth\nlifetime\t20\nelapsed\t20\nstatus\tok\n") == "expired"
+    assert dispatch("op\tauth\nlifetime\t20\nstatus\tok\n") == "account"
+}
+test "radio request contains a station" {
+    assert dispatch("op\trequest\nkind\twave\n").contains("user:onyourwave")
+    assert dispatch("op\trequest\nkind\twave\nid\t123\n").contains("track:123")
+}
+
+
+test "account recommendation setting must be an explicit boolean" {
+    assert dispatch("op\trequest\nkind\treduceAi\nq\t1\n")=="POST\t/account/settings\taiContentReductionEnabled\ttrue"
+    assert dispatch("op\trequest\nkind\treduceAi\nq\tunknown\n")==""
+    assert decode("accountSettings",r#"{"result":{}}"#)?==""
+    assert decode("accountSettings",r#"{"result":{"aiContentReductionEnabled":true}}"#)?=="1"
+    assert decode("accountSettings",r#"{"result":{"aiContentReductionEnabled":false}}"#)?=="0"
+}
+
+// Catalog endpoints use the mobile request dialect. Other operations do not
+// need the installation header, especially external cover and audio CDNs.
+fn headerPlan(s:Map<str,str>) -> str {
+    let path=val(s,"path")
+    if val(s,"method")!="GET" || !path.starts_with("/") || path.contains("..") || path.contains("//") { return "standard" }
+    for prefix in ["/landing/","/landing-blocks/","/collection/","/non-music/","/artists/","/wheel/","/tag/","/search/"] {
+        if path.starts_with(prefix) { return "mobile" }
+    }
+    if path=="/music-history" || path=="/pins" || path=="/account/settings" || path=="/rotor/wave/settings" { return "mobile" }
+    if path.starts_with("/users/") && path.ends_with("/page") { return "mobile" }
+    "standard"
+}
+test "device metadata is scoped to the mobile catalog" {
+    assert dispatch("op\theaders\nmethod\tGET\npath\t/landing/skeleton/main\n")=="mobile"
+    assert dispatch("op\theaders\nmethod\tPOST\npath\t/users/2/likes/artists/add-multiple\n")=="standard"
+    assert dispatch("op\theaders\nmethod\tGET\npath\t/get-file-info\n")=="standard"
+    assert dispatch("op\theaders\nmethod\tGET\npath\t//elsewhere/landing/\n")=="standard"
+}
+
+
+// Rules for the music API and file server. Only a format-specific error
+// may try the next codec. Don't sacrifice the queue on account or region
+// failures and don't interpret server failures as a request for lower quality.
+fn serverReply(s:Map<str,str>) -> str {
+    let code=n(s,"code")
+    match code {
+        400 => "single\tСервис отклонил запрос",
+        401 => "pause\tСессия истекла. Войди снова",
+        403 => "single\tДоступ ограничен. Проверь подписку и регион",
+        404 => "format\tНе найдено",
+        406 | 415 | 422 => "format\tФормат недоступен",
+        408 => "retry\tСервис долго не отвечает",
+        429 => "limit\tСлишком много запросов. Попробуй позже",
+        451 => "pause\tСервис недоступен в этом регионе",
+        _ => if code>=500 && code<=599 { "retry\tСервис временно недоступен" }
+            else { "single\tСервис вернул ошибку HTTP $code" },
+    }
+}
+// A stale session can be replaced. A blocked or rate-limited request
+// must not silently open a second radio session with different seeds.
+fn waveFallback(s:Map<str,str>) -> str {
+    let code=n(s,"code")
+    if code==404 || code==410 { return "restart" }
+    if code==0 && val(s,"empty")=="1" { return "restart" }
+    return "stop"
+}
+fn downloadRecovery(s:Map<str,str>) -> str {
+    let kind=val(s,"kind")
+    if kind=="pause" { return "pause" }
+    if kind!="limit" && kind!="retry" { return "fail" }
+    let count=n(s,"attempt")
+    let wait=n(s,"ms")
+    // Long server cooldowns should not keep a foreground service running.
+    if wait>60000 { return "pause" }
+    if count>=2 {
+        if kind=="limit" || n(s,"code")>=500 { return "pause" }
+        return "fail"
+    }
+    let min=if kind=="limit" { 10000u64 }
+        else if count==0 { 2500u64 }
+        else { 8000u64 }
+    let delay=if min>wait { min } else { wait }
+    "wait\t$delay"
+}
+test "HTTP restrictions, expired grants and rate limits keep partial downloads" {
+    assert dispatch("op\tserverReply\ncode\t451")=="pause\tСервис недоступен в этом регионе"
+    assert dispatch("op\tserverReply\ncode\t401").starts_with("pause")
+    assert dispatch("op\tserverReply\ncode\t404").starts_with("format")
+    assert dispatch("op\tserverReply\ncode\t429").starts_with("limit")
+    assert dispatch("op\tserverReply\ncode\t503").starts_with("retry")
+    let base="op\tdownloadRecovery\n"
+    assert dispatch("$base\nkind\tpause")=="pause"
+    assert dispatch("$base\nkind\tformat")=="fail"
+    assert dispatch("$base\nkind\tlimit\nattempt\t0\nms\t27000")=="wait\t27000"
+    assert dispatch("$base\nkind\tlimit\nattempt\t2")=="pause"
+    assert dispatch("$base\nkind\tretry\nattempt\t2\ncode\t500")=="pause"
+    assert dispatch("$base\nkind\tretry\nattempt\t2\ncode\t0")=="fail"
+    assert dispatch("$base\nkind\tretry\nattempt\t0\nms\t200")=="wait\t2500"
+    assert dispatch("$base\nkind\tretry\nattempt\t1\nms\t0")=="wait\t8000"
+    assert dispatch("$base\nkind\tretry\nattempt\t1\nms\t160000")=="pause"
+}
+
+test "the end of a wave cannot bypass a server refusal" {
+    let base="op\twaveFallback\ncode"
+    assert dispatch("$base\t404")=="restart"
+    assert dispatch("$base\t410")=="restart"
+    assert dispatch("$base\t0\nempty\t1")=="restart"
+    assert dispatch("$base\t0")=="stop"
+    assert dispatch("$base\t401")=="stop"
+    assert dispatch("$base\t403")=="stop"
+    assert dispatch("$base\t429")=="stop"
+    assert dispatch("$base\t451")=="stop"
+    assert dispatch("$base\t503")=="stop"
+}

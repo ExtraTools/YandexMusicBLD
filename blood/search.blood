@@ -1,0 +1,115 @@
+namespace bld
+
+// A pasted URL must not leak into suggestions or a remote text search.
+fn searchIntent(s:Map<str,str>) -> str {
+    let q=val(s,"q").trim()
+    if q=="" {
+        if yes(s,"signed") && !yes(s,"offline") { return "explore" }
+        return "device"
+    }
+    if q.contains("://") {
+        let target=musicLink(q)
+        if target!="" { return "link\t$target" }
+        return "unsupported"
+    }
+    if q.len()>500 { return "long" }
+    if yes(s,"offline") || !yes(s,"signed") { return "local" }
+    "both"
+}
+fn searchInfo(data:std.json.Cursor) -> str {
+    let part=data.field("tracks") ?? { return "" }
+    let count=part.u64_or("total",0) ?? 0
+    let size=part.u64_or("perPage",0) ?? 0
+    if count==0 || size==0 || size>1000 { return "" }
+    let pages=(count-1)/size+1
+    num(std.num.min(pages,200))
+}
+fn searchHint(s:Map<str,str>) -> str {
+    let intent=searchIntent(s)
+    if intent=="unsupported" { return "text\tПоддерживаются ссылки на Яндекс Музыку" }
+    if intent=="long" { return "text\tСократи поисковый запрос" }
+    if intent.starts_with("link\t") { return "open\tОткрыть в BLD" }
+    if intent=="explore" { return "explore" }
+    if intent=="device" {
+        if n(s,"visible")==0 { return "import\tДобавить музыку с устройства" }
+        return "text\tНа устройстве"
+    }
+    if yes(s,"loading") { return "text\tИщем треки…" }
+    if yes(s,"error") && intent=="both" { return "retry\tПовторить поиск в каталоге" }
+    if n(s,"visible")==0 && !yes(s,"sections") { return "text\tНичего не найдено" }
+    if intent=="both" && n(s,"next")>0 && n(s,"next")<n(s,"pages") { return "next\tЕщё треки" }
+    ""
+}
+test "pasting links, empty queries and offline search" {
+    let p="op\tsearchHint\nsigned\t1\n"
+    assert dispatch(p)=="explore"
+    assert dispatch("$p\noffline\t1").starts_with("import")
+    assert dispatch("$p\nq\thttps://music.yandex.ru/artist/32").starts_with("open")
+    assert dispatch("$p\nq\thttps://example.invalid/track/1").starts_with("text")
+    assert dispatch("$p\nq\tTest\nvisible\t4\nnext\t1\npages\t2").starts_with("next")
+    assert dispatch("$p\nq\tTest\nvisible\t4\nnext\t2\npages\t2")==""
+    assert decode("searchInfo",r#"{"result":{"tracks":{"total":65,"perPage":20}}}"#)?=="4"
+    assert decode("searchInfo",r#"{"result":{"tracks":{"total":60,"perPage":20}}}"#)?=="3"
+}
+
+// Prepare one local query per edit, independent of the number of tracks.
+// Android folds Unicode case before this call and lazily indexes each track.
+// Both "artist title" and "title — artist" should find the same recording.
+fn searchTerms(s:Map<str,str>) -> str {
+    let source=val(s,"q").trim()
+    if source.is_empty() { return "" }
+    if source.len()>500 || source.contains("://") { return "!" }
+    let text=source.replace("ё","е").replace(" "," ").replace(" "," ")
+    let pieces=text.replace("—"," ").replace("–"," ").replace("·"," ").replace(","," ")
+    let seen=Map.new<str,str>()
+    let terms=""
+    let count:u64=0
+    for part in pieces.split(" ") {
+        if part=="" || part=="-" || (seen.get(part) ?? "")=="1" { continue }
+        if count>=24 { return "!" }
+        seen.insert(part.clone(),"1")
+        terms.push("\t$part")
+        count+=1
+    }
+    if count==0 { return "+\t$text" }
+    "+$terms"
+}
+test "device search splits pasted credits, respects meaningful punctuation and bounds work" {
+    let base="op\tsearchTerms\nq"
+    assert dispatch("$base\tлёд  —   полюс,лёд") == "+\tлед\tполюс"
+    assert dispatch("$base\tAC/DC · T.N.T.") == "+\tAC/DC\tT.N.T."
+    assert dispatch("$base\t1-800-яндекс") == "+\t1-800-яндекс"
+    assert dispatch("$base\t-") == "+\t-"
+    assert dispatch("$base\t   ") == ""
+    assert dispatch("$base\thttps://music.yandex.ru/artist/32") == "!"
+    assert dispatch("$base\ta b c d e f g h i j k l m n o p q r s t u v w x y") == "!"
+}
+
+// The first search response contains these sections together. Missing
+// groups are normal, especially when only an artist or podcast matched.
+fn searchSections(data:std.json.Cursor) -> str {
+    let artists=cards("findArtists",data) ?? ""
+    let albums=cards("findAlbums",data) ?? ""
+    let lists=cards("findLists",data) ?? ""
+    let shows=discoveryDecode("findShows",data) ?? ""
+    let episodes=discoveryDecode("findEpisodes",data) ?? ""
+    let out=""
+    if artists!="" { out.push("@section\tИсполнители\n$artists") }
+    if albums!="" { out.push("@section\tАльбомы\n$albums") }
+    if lists!="" { out.push("@section\tПлейлисты\n$lists") }
+    if shows!="" { out.push("@section\tПодкасты и книги\n$shows") }
+    if episodes!="" { out.push("@section\tВыпуски\n$episodes") }
+    out
+}
+
+test "all search is a single request, without mandatory track matches" {
+    let page=r#"{"result":{"artists":{"results":[{"id":"13","name":"Линия"}]},"albums":{"results":[{"id":57,"title":"Закат"}]},"playlists":{"results":[{"kind":14,"owner":{"uid":15},"title":"По дороге"}]},"podcasts":{"results":[{"id":65,"title":"История"}]}}}"#
+    let rows=decode("searchSections",page)?
+    assert rows.starts_with("@section\tИсполнители\nartist\t13")
+    assert rows.contains("album\t57")
+    assert rows.contains("sharedList\t14\t15")
+    assert rows.contains("Подкасты и книги\nalbum\t65")
+    assert decode("tracksPage",page)?==""
+    assert decode("searchSections",r#"{"result":{}}"#)?==""
+    assert dispatch("op\tsearchHint\nsigned\t1\nq\tName\nsections\t1")==""
+}

@@ -1,0 +1,83 @@
+namespace bld
+
+// Minutes are absolute (0..240). A pointer follows a 60-minute circle.
+// The 59 -> 00 crossing increments the hour rather than resetting it.
+fn timerStep(s:Map<str,str>) -> u64 {
+    let mins=std.num.min(n(s,"minutes"),240)
+    let step=n(s,"step")%60
+    let previous=n(s,"previous")%60
+    let cmd=val(s,"cmd")
+    if cmd=="set" { return std.num.min(n(s,"step"),240) }
+    if cmd=="up" { return std.num.min(mins+15,240) }
+    if cmd=="down" { return if mins>=15 { mins-15 } else { 0 } }
+    if cmd=="touch" && mins<60 { return step }
+    if cmd!="touch" && cmd!="move" { return mins }
+    let prior=if cmd=="touch" { mins%60 } else { previous }
+    if step==prior { return mins }
+    if step>prior && (step-prior)<=30 { return std.num.min(240,mins+(step-prior)) }
+    if step<prior && (prior-step)>30 { return std.num.min(240,mins+60-(prior-step)) }
+    let back=if prior>=step { prior-step } else { 60-(step-prior) }
+    if back>=mins { 0 } else { mins-back }
+}
+fn twoDigits(v:u64) -> str { if v<10 { "0$v" } else { num(v) } }
+fn sleepClock(seconds:u64) -> str {
+    let h=seconds/3600
+    let m=twoDigits((seconds/60)%60)
+    let sec=twoDigits(seconds%60)
+    if h==0 { "$m:$sec" } else { "$h:$m:$sec" }
+}
+fn sleepDial(s:Map<str,str>) -> str {
+    let minutes=timerStep(s)
+    let live=yes(s,"running")
+    let track=yes(s,"end")
+    let left=if live { std.num.min(n(s,"left"),86400) } else { minutes*60 }
+    let time=if track && !live { "До конца" } else { sleepClock(left) }
+    let caption=if track { "трека" } else if live { "до остановки" } else if minutes>=60 { "ч · мин · сек" } else { "мин · сек" }
+    let button=if live { "Остановить таймер" } else { "Запустить таймер" }
+    let state=if live { "stop" } else if track { "end" } else if minutes==0 { "off" } else { "start" }
+    "$minutes\t$time\t$caption\t$button\t$state"
+}
+test "timer can be turned across the hour in either direction" {
+    let a="op\tsleepDial\ncmd\tmove\n"
+    assert dispatch("$a\nminutes\t59\nprevious\t59\nstep\t1").starts_with("61\t1:01:00\t")
+    assert dispatch("$a\nminutes\t60\nprevious\t0\nstep\t59").starts_with("59\t59:00\t")
+    assert dispatch("$a\nminutes\t182\nprevious\t2\nstep\t57").starts_with("177\t2:57:00\t")
+    assert dispatch("$a\nminutes\t239\nprevious\t59\nstep\t4").starts_with("240\t4:00:00\t")
+    assert dispatch("$a\nminutes\t1\nprevious\t1\nstep\t56").ends_with("\toff")
+}
+test "timer dial is bounded, can stop after a track and handles a live countdown" {
+    let a="op\tsleepDial\n"
+    assert dispatch("$a\nminutes\t30\ncmd\tup").starts_with("45\t45:00\t")
+    assert dispatch("$a\nminutes\t10\ncmd\tdown").ends_with("\toff")
+    assert dispatch("$a\nminutes\t2\ncmd\ttouch\nstep\t59").starts_with("59\t")
+    assert dispatch("$a\nminutes\t0\nend\t1").ends_with("\tend")
+    assert dispatch("$a\nminutes\t60\nrunning\t1\nleft\t3619").contains("1:00:19")
+    assert dispatch("$a\nminutes\t60\nrunning\t1\nleft\t56").ends_with("\tstop")
+    assert dispatch("$a\ncmd\tset\nstep\t500").starts_with("240\t")
+}
+
+
+// RS sleep sheet, in logical Android pixels after insets. Keep all touch
+// targets reachable by scrolling if a keyboard or a cutout reduces height.
+fn timerLayout(s:Map<str,str>) -> str {
+    let width=std.num.min(520,std.num.max(210,n(s,"width")))
+    let height=std.num.max(150,std.num.min(n(s,"height"),4096))
+    let dial=!yes(s,"end") && !yes(s,"running")
+    let split=dial && width>=510 && height<464
+    let fit=if height>472 { (height-292)/2 } else { 90 }
+    let r=if split { 90 } else { std.num.max(90,std.num.min(132,std.num.min(width/2-48,fit))) }
+    let h=if split { 272 } else if dial { 282+r*2 } else { 296 }
+    let x=if split { 137 } else { width/2 }
+    let y=if split { h/2+5 } else { 154+r }
+    let side:u64=if split { 278 } else { 16 }
+    let gap=if split { 86 } else { 70 }
+    let button=h-gap
+    "$width\t$h\t$x\t$y\t$r\t$side\t$button"
+}
+test "RS timer ring, running timer and short landscape use the same inset rules" {
+    assert dispatch("op\ttimerLayout\nwidth\t390\nheight\t788")=="390\t546\t195\t286\t132\t16\t476"
+    assert dispatch("op\ttimerLayout\nwidth\t320\nheight\t496")=="320\t486\t160\t256\t102\t16\t416"
+    assert dispatch("op\ttimerLayout\nwidth\t680\nheight\t305")=="520\t272\t137\t141\t90\t278\t186"
+    assert dispatch("op\ttimerLayout\nwidth\t680\nheight\t305\nend\t1").contains("\t296\t260\t")
+    assert dispatch("op\ttimerLayout\nwidth\t343\nheight\t811\nrunning\t1").ends_with("\t16\t226")
+}

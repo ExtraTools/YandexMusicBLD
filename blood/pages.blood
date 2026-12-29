@@ -1,0 +1,114 @@
+namespace bld
+fn accountRow(s:Map<str,str>) -> str {
+    if yes(s,"signed") {
+        return item("account",val(s,"login"),"Аккаунт Яндекса","profile")
+    }
+    item("login","Войти через Яндекс","Подключить «Мою волну» и лайки","profile")
+}
+fn cloud(s:Map<str,str>) -> str {
+    let ui = head("Загрузки","back","settings")
+    let left = n(s,"left")
+    let errors = n(s,"errors")
+    if yes(s,"queueWarning") { ui.push(text("Не удалось сохранить очередь. Проверь свободное место перед выходом из приложения.")) }
+    if yes(s,"queueLoading") { ui.push(text("Восстанавливаем очередь…")) }
+    else if left == 0 { ui.push(text("В очереди нет треков.")) }
+    else {
+        ui.push(group("Осталось · $left"))
+        ui.push(item("transferQueue","Очередь загрузок","Просмотреть или убрать отдельный трек","queue"))
+        if yes(s,"running") { ui.push(primary("pauseDownload","Приостановить")) }
+        else { ui.push(primary("resumeDownload","Продолжить")) }
+        ui.push(item("cancelDownload","Отменить очередь","Готовые треки сохранятся","queue"))
+    }
+    if val(s,"transferStatus") != "" { ui.push(text(val(s,"transferStatus"))) }
+    if errors > 0 {
+        ui.push(item("retry","Повторить загрузку","Ошибок · $errors","refresh"))
+        ui.push(item("transferErrors","Что не скачалось","Выбрать треки для повтора","queue"))
+    }
+    ui.push(item("downloads","Скачанные","Доступны без сети","download"))
+    ui.push(opt(s,"wifi","Загружать только по Wi-Fi","speed"))
+    ui.push(opt(s,"saveLikes","Скачивать новые лайки","liked"))
+    ui.push(item("downloadQuality","Качество загрузок",val(s,"saveLabel"),"wave"))
+    if n(s,"publicMusic")>0 {
+        let picker=val(s,"publicMusic")=="2"
+        let name=if picker { "Копии в выбранной папке" } else { "Копии в медиатеке Android" }
+        let root=if picker { "YandexMusicBLD" } else { "Music/YandexMusicBLD" }
+        ui.push(item("publicCopies",name,if yes(s,"saveCopies") { root } else { "Выключено" },"folder"))
+    }
+    ui.push(item("import","Найти скачанную музыку","Файлы на устройстве","search"))
+    ui.push(item("storage","Память и кэш","Управление файлами","folder"))
+    ui
+}
+fn cacheView(s:Map<str,str>) -> str {
+    let ui = head("Память и кэш","back","")
+    ui.push(group("Занято на устройстве"))
+    ui.push(item("clearAudio","Скачанная музыка",val(s,"used"),"download"))
+    ui.push(opt(s,"musicCache","Кэшировать прослушанное","music"))
+    if yes(s,"musicCache") {
+        ui.push(item("audioBudget","Лимит кэша музыки",val(s,"audioLimit"),"speed"))
+        ui.push(text("Треки удаляются из кэша через 7 дней без прослушивания или раньше, если достигнут лимит. Загрузки хранятся отдельно."))
+    }
+    ui.push(item("clearStream","Очистить кэш музыки",val(s,"audioSize"),"folder"))
+    ui.push(item("clearArt","Очистить кэш обложек",val(s,"artSize"),"picture"))
+    ui.push(item("budget","Лимит кэша обложек",val(s,"budget"),"speed"))
+    ui.push(text("Файлы, добавленные с устройства, останутся на месте."))
+    ui
+}
+fn qualityOptions(s:Map<str,str>) -> str {
+    let ui=""
+    let keys = ["high","lossless","normal","low"]
+    let titles = ["Автоматическое","Превосходное","Оптимальное","Экономичное"]
+    let hints = ["Лучший доступный MP3 или другой доступный формат","Lossless и другие форматы высокого качества. Больше трафика","Баланс качества звука и расхода трафика","Минимум трафика при медленном интернете"]
+    for i in 0..4 {
+        let k = keys[i]
+        let ic = if val(s,"quality") == k { "check" } else { "wave" }
+        ui.push(item("quality:$k",titles[i],hints[i],ic))
+    }
+    ui
+}
+fn qualityView(s:Map<str,str>) -> str {
+    let ui = head("Качество звука","back","")
+    let red = val(s,"theme")=="blood"
+    if red { ui.push(text("Выбранное качество применяется со следующего трека. Доступные форматы зависят от подписки и записи.")) }
+    else { ui.push("signalTile\n") }
+    ui.push(qualityOptions(s))
+    if red { ui.push(group("Для офлайна")) }
+    else { ui.push(text("Этот выбор влияет на воспроизведение. Качество скачанных файлов настраивается отдельно.")) }
+    ui.push(item("downloadQuality","Качество загрузок",val(s,"saveLabel"),"download"))
+    ui
+}
+fn equalizer(s:Map<str,str>) -> str {
+    let ui = head("Эквалайзер","back","")
+    ui.push(opt(s,"equalizer","Эквалайзер","wave"))
+    if yes(s,"equalizer") {
+        ui.push(item("eqPick","Пресет",val(s,"preset"),"settings"))
+        ui.push("bands\n")
+        ui.push(primary("flat","Сбросить частоты"))
+    } else {
+        ui.push(text("Звук идёт без дополнительных фильтров. Системные эффекты телефона могут действовать отдельно."))
+    }
+    ui
+}
+fn onlineAction(a:str) -> str {
+    if a.starts_with("quality:") {
+        let k = a.split(":").get(1) ?? ""
+        return "set\tquality\t$k"
+    }
+    match a {
+        "recent" | "transfers" | "storage" | "quality" | "equalizer" | "listing" => "open\t$a",
+        "transferQueue" | "transferErrors" | "publicCopies" => "dialog\t$a",
+        "login" | "account" | "logout" | "flat" | "eqPick" | "playlistSort" | "downloadQuality" | "clearArt" | "clearAudio" | "audioBudget" | "clearStream" | "budget" | "export" => "dialog\t$a",
+        "pauseDownload" => "transfer\tpause",
+        "resumeDownload" => "transfer\tresume",
+        "cancelDownload" => "transfer\tstop",
+        "retry" | "saveAll" => "transfer\t$a",
+        "radio" | "syncLikes" | "lyrics" | "tuner" | "history" | "newList" | "listSettings" | "chart" | "episodes" | "clearSearch" | "blocked" | "entityDetails" | "podcastMenu" | "discover" => "remote\t$a",
+        "playlists" | "favoriteLists" | "favoriteAlbums" | "favoriteArtists" | "books" | "stationDashboard" | "pins" | "shelf" | "shelfRecent" | "likedWaves" | "dislikedArtists" | "recentSearch" | "newLists" | "mixes" | "missed" => "browse\t$a",
+        _ => "",
+    }
+}
+test "separate navigation" {
+    assert dispatch("op\tevent\naction\tquality:normal\n") == "set\tquality\tnormal"
+    assert dispatch("op\tevent\naction\ttransfers\n") == "open\ttransfers"
+    assert dispatch("op\tui\npage\ttransfers\nleft\t4\n").contains("Продолжить")
+}
+

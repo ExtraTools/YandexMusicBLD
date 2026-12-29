@@ -1,0 +1,111 @@
+namespace bld
+
+// Mobile page plans keep the section order, titles and direct actions of RS.
+// The platform renderer groups adjacent rows. Settings nested under a section
+// still use the same event as their original full-page equivalents.
+fn rsProfile(s:Map<str,str>) -> str {
+    let member=yes(s,"signed")
+    let ui=head("Профиль","back",if member {"account"} else {""})
+    ui.push("identity\n")
+    ui.push(item("settings","Настройки","Звук, оформление и загрузки","settings"))
+    ui.push("profileShortcuts\n")
+    if member {
+        ui.push(item("site:account","Изменить имя и фото","","profile"))
+        ui.push(item("site:plus","Управлять подпиской","","bolt"))
+    }
+    ui.push(item("site:help","Написать в поддержку","","message"))
+    ui
+}
+fn rsSettings(s:Map<str,str>) -> str {
+    let ui=head("Настройки","back","raise")
+    ui.push("jump\tappearance\tОформление\tstorage\tЗагрузки\tupdates\tОбновления\ttoggle:addToEnd\tРекомендации\n")
+    let frames=val(s,"fps")
+    let limit=if yes(s,"limit") { "$frames FPS" } else { "Частота кадров" }
+    let energy=if yes(s,"eco") { "Экономия включена" } else { "Обложки и анимация" }
+    ui.push(item("opt","Оптимизация","$limit · $energy","speed"))
+    ui.push(group("Звук и воспроизведение"))
+    ui.push(item("quality","Качество звука",val(s,"qualityLabel"),"wave"))
+    ui.push(item("equalizer","Эквалайзер",if yes(s,"equalizer") { val(s,"preset") } else { "Выключен" },"settings"))
+    ui.push(item("fadeSwitch","Плавный переход",if yes(s,"fadeOn") {val(s,"fadeLabel")} else {"Следующий трек начнётся, пока затихает предыдущий"},"music"))
+    ui.push(group("Скачивание и память"))
+    let audio=val(s,"audioLimit")
+    let music=if yes(s,"musicCache") { "Музыка до $audio" } else { "Кэш музыки выключен" }
+    ui.push(item("storage","Память и кэш","$music · Очистка кэша","folder"))
+    ui.push(item("downloadQuality","Качество загрузок",val(s,"saveLabel"),"download"))
+    ui.push(item("toggle:saveLikes","Скачивать новые лайки","Для новых лайков в приложении и в шторке","liked"))
+    ui.push(item("toggle:wifi","Только по Wi-Fi",if yes(s,"wifi") {"Без Wi-Fi очередь подождёт"} else {"Можно использовать мобильную сеть"},"download"))
+    ui.push(item("import","Найти скачанную музыку","Проверить папки в Music","folder"))
+    let transfer=if val(s,"transferStatus")!="" {val(s,"transferStatus")} else {"Музыка без сети"}
+    ui.push(item("transfers","Загрузки",transfer,"download"))
+    ui.push(opt(s,"offline","Офлайн-режим","folder"))
+    ui.push(group("Коллекция и рекомендации"))
+    ui.push(item("toggle:addToEnd","Добавлять треки в конец плейлиста","","plus"))
+    if yes(s,"signed") {
+        let state=if yes(s,"savingAi") {"Сохраняем в аккаунте…"} else {"Реже предлагать музыку, созданную с помощью ИИ"}
+        ui.push(item("toggle:lessAi","Меньше ИИ",state,"wave"))
+    }
+    ui.push(item("toggle:family","Скрывать контент 18+","Пропускать треки с пометкой Explicit в Моей волне","profile"))
+    ui.push(group("Оформление"))
+    ui.push("themeStrip\n")
+    ui.push(item("appearance","Тема",themeTitle(appearance(s)),"picture"))
+    ui.push(item("navigation","Нижняя панель","Разделы и быстрый доступ к лайкам","sort"))
+    ui.push(group("Приложение и помощь"))
+    let version=if yes(s,"available") { val(s,"nextVersion") } else { val(s,"version") }
+    ui.push(item("updates","Обновления",if yes(s,"available") { "Доступна $version" } else { "Музыка $version" },"refresh"))
+    ui.push(item("journal","Журнал событий",if yes(s,"diagnostics") {"Запись включена"} else {"Запись выключена"},"queue"))
+    ui.push(item("about","О приложении","Справка и лицензии","album"))
+    ui.push(group("Управление плеером"))
+    ui.push(item("devices","Устройства","Где слушать музыку","devices"))
+    ui.push(item("playback","Воспроизведение","Переходы, скорость и очередь","play"))
+    ui.push(item("timer","Таймер сна",val(s,"timerLabel"),"clock"))
+    ui
+}
+fn rsOpt(s:Map<str,str>) -> str {
+    let ui=head("Оптимизация","back","")
+    ui.push("frameCard\n")
+    ui.push(text("Лимит влияет только на интерфейс. Качество звука не меняется."))
+    ui.push(group("Анимация"))
+    let idle=yes(s,"eco") && !yes(s,"saveMotion")
+    ui.push(item("toggle:transitions","Переходы между экранами",if idle { "Приостановлены режимом экономии" } else {"При смене вкладки, открытии страницы и возврате"},"right"))
+    if yes(s,"amoled") { ui.push(item("appearance","Движение волны","В теме AMOLED фон неподвижен","wave")) }
+    else { ui.push(item("toggle:motion","Движение волны",if idle {"Приостановлено режимом экономии"} else {"Анимированный фон расходует больше заряда"},"wave")) }
+    ui.push(group("Батарея и сеть"))
+    let budget=val(s,"budget")
+    ui.push(item("storage","Кэш обложек",if yes(s,"storeCovers") { "На устройстве до $budget" } else { "Только в оперативной памяти" },"picture"))
+    ui.push(item("toggle:eco","Режим экономии","Ограничивает обложки, предзагрузку и анимацию","speed"))
+    if yes(s,"eco") {
+        ui.push(item("toggle:savePrefetch","Разрешить предзагрузку","Следующий трек будет готов к переходу","download"))
+        ui.push(item("toggle:saveArt","Показывать обложки","","picture"))
+        if !yes(s,"amoled") { ui.push(item("toggle:saveMotion","Оставить анимацию","","wave")) }
+    }
+    ui.push(item("toggle:covers","Обложки","Фотографии и обложки в приложении","picture"))
+    ui.push(item("toggle:preload","Предзагрузка","Готовить следующий трек заранее","download"))
+    ui
+}
+fn rsStorage(s:Map<str,str>) -> str {
+    let ui=head("Память и кэш","back","")
+    ui.push(group("Музыка"))
+    ui.push(item("toggle:musicCache","Кэшировать музыку","Повторное прослушивание экономит трафик. Для проверки доступа нужна сеть.","music"))
+    if yes(s,"musicCache") || yes(s,"hasAudioCache") { ui.push("cacheLimit\tstream\n") }
+    ui.push(group("Обложки"))
+    let budget=val(s,"budget")
+    ui.push(item("artStorage","Хранить на устройстве",if yes(s,"storeCovers") { "Лимит $budget" } else { "Только в оперативной памяти" },"picture"))
+    if yes(s,"storeCovers") { ui.push("cacheLimit\tart\n") }
+    ui.push(text("Очистка кэша не удалит скачанную музыку и файлы с устройства."))
+    ui.push(group("Загрузки"))
+    ui.push(item("downloads","Скачанная музыка",val(s,"used"),"download"))
+    ui.push(item("clearAudio","Удалить скачанные треки","Только копии в приложении","delete"))
+    ui
+}
+test "settings in RS mode keep the principal controls on the original pages" {
+    let ui=dispatch("op\tui\npage\tsettings\nsigned\t1\nlimit\t1\nfps\t45\neco\t1")
+    assert ui.contains("45 FPS · Экономия включена")
+    assert ui.contains("Меньше ИИ") && ui.contains("themeStrip\n")
+    assert !ui.contains("toggle:limit") && !ui.contains("toggle:motion")
+    let opt=dispatch("op\tui\npage\topt\nlimit\t1\neco\t1")
+    assert opt.contains("frameCard") && opt.contains("toggle:motion") && opt.contains("toggle:saveArt")
+    let profile=dispatch("op\tui\npage\tprofile\nsigned\t1")
+    assert profile.contains("identity") && !profile.contains("brand")
+    assert dispatch("op\tui\npage\tprofile\ntheme\tblood").contains("brand")
+    assert dispatch("op\tui\npage\tstorage\nstoreCovers\t1").contains("cacheLimit\tart")
+}

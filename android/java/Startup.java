@@ -1,0 +1,74 @@
+package app.local.yandexmusicbld;
+
+import android.os.SystemClock;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+import static app.local.yandexmusicbld.Core.*;
+
+/** Reads library files on one worker. The activity receives a complete
+ * snapshot on the main looper, including the saved queue and its position. */
+final class Startup {
+    private static final ArrayList<Runnable> waiting=new ArrayList<>();
+    private static FutureTask<Startup> task;
+    static boolean ready;
+    private static long started;
+    private final IndexedLibrary songs=new IndexedLibrary();
+    private final List<Track> recent=new ArrayList<>(),order=new ArrayList<>();
+    private final Set<String> liked=new LinkedHashSet<>();
+    private int pos=-1;
+    private Startup(){
+        RsResources.read(Core.app);
+        if(!Store.read("device",songs)){
+            load(songs,"library");songs.removeIf(t->!t.local());Store.write("device",songs);
+        }
+        if(Net.signed()){
+            ArrayList<Track> account=new ArrayList<>();
+            Store.read(Store.userKey("library"),account);
+            for(Track t:account)if(!t.local())songs.add(t);
+        }
+        if(!Store.read(Store.userKey("history"),recent))load(recent,"history");
+        if(!Store.read(Store.userKey("queue"),order))load(order,"queue");
+        pos=number("index",-1);
+        try{
+            JSONArray json=new JSONArray(get("likedOrder"));
+            for(int i=0;i<json.length();i++)liked.add(json.getString(i));
+        }catch(JSONException missing){liked.addAll(prefs.getStringSet("likes",Collections.emptySet()));}
+        if(!Net.signed()){
+            order.removeIf(t->!t.local());recent.removeIf(t->!t.local());
+            liked.removeIf(id->!id.startsWith("content:"));
+        }
+        if(pos<0||pos>=order.size())pos=order.isEmpty()?-1:0;
+        songs.prepareIndex();
+    }
+    static void start(){
+        if(ready||task!=null)return;
+        started=SystemClock.elapsedRealtime();
+        task=new FutureTask<Startup>(Startup::new){
+            @Override protected void done(){Net.ui.post(Startup::finish);}
+        };
+        Thread thread=new Thread(task,"BLD-library");
+        thread.start();
+    }
+    static void after(Runnable callback){
+        if(ready){callback.run();return;}
+        waiting.add(callback);start();
+    }
+    static void remove(Runnable callback){waiting.remove(callback);}
+    static void finish(){
+        if(ready)return;
+        start();
+        try{
+            Startup loaded=task.get();
+            library.adopt(loaded.songs);history.addAll(loaded.recent);
+            queue.addAll(loaded.order);likes.addAll(loaded.liked);index=loaded.pos;
+            Journal.event("library_ms",(int)(SystemClock.elapsedRealtime()-started));
+        }catch(Exception failure){
+            Journal.event("library_error",1);
+        }
+        task=null;ready=true;
+        if(Net.signed()){Transfers.initQueue();StreamCache.trim();}
+        ArrayList<Runnable> todo=new ArrayList<>(waiting);waiting.clear();
+        for(Runnable action:todo)action.run();
+    }
+}

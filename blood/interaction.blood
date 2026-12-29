@@ -1,0 +1,69 @@
+namespace bld
+
+// Distances here are logical pixels. The Android surface cancels the gesture
+// locally when the system has taken ownership or the pointer count changed.
+fn contact(s:Map<str,str>) -> str {
+    if yes(s,"cancel") || yes(s,"momentum") || yes(s,"multi") { return "ignore" }
+    let dx=n(s,"dx")
+    let dy=n(s,"dy")
+    if dx>100000 || dy>100000 { return "ignore" }
+    if val(s,"surface")=="art" {
+        if dy>86 && dy>dx*2 && yes(s,"down") { return "back" }
+        if dx>58 && dx>dy*2 { return if yes(s,"left") { "next" } else { "prev" } }
+    }
+    if dx>n(s,"slop") || dy>n(s,"slop") || n(s,"ms")>450 { return "ignore" }
+    "tap"
+}
+fn motion(s:Map<str,str>) -> str {
+    if yes(s,"eco") || !yes(s,"transitions") || !yes(s,"systemAnimation") { return "" }
+    let from=val(s,"from")
+    let to=val(s,"to")
+    if from=="" || to==from { return "" }
+    if to=="player" { return "rise\t240\t32" }
+    if from=="player" && yes(s,"return") { return "return\t150\t9" }
+    let left=tabNumber(from)
+    let right=tabNumber(to)
+    if left>0 && right>0 {
+        if left<right { return "forward\t185\t17" }
+        return "back\t185\t17"
+    }
+    if yes(s,"return") { return "back\t165\t22" }
+    "forward\t200\t24"
+}
+fn tabNumber(page:str) -> u64 {
+    match page { "home"=>1,"collection"=>2,"likes"=>3,_=>0 }
+}
+fn queueEdit(s:Map<str,str>) -> str {
+    let count=n(s,"count")
+    let current=n(s,"at")
+    let from=n(s,"from")
+    let dest=n(s,"to")
+    if count==0 || current>=count || from>=count || dest>=count || from==dest { return "ignore" }
+    if current==from { return num(dest) }
+    if from<current && dest>=current { return num(current-1) }
+    if from>current && dest<=current { return num(current+1) }
+    num(current)
+}
+test "gestures do not become track activations" {
+    let tap="op\tcontact\nsurface\twave\nslop\t10\n"
+    assert dispatch(tap)=="tap"
+    assert dispatch("$tap\nms\t520\n")=="ignore"
+    assert dispatch("$tap\ndy\t16\n")=="ignore"
+    assert dispatch("$tap\nmomentum\t1\n")=="ignore"
+    assert dispatch("$tap\ncancel\t1\n")=="ignore"
+    assert dispatch("op\tcontact\nsurface\tart\ndx\t68\ndy\t7\nleft\t1\n")=="next"
+    assert dispatch("op\tcontact\nsurface\tart\ndx\t18\ndy\t100\ndown\t1\n")=="back"
+}
+test "reordering preserves current track" {
+    let req="op\tqueueEdit\ncount\t4\nat\t2\n"
+    assert dispatch("$req\nfrom\t2\nto\t0\n")=="0"
+    assert dispatch("$req\nfrom\t0\nto\t3\n")=="1"
+    assert dispatch("$req\nfrom\t3\nto\t0\n")=="3"
+    assert dispatch("$req\nfrom\t3\nto\t9\n")=="ignore"
+}
+test "skip transitions when Android animations are off" {
+    let nav="op\tmotion\nfrom\thome\nto\tplayer\ntransitions\t1\n"
+    assert dispatch(nav)==""
+    assert dispatch("$nav\nsystemAnimation\t1\n").starts_with("rise")
+    assert dispatch("$nav\nsystemAnimation\t1\neco\t1\n")==""
+}

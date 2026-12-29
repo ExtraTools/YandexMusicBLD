@@ -1,0 +1,169 @@
+namespace bld
+
+// Semantic colors of mobile RS 2.3.1 (android/ui/common.slint, global T).
+// text, muted, mark, panel, canvas, highlighted row, primary, on-primary,
+// mini player, raised, destructive, sheet, separator and strong text.
+// Blood is a separate choice, never selected implicitly by night mode.
+fn palette(s:Map<str,str>) -> str {
+    let v=appearance(s)
+    if v=="blood" {
+        return "blood fffafd bdb7c0 ff314d 19171b 060406 330c17 ff314d fffafd 251d23 41333b ff8796 19171b 24ffffff f8e9ee"
+    }
+    if v=="amoled" {
+        return "amoled fafafa b4b4bf ffeb00 0c0c0e 000000 282406 ffeb00 141419 111113 1a1a1d ff8e95 000000 20ffffff e6e6e6"
+    }
+    if v=="light" || v=="system" && yes(s,"day") {
+        return "light 141419 5c5c67 865500 f3f3f6 ffffff fff6ce ffeb00 141419 f0f0f4 ffffff be2233 ffffff 12161625 1f1f1f"
+    }
+    "dark fafafa b4b4bf ffeb00 17171b 000000 302d19 ffeb00 141419 232328 303037 ff8e95 1e1e23 14ffffff e6e6e6"
+}
+test "RS starts in dark mode and Blood is an independent fifth theme" {
+    let plan="op\tpalette\n"
+    assert dispatch(plan).starts_with("dark fafafa b4b4bf ffeb00 17171b 000000")
+    assert dispatch("$plan\ntheme\tblood\nday\t1").starts_with("blood fffafd bdb7c0 ff314d")
+    assert dispatch("$plan\ntheme\tsystem\nday\t1").starts_with("light 141419")
+    assert dispatch("$plan\ntheme\tsystem\nday\t0").starts_with("dark fafafa")
+    assert dispatch("$plan\ntheme\tsystem\namoled\t1").starts_with("amoled fafafa")
+    assert dispatch("op\tevent\naction\ttheme:blood")=="theme\tblood"
+    let page=dispatch("op\tui\npage\tappearance\ntheme\tblood")
+    assert page.contains("theme:blood\tBlood\tКрасный шёлк и хром\tcheck")
+    assert page.contains("theme:amoled\tAMOLED")
+    for key in ["dark","light","blood","amoled","system"] {
+        assert dispatch("$plan\ntheme\t$key").split(" ").len()==15
+    }
+}
+
+// Safe dimensions are in density-independent pixels. The Android host has
+// already removed the system bars. Keep one placement for art, title and
+// buttons so asynchronous metadata never moves the play control.
+fn capDp(v:u64,lo:u64,hi:u64) -> u64 { std.num.min(std.num.max(v,lo),hi) }
+fn rsWave(s:Map<str,str>) -> str {
+    let w=capDp(n(s,"width"),220,8192)
+    let available=capDp(n(s,"height"),210,8192)
+    let wide=w>=540 && w>available
+    let h=std.num.max(available,if wide { 254u64 } else { 350u64 })
+    let playing=yes(s,"current")
+    let col=if wide { std.num.min(600u64,(w*52+50)/100) } else { std.num.min(560u64,w) }
+    let left=if wide { 0u64 } else { (w-col)/2 }
+    let edge=if playing { capDp((std.num.max(col,284u64)-284)*10/34,10,32) } else { capDp(col*76/1000,12,32) }
+    let wheel=if wide { std.num.max(52u64,(h-176)/2) }
+        else { std.num.max(242u64,h-capDp((h*26+50)/100,142,202)) }
+    let pad=if playing && wheel>=284 { 106u64 } else { 68u64 }
+    let track=if wide { std.num.min(std.num.max(184u64,(h*64+50)/100),h-66) }
+        else { std.num.min(h-66,wheel-capDp((h*16+50)/100,pad,138)) }
+    let size=capDp(std.num.max(track,130u64)-130,48,96)
+    let art=track-size-12
+    let caption=if playing { 78u64 } else { 98u64 }
+    let name=std.num.max(52u64,std.num.max(art,caption)-caption)
+    let height=std.num.min(std.num.max(art,name)-name,if playing { 64u64 } else { 74u64 })
+    let transport=if playing { 56u64 } else { 0u64 }
+    let badge=if (wide && h>=track+96) || (!wide && wheel>=track+96) { "yes" } else { "no" }
+    let wheelLeft=if wide { col } else { 0u64 }
+    let wheelH=if wide { std.num.min(196u64,h-wheel) } else { h-wheel }
+    "$h\t$left\t$col\t$edge\t$art\t$size\t$track\t$name\t$height\t$transport\t$badge\t$wheelLeft\t$wheel\t$wheelH"
+}
+test "RS portrait anchors match 390 x 842 after removing 24 px and the navigation bar" {
+    let frame="op\trsWave\nwidth\t390\nheight\t754\n"
+    assert dispatch("$frame\ncurrent\t1")=="754\t0\t390\t31\t329\t96\t437\t251\t64\t56\tyes\t0\t558\t196"
+    assert dispatch(frame).starts_with("754\t0\t390\t29\t329\t96\t437\t231\t74\t0\t")
+}
+test "short displays retain the controls, wide mode puts the wheel to the right" {
+    for h in ["210","295","360","408","590","910"] {
+        let q="op\trsWave\nwidth\t320\nheight\t$h\ncurrent\t1"
+        let a=dispatch(q).split("\t")
+        assert a.len()==14 && a[11]=="0"
+        let y=std.num.parse_u64(a[6]) ?? 0
+        let z=std.num.parse_u64(a[12]) ?? 0
+        assert z>y+56
+    }
+    assert dispatch("op\trsWave\nwidth\t640\nheight\t320").contains("\t333\t")
+}
+
+// RS colour stations, emitted in shader order. The per-track seed keeps the
+// tint when the player is minimised or the Android window gets recreated.
+fn keepHue(h:u64,base:u64) -> u64 {
+    if base>=280 { return h%360 }
+    std.num.min(280u64,h)
+}
+fn waveColors(s:Map<str,str>) -> str {
+    let v=n(s,"hue")
+    if !yes(s,"known") || v>360 { return "30 320 50 10 300 50" }
+    let base=(v+280)%360
+    let seed=n(s,"seed")
+    let middle=keepHue(base+40+seed%41,base)
+    let outer=keepHue(base+120+(seed/41)%41,base)
+    let pairInner=keepHue(base+30+(seed/1681)%11,base)
+    let pairMid=keepHue(middle+30+(seed/18491)%11,base)
+    let pairOuter=keepHue(outer+30+(seed/203401)%11,base)
+    "$pairOuter $pairMid $pairInner $outer $middle $base"
+}
+test "track hue order in the RS shader" {
+    assert dispatch("op\twaveColors")=="30 320 50 10 300 50"
+    assert dispatch("op\twaveColors\nhue\t80\nknown\t1")=="150 70 30 120 40 0"
+    assert dispatch("op\twaveColors\nhue\t0\nknown\t1")=="70 350 310 40 320 280"
+    assert dispatch("op\twaveColors\nhue\t330\nknown\t1")=="280 280 280 280 280 250"
+}
+
+// Same positions as the mobile RS player, with a tighter final step on
+// very short windows. All dimensions below are inside Android's safe area.
+fn lowered(a:u64,b:u64) -> u64 { std.num.max(a,b)-b }
+fn rsPlayer(s:Map<str,str>) -> str {
+    let w=capDp(n(s,"width"),220,8192)
+    let h=capDp(n(s,"height"),210,8192)
+    let display=h+std.num.min(n(s,"bars"),200u64)
+    let split=w>=600 && w>h || w>=440 && w*5>=h*6
+    let body=std.num.min(w,if split {1040u64} else {600u64})
+    let left=(w-body)/2
+    let edge=capDp((w*55+500)/1000,16,24)
+    let top=if split {52u64} else {capDp((lowered(display,600)*32+50)/100,60,104)}
+    let room=h-top
+    let fits=room>=394
+    let size=if split {
+        let cap=std.num.min(std.num.min(420u64,(body*42+50)/100),lowered(body,edge+12+226))
+        std.num.min(cap,std.num.max(124u64,lowered(room,if fits {96u64} else {16u64})))
+    } else {
+        std.num.min(body-edge*2,std.num.max(102u64,lowered(room,304)))
+    }
+    let coverX=left+if split { edge } else { (body-size)/2 }
+    let mainX=if split { size+edge+12 } else {0u64}
+    let col=body-mainX
+    let controlX=left+mainX
+    let controlY=if split { top+lowered(size,300)/2 } else { top+size }
+    let avail=lowered(h,controlY)
+    let tight=avail<298
+    let scrub=if avail<234 {65u64} else if tight {80u64} else {96u64}
+    let mid=if avail<234 { capDp(lowered(avail,86),105,147) }
+        else if tight { capDp(46+avail*44/100,154,176) } else {181u64}
+    let tools=if avail<234 { std.num.max(mid+37,lowered(avail,48)) }
+        else if tight { capDp(avail-56,192,238) } else {238u64}
+    let play=if col<256 || avail<234 {54u64} else if tight {64u64} else {72u64}
+    let inset=capDp(lowered(col,256)/4,0,16)
+    let skip=(col/2-inset-16)/2
+    let base=if split { std.num.max(controlY,lowered(top+size,298)) } else {controlY}
+    let card=if split && !fits { std.num.max(base+300,h+6) }
+        else { std.num.max(base+310,if h<base+324 {h+6} else {0u64}) }
+    "rsPlayer\t$left\t$body\t$edge\t$coverX\t$top\t$size\t$controlX\t$controlY\t$col\t$scrub\t$mid\t$tools\t$play\t$inset\t$skip\t$card\n"
+}
+test "player copies RS portrait and short landscape anchors" {
+    let plan=dispatch("op\tui\npage\tplayer\nwidth\t390\nheight\t818\nbars\t24\n")
+    assert plan.contains("rsPlayer\t0\t390\t21\t21\t77\t348\t0\t425\t390\t96\t181\t238\t72\t16\t81\t735")
+    let short=dispatch("op\tui\npage\tplayer\nwidth\t568\nheight\t272")
+    assert short.contains("rsPlayer\t0\t568\t24\t24\t52\t204\t240\t52\t328")
+    for item in ["220 426","272 462","320 496","360 608","390 818","432 926","440 265","568 248","518 294","568 264","710 350","800 452","900 480","1024 552","1040 780","1600 912"] {
+        let a=item.split(" ")
+        let x=a[0]
+        let y=a[1]
+        let f=dispatch("op\tui\npage\tplayer\nwidth\t$x\nheight\t$y").lines()[1].split("\t")
+        assert f.len()==17
+        let box=std.num.parse_u64(f[4]) ?? 0
+        let side=std.num.parse_u64(f[6]) ?? 0
+        let w=std.num.parse_u64(x) ?? 0
+        let h=std.num.parse_u64(y) ?? 0
+        assert box+side<=w && side>=102
+        let mainX=std.num.parse_u64(f[7]) ?? 0
+        let mainY=std.num.parse_u64(f[8]) ?? 0
+        let tools=std.num.parse_u64(f[12]) ?? 0
+        assert mainY+tools+48<=h
+        if w>h && w>=440 { assert mainX>=box+side }
+    }
+}

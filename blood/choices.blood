@@ -1,0 +1,39 @@
+namespace bld
+
+// Stable option IDs keep stored preferences independent of translated labels.
+fn choicePlan(kind:str) -> str {
+    match kind {
+        "lists" => "0\tПо дате добавления\n1\tНедавно обновлённые\n2\tПо алфавиту",
+        "tracks" => "0\tПо умолчанию\n1\tС конца списка\n2\tПо названию\n3\tПо исполнителю\n4\tСначала короткие\n5\tСначала длинные",
+        "downloadQuality" => {
+            let options=""
+            for q in ["inherit","lossless","high","normal","low"] {
+                if !options.is_empty() { options.push("\n") }
+                let label=saveLabel(q)
+                options.push("$q\t$label")
+            }
+            options
+        },
+        "artBudget" => "0\tТолько в памяти\n64\t64 МБ\n128\t128 МБ\n256\t256 МБ\n512\t512 МБ",
+        "musicBudget" => "64\t64 МБ\n128\t128 МБ\n256\t256 МБ\n512\t512 МБ\n1024\t1 024 МБ\n2048\t2 048 МБ",
+        _ => "",
+    }
+}
+fn playlistSort(value:str) -> str {
+    match value {
+        "1" => "Недавно обновлённые",
+        "2" => "По алфавиту",
+        _ => "По дате добавления",
+    }
+}
+test "playlist and song sorting keep separate choices and a default" {
+    let a="op\tui\npage\tbrowse\nsection\tplaylists\n"
+    assert dispatch(a).contains("По дате добавления")
+    assert dispatch("$a\nlistSort\t1").contains("Недавно обновлённые")
+    assert dispatch("$a\nlistSort\t2").contains("По алфавиту")
+    assert dispatch("op\tevent\naction\tplaylistSort")=="dialog\tplaylistSort"
+    assert dispatch("op\tchoices\nkind\ttracks").split("\n").len()==6
+    assert dispatch("op\tchoices\nkind\tlists").split("\n").len()==3
+    assert dispatch("op\tchoices\nkind\tdownloadQuality").starts_with("inherit\t")
+    assert dispatch("op\tchoices\nkind\tunknown")==""
+}

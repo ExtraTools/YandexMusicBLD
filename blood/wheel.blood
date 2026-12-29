@@ -1,0 +1,108 @@
+namespace bld
+
+// For the player the first seed defines the origin. A collection key instead
+// uses the sorted set so that order does not create multiple favourites.
+fn normalizedSeeds(input:str,key:bool) -> str {
+    if input=="" || input.len()>1200 { return "" }
+    let parts=Vec.new<str>()
+    let seen=Map.new<str,str>()
+    for one in input.split(",") {
+        if !radioSeed(one) || parts.len()>=32 { return "" }
+        if (seen.get(one) ?? "") == "" { parts.push(one.clone()) }
+        seen.insert(one.clone(),"1")
+    }
+    if key { parts.sort() }
+    std.text.join(parts,",")
+}
+fn packedSeeds(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let list=v.field("seeds")?
+    let seeds=Vec.new<str>()
+    loop {
+        let .Some(s)=list.next_elem()? else { break }
+        let name=s.as_str()?
+        if !radioSeed(name) || seeds.len()>=32 { return "" }
+        seeds.push(name)
+    }
+    normalizedSeeds(std.text.join(seeds,","),false)
+}
+fn seedTitle(v:std.json.Cursor,seeds:str) -> str {
+    let name=stringField(v,"name")
+    if !name.is_empty() { return name }
+    let seed=seeds.split(",")[0]
+    let key=seed.split(":")[0]
+    match key {
+        "artist"=>"Волна по исполнителю", "album"=>"Волна по альбому", "activity"=>"Под занятие",
+        "track"=>"Волна по треку", "genre"=>"Волна по жанру", _=>"Моя подборка",
+    }
+}
+fn wheelList(v:std.json.Cursor,liked:bool) -> str fails { std.json.Bad } {
+    let items=if liked { v.field("values")?.field("likedWaves")?.field("values")?.field("liked")? }
+        else { v.field("items")? }
+    let result=""
+    loop {
+        let .Some(it)=items.next_elem()? else { break }
+        let d=it.field("data") ?? it
+        let wave=d.field("wave") ?? d
+        let seeds=packedSeeds(wave) ?? ""
+        if seeds.is_empty() { continue }
+        let title=seedTitle(wave,seeds)
+        if liked {
+            result.push("station\t$seeds\t\t$title\tЛюбимая волна\n")
+        } else {
+            let caption=stringField(it,"description")
+            let agent=d.field("agent") ?? d
+            let cover=agent.field("cover") ?? agent
+            let uri=stringField(cover,"uri")
+            let tint=stringField(cover,"color")
+            let form=stringField(agent.field("entity") ?? agent,"type")
+            let badge=stringField(it,"style")
+            result.push("$seeds\t$title\t$caption\t$uri\t$tint\t$form\t$badge\n")
+        }
+    }
+    result
+}
+fn waveActions(value:str) -> str {
+    let normalized=normalizedSeeds(value,false)
+    if normalized=="" { return "" }
+    let primary=normalized.split(",")[0]
+    if primary=="user:onyourwave" || primary=="diversity:reshuffle" || primary.starts_with("playlist:") { return "" }
+    let actions="like"
+    if !primary.starts_with("multivibe:") && !primary.starts_with("user:") { actions.push(",share") }
+    if primary==normalized { actions.push(",pin") }
+    actions
+}
+fn wheelPlan(s:Map<str,str>) -> str {
+    let kind=val(s,"kind")
+    if kind=="likedWaves" { return "JSON\t/collection/sync\t{\"likedWaves\":{\"allValuesRequired\":true}}" }
+    let raw=val(s,"id")
+    let seeds=normalizedSeeds(raw,kind=="likeWave" || kind=="unlikeWave")
+    let escaped=seeds.replace(",","\",\"")
+    if kind=="wheel" {
+        if escaped=="" { return "JSON\t/wheel/new\t{}" }
+        return "JSON\t/wheel/new\t{\"context\":{\"type\":\"WAVE\",\"data\":{\"seeds\":[\"$escaped\"]}}}"
+    }
+    let actions=waveActions(raw)
+    if actions=="" { return "" }
+    if kind=="shareWave" && actions.contains("share") { return "PUT\t/wave/v1/shares\t{\"seeds\":[\"$escaped\"]}" }
+    if kind=="likeWave" || kind=="unlikeWave" {
+        let action=if kind=="likeWave" { "like" } else { "unlike" }
+        return "JSON\t/collection/v1/waves/$action\t{\"waves\":[{\"seeds\":[\"$escaped\"]}]}"
+    }
+    ""
+}
+test "wheel combines context and vocabulary" {
+    let row=r##"{"items":[{"data":{"wave":{"name":"В пути","seeds":["activity:road","settingLanguage:ru"]},"agent":{"cover":{"uri":"images/%%","color":"#000000"}}},"description":"Дорога"},{"data":{"wave":{"seeds":["bad\""]}}}]}"##
+    let s=decode("wheel",row)?
+    assert s=="activity:road,settingLanguage:ru\tВ пути\tДорога\timages/%%\t#000000\t\t\n"
+    assert normalizedSeeds("genre:rock,artist:24,genre:rock",true)=="artist:24,genre:rock"
+    assert dispatch("op\trequest\nkind\twave\nid\tactivity:road,settingLanguage:ru\n").contains("\"activity:road\",\"settingLanguage:ru\"")
+    assert !dispatch("op\trequest\nkind\twave\nid\tbad:value,\\\"\n").contains("bad")
+}
+test "collection restrictions on station actions" {
+    assert waveActions("user:onyourwave")==""
+    assert waveActions("genre:rock")=="like,share,pin"
+    assert dispatch("op\trequest\nkind\tshareWave\nid\tuser:favorite\n")==""
+    assert dispatch("op\trequest\nkind\tlikeWave\nid\tgenre:metal,artist:55\n").contains("\"artist:55\",\"genre:metal\"")
+    let fixture=r#"{"values":{"likedWaves":{"values":{"liked":[{"seeds":["artist:108"]}]}}}}"#
+    assert decode("likedWaves",fixture)?.starts_with("station\tartist:108")
+}

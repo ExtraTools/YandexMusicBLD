@@ -1,0 +1,135 @@
+namespace bld
+
+fn musicOwner(v:str) -> bool {
+    if !validKey(v.replace(".","_")) || v.starts_with(".") || v.contains("..") || v.ends_with(".") { return false }
+    true
+}
+fn musicLink(raw:str) -> str {
+    let source=raw.trim()
+    // The intent may contain an old http link. Only the validated IDs reach
+    // request planning. We never open the original URL or make a cleartext request.
+    if source.len()>1800 || (!source.starts_with("https://music.yandex.") && !source.starts_with("http://music.yandex.")) { return "" }
+    let base=source.split("?")[0].split("#")[0]
+    let path=if base.ends_with("/") { base[0..base.len()-1].clone() } else { base.clone() }
+    let parts=path.split("/")
+    if parts.len()<5 { return "" }
+    if parts[2]!="music.yandex.ru" && parts[2]!="music.yandex.com" && parts[2]!="music.yandex.kz" && parts[2]!="music.yandex.by" { return "" }
+    let route=parts[3]
+    let key=parts[4]
+    if parts.len()!=5 && parts.len()!=7 { return "" }
+    if route=="users" && musicOwner(key) && parts.len()==7 && parts[5]=="playlists" && numberId(parts[6]) {
+        let kind=parts[6]
+        return "sharedList\t$kind\t$key"
+    }
+    if parts.len()==7 && route!="album" { return "" }
+    if route=="playlists" && musicOwner(key) { return "uuidList\t$key" }
+    if !numberId(key) { return "" }
+    if route=="track" { return "tracks\t$key" }
+    if route=="album" {
+        if parts.len()==7 {
+            if parts[5]!="track" || !numberId(parts[6]) { return "" }
+            let id=parts[6]
+            return "tracks\t$id" }
+        return "album\t$key"
+    }
+    if route=="artist" { return "artist\t$key" }
+    ""
+}
+fn shareLink(s:Map<str,str>) -> str {
+    let kind=val(s,"kind")
+    let id=val(s,"id")
+    let album=val(s,"album")
+    let root="https://music.yandex.ru"
+    if kind=="uuidList" && validKey(id) { return "$root/playlists/$id" }
+    if !numberId(id) { return "" }
+    if kind=="album" || kind=="artist" { return "$root/$kind/$id" }
+    if kind=="playlist" || kind=="sharedList" {
+        let uid=val(s,"uid")
+        if musicOwner(uid) { return "$root/users/$uid/playlists/$id" }
+        return ""
+    }
+    if kind=="tracks" && numberId(album) { return "$root/album/$album/track/$id" }
+    "$root/track/$id"
+}
+fn songCount(amount:u64) -> str {
+    let last=amount%10
+    let teen=amount%100
+    let form=if teen>=11 && teen<=14 { "треков" }
+        else if last==1 { "трек" }
+        else if last>=2 && last<=4 { "трека" }
+        else { "треков" }
+    let digits=if amount<=999 { "$amount" } else { groupedCount("$amount") }
+    "$digits $form"
+}
+test "one count for the likes tab and the collection" {
+    assert songCount(0)=="0 треков" && songCount(101)=="101 трек"
+    assert songCount(114)=="114 треков" && songCount(21)=="21 трек"
+    assert songCount(409)=="409 треков" && songCount(1502)=="1 502 трека"
+    assert dispatch("op\tui\npage\tcollection\nliked\t24\nsigned\t1\nvisible\t3").contains("rsLiked\t24 трека")
+    assert dispatch("op\tui\npage\tlikes\nvisible\t24").contains("rsLikeTools\t24 трека")
+}
+fn listHeader(s:Map<str,str>) -> str {
+    let count=n(s,"visible")
+    if val(s,"page")=="likes" && val(s,"theme")!="blood" { let label=songCount(count)
+        return "rsLikeTools\t$label\n" }
+    let minutes=n(s,"minutes")
+    let time=if minutes>=60 { let h=minutes/60
+        let min=minutes%60
+        "$h ч $min мин"
+    } else { "$minutes мин" }
+    let label=if minutes==0 { "Треков · $count" } else { "Треков · $count     $time" }
+    "playall\t$label\n"
+}
+fn recognizeAudio(mime:str) -> bool {
+    if mime.starts_with("audio/") { return true }
+    mime=="application/ogg" || mime=="application/flac"
+}
+fn audioLabel(s:Map<str,str>) -> str {
+    let mime=val(s,"mime")
+    let name=match mime {
+        "audio/mpeg" | "audio/mp3" => "MP3",
+        "audio/flac" | "application/flac" | "audio/x-flac" => "FLAC",
+        "audio/aac" | "audio/mp4a-latm" => "AAC",
+        "audio/mp4" | "audio/x-m4a" => "M4A",
+        "audio/x-wav" | "audio/wav" | "audio/raw" => "WAV",
+        "audio/ogg" | "application/ogg" | "audio/vorbis" => "OGG",
+        "audio/opus" => "OPUS",
+        _ => if recognizeAudio(mime) { "Аудио" } else { "" },
+    }
+    if name=="" { return "" }
+    let rate=n(s,"rate")
+    let bits=n(s,"bitrate")/1000
+    let out=name.clone()
+    if bits>0 && bits<=1024 && name!="FLAC" && name!="WAV" { out.push(" · $bits кбит/с") }
+    if rate>=8000 && rate<1000000 {
+        let khz=decimalTime(rate).replace(".",",")
+        let hz=if khz.ends_with("00") && khz.contains(",") { khz[0..khz.len()-2].clone() } else { khz.clone() }
+        out.push(" · $hz кГц")
+    }
+    out
+}
+test "recognise Yandex links without accepting look-alike hosts" {
+    assert musicLink("https://music.yandex.ru/album/3/track/27?foo=9")=="tracks\t27"
+    assert musicLink("https://music.yandex.ru/users/test.me/playlists/8")=="sharedList\t8\ttest.me"
+    assert musicLink("https://music.yandex.ru@bad.com/album/3")==""
+    assert musicLink("https://music.yandex.ru/users/../playlists/8")==""
+    assert musicLink("file:///bad")==""
+    assert dispatch("op\tshare\nkind\ttracks\nid\t99\nalbum\t12\n")=="https://music.yandex.ru/album/12/track/99"
+}
+test "audio labels describe the actual file" {
+    assert dispatch("op\taudioLabel\nmime\taudio/flac\nrate\t44100\n")=="FLAC · 44,1 кГц"
+    assert dispatch("op\taudioLabel\nmime\taudio/mpeg\nbitrate\t320000\nrate\t48000\n")=="MP3 · 320 кбит/с · 48 кГц"
+    assert dispatch("op\taudioLabel\nmime\tvideo/mp4\n")==""
+}
+
+test "legacy links become identifiers only and invalid tails stay inert" {
+    assert musicLink("http://music.yandex.ru/album/3/track/27/?utm=x")=="tracks\t27"
+    assert musicLink("http://music.yandex.by/users/a.b/playlists/17/#id")=="sharedList\t17\ta.b"
+    assert musicLink("https://music.yandex.ru/artist/65/")=="artist\t65"
+    assert musicLink("https://music.yandex.ru/track/27/extra/path")==""
+    assert musicLink("https://music.yandex.ru/album/5/track/../")==""
+    assert musicLink("http://music.yandex.kz.evil.example/track/2")==""
+    assert musicLink("https://music.yandex.ru@evil.example/track/2")==""
+    assert musicLink("https://music.yandex.com/users/a%2Fb/playlists/5")==""
+}
+

@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "items": [
+    {
+      "id": "silk-launch-01",
+      "platform": "android",
+      "kind": "news",
+      "min_version": "0.1.0",
+      "min_build": 2,
+      "title": "Добро пожаловать в Alpha",
+      "body": "Войди через Яндекс или добавь музыку с телефона.",
+      "html": "<p>Войди через Яндекс или добавь <b>музыку с телефона</b>.</p>",
+      "action": "history"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+/build/
+*.p12
+*.jks
+*.keystore
+*.pem
+*.apk
+*.idsig
+*.ympatch
+local.properties
+.env*
+*.pyc
+__pycache__/
+ApiConfig.java
+

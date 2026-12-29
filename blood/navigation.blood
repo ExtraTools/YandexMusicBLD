@@ -1,0 +1,113 @@
+namespace bld
+
+// Saved order is independent of the current translation, screen width and
+// overflow. Never write a synthetic "more" destination to preferences.
+fn tabName(id:str) -> str {
+    match id {
+        "home"=>"Моя волна\twave",
+        "overview"=>"Обзор\tradio",
+        "concerts"=>"Концерты\tconcert",
+        "collection"=>"Коллекция\tcollection",
+        "likes"=>"Лайки\tlike",
+        "playlists"=>"Плейлисты\tqueue",
+        "favoriteAlbums"=>"Альбомы\talbum",
+        "history"=>"История\tclock",
+        "favoriteArtists"=>"Артисты\tprofile",
+        "blocked"=>"Дизлайки\tdislike",
+        _=>"",
+    }
+}
+fn tabOrder(raw:str) -> str {
+    let ordered=Vec.new<str>()
+    let seen=Map.new<str,str>()
+    if raw.len()<=500 {
+        for id in raw.split(",") {
+            if tabName(id)!="" && (seen.get(id) ?? "")=="" {
+                ordered.push(id.clone())
+                seen.insert(id.clone(),"1")
+            }
+        }
+    }
+    if ordered.len()==0 { return "home,collection,likes" }
+    std.text.join(ordered,",")
+}
+fn editTabs(s:Map<str,str>) -> str {
+    let order=tabOrder(val(s,"tabs"))
+    let id=val(s,"id")
+    let direction=val(s,"direction")
+    if direction=="reset" { return tabOrder("") }
+    if tabName(id)=="" { return order }
+    let parts=order.split(",")
+    let out=Vec.new<str>()
+    for i in 0..parts.len() {
+        let t=parts[i]
+        if t==id {
+            if parts.len()==1 { return order }
+            if direction=="toggle" { continue }
+            if direction=="up" && i>0 { out.push(parts[i-1].clone()) }
+            else if direction=="down" && i+1<parts.len() { out.push(parts[i+1].clone()) }
+            else { out.push(t.clone()) }
+        } else if (direction=="up" && i+1<parts.len() && parts[i+1]==id) || (direction=="down" && i>0 && parts[i-1]==id) {
+            out.push(id.clone())
+        } else { out.push(t.clone()) }
+    }
+    if out.len()==parts.len() && direction=="toggle" { out.push(id.clone()) }
+    std.text.join(out,",")
+}
+fn tabBar(s:Map<str,str>) -> str {
+    let items=tabOrder(val(s,"tabs")).split(",")
+    let data=""
+    for i in 0..items.len() {
+        let id=items[i]
+        let label=tabName(id)
+        let slot=if items.len()>5 && i>=4 { "extra" } else { "direct" }
+        data.push("$slot\t$id\t$label\n")
+    }
+    data
+}
+fn navigationSettings(s:Map<str,str>) -> str {
+    let ui=head("Нижняя панель","back","")
+    ui.push(text("Меняй порядок стрелками. Если выбрать больше пяти разделов, остальные появятся в «Ещё»."))
+    let shown=Map.new<str,str>()
+    let order=tabOrder(val(s,"tabs")).split(",")
+    for i in 0..order.len() {
+        let id=order[i]
+        let label=tabName(id)
+        if i==4 && order.len()>5 { ui.push(group("Ещё")) }
+        let up=if i>0 { "1" } else { "0" }
+        let down=if i+1<order.len() { "1" } else { "0" }
+        ui.push("tabChoice\t$id\t$label\t1\t$up\t$down\n")
+        shown.insert(id.clone(),"1")
+    }
+    if order.len()<10 { ui.push(group("Другие разделы")) }
+    for id in "home,overview,concerts,collection,likes,playlists,favoriteAlbums,history,favoriteArtists,blocked".split(",") {
+        if (shown.get(id) ?? "")=="1" { continue }
+        let label=tabName(id)
+        ui.push("tabChoice\t$id\t$label\t0\t0\t0\n")
+    }
+    ui.push(item("resetTabs","Вернуть стандартную панель","","refresh"))
+    ui
+}
+fn blockedMenu() -> str {
+    let ui=head("Дизлайки","back","search")
+    ui.push(item("dislikedTracks","Скрытые треки","Не рекомендовать эти треки","dislike"))
+    ui.push(item("dislikedArtists","Скрытые исполнители","Управление рекомендациями","profile"))
+    ui
+}
+test "tab overflow always follows the order of selection" {
+    let p=dispatch("op\ttabs\ntabs\thome,collection,home,fake,likes,concerts,overview,history\n")
+    assert p.starts_with("direct\thome\tМоя волна\t")
+    assert !p.contains("fake")
+    assert p.contains("extra\toverview\t")
+    assert p.contains("extra\thistory\t")
+    assert !dispatch("op\ttabs\ntabs\thome,collection,likes,concerts,overview").contains("extra")
+}
+test "navigation editor never empties the bar" {
+    let op="op\teditTabs\ntabs\thome,likes,overview\nid\tlikes\ndirection\t"
+    assert dispatch("${op}up")=="likes,home,overview"
+    assert dispatch("${op}down")=="home,overview,likes"
+    assert dispatch("${op}toggle")=="home,overview"
+    assert dispatch("op\teditTabs\ntabs\tlikes\nid\tlikes\ndirection\ttoggle")=="likes"
+    assert dispatch("op\teditTabs\ntabs\tlikes\nid\thome\ndirection\ttoggle")=="likes,home"
+    assert dispatch("op\tui\npage\tnavigation").contains("tabChoice\tfavoriteArtists")
+}

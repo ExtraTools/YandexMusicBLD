@@ -1,0 +1,115 @@
+namespace bld
+
+// Android parses RFC 3339 into UTC seconds. Version targeting and safety
+// checks are identical for the cached notices and freshly fetched ones.
+fn notice(s:Map<str,str>) -> str {
+    let id=val(s,"id")
+    let category=val(s,"kind")
+    let action=val(s,"action")
+    let platform=val(s,"platform")
+    if !validKey(id.replace(".","-")) || id.len()>80 || !yes(s,"enabled") || yes(s,"hidden") { return "" }
+    if platform!="" && platform!="all" && platform!="android" { return "" }
+    if category!="news" && category!="info" && category!="important" { return "" }
+    if action!="" && action!="history" && action!="updates" && action!="windows" { return "" }
+    let time=n(s,"now")
+    if n(s,"begin")>time || time>=n(s,"end") { return "" }
+    let min=val(s,"minVersion")
+    let max=val(s,"maxVersion")
+    let version=alphaVersion(val(s,"version"))
+    if version==0 { return "" }
+    if min!="" && (alphaVersion(min)==0 || version<alphaVersion(min)) { return "" }
+    if max!="" && (alphaVersion(max)==0 || version>alphaVersion(max)) { return "" }
+    let build=n(s,"build")
+    if build==0 || build<n(s,"minBuild") || build>n(s,"maxBuild") { return "" }
+    let title=val(s,"title").trim()
+    if title.is_empty() || title.len()>256 { return "" }
+    match action {
+        "windows"=>"windows\tВерсия для ПК",
+        "updates"=>"updates\tК обновлениям",
+        "history"=>"updates\tИстория версий",
+        _=>"close\tПонятно",
+    }
+}
+test "Alpha news honors dismissed ids, time, build and platform" {
+    let a="op\tnotice\nid\twave-1\nversion\t0.1.0\nbuild\t2\nmaxBuild\t2\nnow\t300\nbegin\t300\nend\t340\nkind\tnews\nenabled\t1\ntitle\tВолна\n"
+    assert dispatch(a)=="close\tПонятно"
+    assert dispatch("$a\nminVersion\t0.1.0\naction\tupdates\n").starts_with("updates")
+    assert dispatch("$a\nplatform\twindows\n")==""
+    assert dispatch("$a\nend\t300\n")==""
+    assert dispatch("$a\nhidden\t1\n")==""
+    assert dispatch("$a\nminBuild\t3\n")==""
+    assert dispatch("$a\nminVersion\t2.3.1\n")==""
+    assert dispatch("$a\naction\thttps://example.org\n")==""
+}
+
+// Convert the RS notice vocabulary into local text spans. Only the two
+// built-in navigation destinations can be clicked. No scripts or images.
+fn newsMarkup(html:str) -> str {
+    if html.len()>32000 { return "" }
+    let out=""
+    let end=""
+    let pos=0
+    let count=0u64
+    let inLink=false
+    let list=""
+    let number=0u64
+    while pos<html.len() {
+        let start=html.find_from("<",pos) ?? { out.push(html[pos..]);break }
+        out.push(html[pos..start])
+        let stop=html.find_from(">",start+1) ?? { return "" }
+        if stop-start>40 || count>=256 { return "" }
+        count=count+1
+        let tag=html[start+1..stop].trim().clone()
+        pos=stop+1
+        if tag=="br" || tag=="br/" || tag=="br /" { out.push("<br>");continue }
+        if tag=="hr" || tag=="hr/" || tag=="hr /" { out.push("<p>• · •</p>");continue }
+        if tag.starts_with("/") {
+            let close="<$tag>"
+            if !end.ends_with(close) { return "" }
+            end=end[..end.len()-close.len()].clone()
+            if tag=="/a" { inLink=false }
+            if tag=="/ol" || tag=="/ul" { list="";continue }
+            if tag=="/li" { out.push("</p>");continue }
+            out.push(close)
+            continue
+        }
+        let name=match tag {
+            "p"|"b"|"i"|"u"|"em"|"strong"|"code"|"s"|"del"|"small"|"blockquote"|"h1"|"h2"|"h3"|"h4"|"li"|"ul"|"ol"=>tag.clone(),
+            "a href=\"#history\""|"a href=\"#updates\""|"a href='#history'"|"a href='#updates'"=>"a",
+            _=>return "",
+        }
+        if name=="a" {
+            if inLink { return "" }
+            inLink=true
+        }
+        end.push("</$name>")
+        if end.len()>78 { return "" }
+        if name=="ul" || name=="ol" {
+            if list!="" { return "" }
+            list=name.clone()
+            number=0
+            continue
+        }
+        if name=="li" {
+            if list=="" { return "" }
+            number=number+1
+            if list=="ol" { out.push("<p>$number. ") } else { out.push("<p>• ") }
+            continue
+        }
+        out.push("<$tag>")
+    }
+    if end!="" { return "" }
+    out
+}
+test "notice text supports RS formatting and strictly local links" {
+    assert dispatch("op\tnewsMarkup\nhtml\t<h2>Версия</h2><ol><li>Первый</li><li>Второй</li></ol>").contains("<p>2. Второй</p>")
+    assert newsMarkup("<a href=\"#updates\"><b>Журнал</b></a>").starts_with("<a href=")
+    assert newsMarkup("<a href='#history'>Релизы</a>")!=""
+    assert newsMarkup("<p>Тест<br/>два</p><hr/>").contains("два")
+    assert newsMarkup("<a href=\"https://example.org\">Тест</a>")==""
+    assert newsMarkup("<a href='#history'><a href='#history'>x</a></a>")==""
+    assert newsMarkup("<i>Не закрыт")==""
+    assert newsMarkup("<i>Текст</p>")==""
+    assert newsMarkup("<script>x</script>")==""
+    assert newsMarkup("<b onclick=x>ошибка</b>")==""
+}

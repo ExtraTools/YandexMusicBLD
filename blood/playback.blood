@@ -1,0 +1,122 @@
+namespace bld
+
+// A single alarm near the end of the track replaces polling for an overlap.
+// "prime" is a request to prepare the next media source, not a play event.
+fn transition(s:Map<str,str>) -> str {
+    if !yes(s,"playing") || !yes(s,"autonext") || yes(s,"seeking") || yes(s,"buffering") { return "" }
+    if yes(s,"sleepEnd") || yes(s,"episode") || val(s,"repeat")=="one" { return "" }
+    if !yes(s,"next") || yes(s,"nextEpisode") || n(s,"speed")!=100 { return "" }
+    if yes(s,"eco") && !yes(s,"savePrefetch") { return "" }
+    let duration=n(s,"duration")
+    let nextLen=n(s,"nextLen")
+    let pos=n(s,"position")
+    if duration<3500 || pos>=duration { return "" }
+    let remaining=duration-pos
+    let requested=std.num.min(n(s,"fade"),12)*1000
+    let half=if nextLen>0 { std.num.min(duration,nextLen)/2 } else { duration/2 }
+    let fade=std.num.min(requested,half)
+    if fade==0 && !yes(s,"preload") { return "" }
+    if !yes(s,"local") && (yes(s,"offline") || !yes(s,"preload")) { return "" }
+    let guard=if yes(s,"local") { if fade>=5000 { 9000u64 } else { 4500u64 } } else { 14000u64 }
+    if !yes(s,"primed") {
+        if yes(s,"pending") || remaining<380 { return "" }
+        if remaining>fade+guard { let delay=remaining-fade-guard
+             return "alarm\t$delay" }
+        return "prime"
+    }
+    if fade==0 { return "" }
+    if remaining>fade { let delay=remaining-fade
+             return "alarm\t$delay" }
+    if remaining<220 { return "" }
+    "blend\t$remaining"
+}
+fn playbackOptions(s:Map<str,str>) -> str {
+    let ui=head("Воспроизведение","back","")
+    ui.push(group("Между треками"))
+    ui.push(item("fadeTime","Плавный переход",val(s,"fadeLabel"),"wave"))
+    ui.push(opt(s,"preload","Готовить первый и следующий треки","download"))
+    if yes(s,"preload") { ui.push(text("Для Моей волны заранее получаем список и ссылку на первый трек. Музыка заиграет после нажатия.")) }
+    if !yes(s,"preload") { ui.push(text("Без предзагрузки плавный переход доступен для файлов на устройстве.")) }
+    if yes(s,"eco") && !yes(s,"savePrefetch") { ui.push(text("Предзагрузка приостановлена для экономии заряда.")) }
+    ui.push(group("Управление"))
+    ui.push(item("tempo","Скорость",val(s,"speedLabel"),"speed"))
+    ui.push(opt(s,"autonext","Играть следующий трек","next"))
+    if yes(s,"autonext") { ui.push(opt(s,"autowave","После очереди включать Мою волну","wave")) }
+    ui.push(opt(s,"addToEnd","Добавлять треки в конец плейлиста","queue"))
+    ui.push(opt(s,"resume","Запоминать позицию","clock"))
+    ui.push(opt(s,"plainLyrics","Текст без синхронизации","queue"))
+    ui.push(group("История"))
+    ui.push(opt(s,"private","Приватное прослушивание","profile"))
+    ui.push(text("В приватном режиме BLD не пополняет историю и не отправляет события прослушивания. Сервис по-прежнему получает запросы на музыку."))
+    ui
+}
+test "fade waits for the next prepared song and protects podcasts" {
+    let start="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\nfade\t6\nduration\t132000\nposition\t126000\n"
+    assert dispatch(start)==""
+    assert dispatch("$start\nlocal\t1\n")=="prime"
+    assert dispatch("$start\nlocal\t1\nprimed\t1\n")=="blend\t6000"
+    assert dispatch("$start\npreload\t1\npending\t1\n")==""
+    assert dispatch("$start\npreload\t1\nprimed\t1\nepisode\t1\n")==""
+    assert dispatch("$start\npreload\t1\nprimed\t1\nsleepEnd\t1\n")==""
+    assert dispatch("$start\npreload\t1\nprimed\t1\neco\t1\n")==""
+    assert dispatch("$start\npreload\t1\nprimed\t1\noffline\t1\n")==""
+    assert dispatch("$start\npreload\t1\nprimed\t1\nnextLen\t6000\n")=="alarm\t3000"
+    assert dispatch("$start\npreload\t1\nprimed\t1\nposition\t131902\n")==""
+}
+// A decoder or read failure gets one retry. A missing output can outlive
+// the first retry while Android restarts audioserver. Allow one longer
+// wait only for a second consecutive failure of the output itself.
+fn recovery(s:Map<str,str>) -> str {
+    if !yes(s,"front") || !yes(s,"same") || !yes(s,"wanted") { return "fail" }
+    // A platform codec crash is independent of the media transport. Rebind
+    // using the completed local cache whenever possible. A read fault alone
+    // can fall back to a fresh direct stream.
+    if !yes(s,"local") && yes(s,"offline") { return "fail" }
+    // With audio policy restarting Android may report MEDIA_ERROR_UNKNOWN and
+    // ENODEV or DEAD_OBJECT. Keep the same source while the output stabilises.
+    let outputGone=val(s,"extra")=="-19" || val(s,"extra")=="-32"
+    if val(s,"what")=="1" && outputGone {
+        if !yes(s,"retried") { return "route" }
+        if val(s,"routeAttempts")=="1" { return "routeWait" }
+        return "fail"
+    }
+    if yes(s,"retried") { return "fail" }
+    if yes(s,"cached") && !yes(s,"offline") && val(s,"extra")!="-2147483648" && val(s,"what")!="100" { return "direct" }
+    if val(s,"what")=="100" || (val(s,"what")=="1" && val(s,"extra")=="-2147483648") {
+        return "rebind"
+    }
+    "fail"
+}
+test "device codec recovery cannot loop, resume a paused song or bypass offline" {
+    let a="op\trecover\nfront\t1\nsame\t1\nwanted\t1\nwhat\t1\nextra\t-2147483648\n"
+    assert dispatch(a)=="rebind"
+    assert dispatch("$a\nretried\t1")=="fail"
+    assert dispatch("$a\nwanted\t0")=="fail"
+    assert dispatch("$a\ncached\t1")=="rebind"
+    assert dispatch("$a\ncached\t1\nextra\t-1004")=="direct"
+    assert dispatch("$a\noffline\t1")=="fail"
+    assert dispatch("$a\noffline\t1\nlocal\t1")=="rebind"
+    assert dispatch("$a\nextra\t-1010")=="fail"
+    assert dispatch("$a\nextra\t-19")=="route"
+    assert dispatch("$a\nextra\t-32\ncached\t1")=="route"
+    assert dispatch("$a\nextra\t-19\nretried\t1")=="fail"
+    assert dispatch("$a\nextra\t-19\nwanted\t0")=="fail"
+    assert dispatch("$a\nextra\t-32\noffline\t1")=="fail"
+    assert dispatch("$a\nextra\t-19\noffline\t1\nlocal\t1")=="route"
+    assert dispatch("$a\nextra\t-1004\ncached\t1\nretried\t1")=="fail"
+}
+
+test "a long audio server restart only retries the active source twice" {
+    let a="op\trecover\nfront\t1\nsame\t1\nwanted\t1\nwhat\t1\nextra\t-19\nretried\t1\nrouteAttempts\t1\n"
+    assert dispatch(a)=="routeWait"
+    assert dispatch("$a\nextra\t-32")=="routeWait"
+    assert dispatch("$a\noffline\t1\nlocal\t1")=="routeWait"
+    assert dispatch("$a\noffline\t1")=="fail"
+    assert dispatch("$a\nfront\t0")=="fail"
+    assert dispatch("$a\nsame\t0")=="fail"
+    assert dispatch("$a\nwanted\t0")=="fail"
+    assert dispatch("$a\nwhat\t100")=="fail"
+    assert dispatch("$a\nextra\t-1004\ncached\t1")=="fail"
+    assert dispatch("$a\nrouteAttempts\t0")=="fail"
+    assert dispatch("$a\nrouteAttempts\t2")=="fail"
+}

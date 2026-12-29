@@ -1,0 +1,67 @@
+package app.local.yandexmusicbld;
+
+import android.os.Bundle;
+import java.util.*;
+import static app.local.yandexmusicbld.Core.*;
+
+/** Android caps the size of saved instance state. Large lists stay in the
+ * process only. Cold restore falls back to a safe page below a lost feed. */
+final class ScreenMemory {
+    private final Browse.Memory catalog;
+    private final Landing.Memory landing;
+    private final List<Track> matches;
+    private final Map<String,String> filters;
+    private final String query,account,sections;
+    private final LoginPanel login;
+    private final int epoch,next,pages;
+    ScreenMemory(Main h){
+        catalog=new Browse.Memory(h.browse);landing=new Landing.Memory(h.landing);
+        matches=new ArrayList<>(h.matches);filters=new HashMap<>(h.listQueries);
+        login=h.signIn;query=h.query;account=Net.uid();epoch=Net.epoch;next=h.searchPanel.next;pages=h.searchPanel.pages;sections=h.searchPanel.sections;
+    }
+    private static Bundle subset(Map<String,Integer> map){
+        Bundle data=new Bundle();int n=0;
+        for(Map.Entry<String,Integer> e:map.entrySet()){
+            if(n>=45)break;if(e.getKey().length()>190)continue;
+            data.putInt(e.getKey(),e.getValue());n++;
+        }
+        return data;
+    }
+    private static void restoreInts(Bundle values,Map<String,Integer> to){
+        if(values==null)return;
+        for(String k:values.keySet())to.put(k,values.getInt(k));
+    }
+    static void save(Main h,Bundle out){
+        h.remember();h.downloads.save(out);out.putBoolean("issuesOnly",h.issuesOnly);out.putInt("activeBand",h.activeBand);
+        out.putString("page",h.page);out.putString("tab",h.tab);out.putBoolean("savedOnly",h.savedOnly);
+        out.putBundle("positions",subset(h.positions));out.putBundle("offsets",subset(h.offsets));
+        ArrayList<String> stack=new ArrayList<>();
+        for(String page:h.stack){if(stack.size()>=48)break;stack.add(page);}
+        out.putStringArrayList("back",stack);
+    }
+    private static boolean transientPage(String page){
+        return page.equals("listing")||page.equals("browse")||page.startsWith("landing/")||page.startsWith("tag/");
+    }
+    static void restore(Main h,Bundle state,Object retained){
+        h.downloads.restore(state);h.issuesOnly=state.getBoolean("issuesOnly");h.activeBand=Math.max(0,Math.min(9,state.getInt("activeBand",4)));
+        h.page=state.getString("page","home");h.tab=state.getString("tab","home");h.savedOnly=state.getBoolean("savedOnly");
+        restoreInts(state.getBundle("positions"),h.positions);restoreInts(state.getBundle("offsets"),h.offsets);
+        ArrayList<String> previous=state.getStringArrayList("back");
+        if(previous!=null)h.stack.addAll(previous);
+        if(retained instanceof ScreenMemory){
+            ScreenMemory m=(ScreenMemory)retained;
+            if(m.epoch==Net.epoch)h.signIn=m.login;
+            if(m.epoch==Net.epoch&&m.account.equals(Net.uid())){
+                h.query=m.query;h.matches.addAll(m.matches);h.listQueries.putAll(m.filters);
+                h.searchPanel.next=m.next;h.searchPanel.pages=m.pages;h.searchPanel.sections=m.sections;
+                h.landing.restore(m.landing);h.browse.restore(m.catalog);
+                return;
+            }
+        }
+        h.stack.removeIf(ScreenMemory::transientPage);
+        if(transientPage(h.page)){
+            if(!h.stack.isEmpty())h.page=h.stack.pop();
+            else h.tab=h.page="home";
+        }
+    }
+}

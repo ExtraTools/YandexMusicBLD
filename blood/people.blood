@@ -1,0 +1,38 @@
+namespace bld
+
+// Preserve the full artist and release lists on demand. A track's library
+// snapshot stores only its primary links to keep scrolling and startup light.
+fn trackPeople(v:std.json.Cursor) -> str {
+    let first=v.index(0) ?? v
+    let track=first.field("track") ?? first
+    let artists=track.field("artists") ?? track
+    let albums=track.field("albums") ?? track
+    let people=blockRows(artists,"artist_item") ?? ""
+    let releases=blockRows(albums,"album_item") ?? ""
+    "$people$releases"
+}
+fn artistOptions(s:Map<str,str>) -> str {
+    let entity=val(s,"type")
+    if !numberId(val(s,"id")) { return "" }
+    let list=""
+    if entity=="artist" {
+        list.push("open\tТреки исполнителя\nstation\tВолна по исполнителю\n")
+        list.push("discography\tДискография\nartistFriends\tПохожие исполнители\n")
+        list.push("likeArtist\tДобавить в коллекцию\nunlikeArtist\tУбрать из коллекции\n")
+        list.push("dislikeArtist\tНе рекомендовать\nallowArtist\tВернуть в рекомендации\n")
+    } else if entity=="album" {
+        list.push("open\tОткрыть альбом\nstation\tВолна по альбому\n")
+        list.push("likeAlbum\tДобавить в коллекцию\nunlikeAlbum\tУбрать из коллекции\n")
+    } else { return "" }
+    list.push("share\tПоделиться\n")
+    list
+}
+test "credits preserve guests, multiple releases and rejected URLs" {
+    let document=r#"{"result":[{"artists":[{"name":"Ира","id":13},{"name":"Дуэт","id":14},{"name":"Спам","id":"../foo"}],"albums":[{"id":16,"title":"Альбом"},{"id":17,"title":"Сингл"}]}]}"#
+    let rows=decode("people",document)?
+    assert rows.contains("artist\t13\t\tИра") && rows.contains("artist\t14\t\tДуэт")
+    assert rows.contains("album\t16\t\tАльбом") && rows.contains("album\t17\t\tСингл")
+    assert !rows.contains("Спам")
+    assert dispatch("op\tpeopleMenu\ntype\tartist\nid\t6\n").contains("artistFriends")
+    assert dispatch("op\tpeopleMenu\ntype\talbum\nid\t..\n")==""
+}

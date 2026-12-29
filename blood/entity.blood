@@ -1,0 +1,38 @@
+namespace bld
+
+// Heights, art positions and the round action strip are shared by all
+// standard themes. Blood keeps its own compact library layout.
+fn entityLayout(s:Map<str,str>) -> str {
+    let width=capDp(n(s,"width"),220,8192)
+    let room=capDp(n(s,"height"),210,8192)
+    let image=yes(s,"image")
+    let kind=val(s,"kind")
+    if kind=="artist" {
+        let h=if image { capDp(std.num.min(width*139/100,room*72/100),288,580) } else { 288 }
+        let cell=std.num.min((width-16)/4,96)
+        return "$h\t0\t0\t$cell\t4\nfavorite\tlike\tВ коллекцию\ntrailer\ttrailer\tТрейлер\nlisten\tplay\tСлушать\nhide\tdislike\tНе нравится"
+    }
+    if kind=="album" {
+        let size=if image { std.num.min(238,width-32) } else { 0 }
+        let height=if image { 294+size } else { 284 }
+        let cell=std.num.min(width/3,96)
+        let gap=std.num.min(16,lowered(width,288)/3)
+        return "$height\t$size\t96\t$cell\t$gap\ndownload\tdownload\tСкачать\nfavorite\tlike\tВ коллекцию\nlisten\tplay\tСлушать"
+    }
+    let size=if image { std.num.min(240,width-32) } else { 0 }
+    let height=if image { 196+size } else { 188 }
+    let cell=std.num.min((width-32)/4,96)
+    let heart=if kind=="playlist" { "edit\tsettings\tИзменить" } else { "favorite\tlike\tВ коллекцию" }
+    "$height\t$size\t8\t$cell\t8\ndownload\tdownload\tСкачать\n$heart\nlisten\tplay\tСлушать\nshare\tshare\tПоделиться"
+}
+
+test "entity artwork and control sizes stay within the page" {
+    let q="op\tentityLayout\nimage\t1\n"
+    assert dispatch("${q}kind\talbum\nwidth\t390\nheight\t708").starts_with("532\t238\t96\t96\t16\n")
+    assert dispatch("${q}kind\talbum\nwidth\t246\nheight\t500").starts_with("508\t214\t96\t82\t0\n")
+    assert dispatch("${q}kind\tartist\nwidth\t390\nheight\t700").starts_with("504\t0\t0\t93\t4\n")
+    assert dispatch("${q}kind\tartist\nwidth\t840\nheight\t240").starts_with("288\t")
+    assert dispatch("${q}kind\tplaylist\nwidth\t390").contains("edit\tsettings\tИзменить")
+    assert dispatch("op\tentityLayout\nkind\talbum\nwidth\t390").starts_with("284\t0\t96")
+    assert dispatch("op\tentityLayout\nkind\tsharedList\nwidth\t320").starts_with("188\t0\t8\t72\t8\n")
+}

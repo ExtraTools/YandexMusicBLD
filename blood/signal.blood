@@ -1,0 +1,91 @@
+namespace bld
+
+// Quality settings describe future requests. Only observed file metadata
+// belongs on the current-song sheet. Empty measurements are omitted.
+fn sourceName(s:Map<str,str>) -> str {
+    match val(s,"medium") {
+        "cache"=>"Из кэша", "offline"=>"Из загрузок",
+        "document"=>"С устройства", "stream"=>"Из сети", _=>"",
+    }
+}
+fn signalCard(s:Map<str,str>) -> str {
+    let parts=val(s,"format").split(" · ")
+    let codec=if parts.len()>0 && !parts[0].is_empty() { parts[0].clone() } else { "Аудио" }
+    let from=sourceName(s)
+    let verified=yes(s,"observed")
+    let lossless=verified && (codec=="FLAC" || codec=="ALAC")
+    let badge=if lossless { "Без потерь" } else if verified || yes(s,"actual") { "Сейчас" } else { "Файл" }
+    let rows=Vec.new<str>()
+    rows.push("Качество звука\t$codec\t$badge")
+    if !from.is_empty() { rows.push("Источник\t$from") }
+    for detail in parts {
+        if detail.ends_with(" кГц") { rows.push("Частота\t$detail") }
+        if detail.ends_with(" кбит/с") { rows.push("Битрейт\t$detail") }
+    }
+    let depth=n(s,"bits")
+    if depth>=8 && depth<=64 { rows.push("Глубина\t$depth бит") }
+    let channels=n(s,"channels")
+    if channels==1 { rows.push("Каналы\tМоно") }
+    if channels==2 { rows.push("Каналы\tСтерео") }
+    if channels>2 && channels<=32 { rows.push("Каналы\t$channels") }
+    if yes(s,"equalizer") { rows.push("Эквалайзер\tВключён") }
+    let speed=n(s,"speed")
+    if speed>=50 && speed<=200 && speed!=100 {
+        let value=speedNumber(speed)
+        rows.push("Скорость\t$value")
+    }
+    if rows.len()==1 { rows.push("Параметры\tПока неизвестны") }
+    std.text.join(rows,"\n")
+}
+test "audio details use measured data and do not claim an unverified lossless stream" {
+    let model=dispatch("op\tsignalCard\nmedium\tstream\nformat\tFLAC · 44,1 кГц\nobserved\t1\nbits\t24\nchannels\t2\nspeed\t125\n")
+    assert model=="Качество звука\tFLAC\tБез потерь\nИсточник\tИз сети\nЧастота\t44,1 кГц\nГлубина\t24 бит\nКаналы\tСтерео\nСкорость\t1,25×"
+    let mp3=dispatch("op\tsignalCard\nmedium\tcache\nformat\tMP3 · 192 кбит/с · 48 кГц\nobserved\t1\n")
+    assert mp3.contains("Источник\tИз кэша")
+    assert mp3.contains("Битрейт\t192 кбит/с\nЧастота\t48 кГц")
+    assert !mp3.contains("Без потерь")
+    assert !dispatch("op\tsignalCard\nformat\tFLAC\nquality\tlossless\n").contains("Без потерь")
+    assert dispatch("op\tsignalCard\nquality\tlossless\n").ends_with("Параметры\tПока неизвестны")
+}
+
+// The regular skin keeps the exact three lines of the mobile player.
+// The media engine supplies measured values, never the preferred format.
+fn signalTile(s:Map<str,str>) -> str {
+    let entries=signalCard(s).split("\n")
+    let codec=""
+    let origin=""
+    let rate=""
+    let attrs=Vec.new<str>()
+    let depth=""
+    let bitrate=""
+    let lossless=""
+    for e in entries {
+        let p=e.split("\t")
+        if p.len()<2 { continue }
+        match p[0] {
+            "Качество звука"=>{
+                codec=p[1].clone()
+                if p.len()>2 && p[2]=="Без потерь" { lossless=p[2].clone() }
+            },
+            "Источник"=>{ origin=p[1].clone() },
+            "Частота"=>{ rate=p[1].clone() },
+            "Глубина"=>{ depth=p[1].clone() },
+            "Битрейт"=>{ bitrate=p[1].clone() },
+            "Каналы"=>{ attrs.push(p[1].clone()) },
+            _=>{},
+        }
+    }
+    if !depth.is_empty() { attrs.push(depth) }
+    if !bitrate.is_empty() { attrs.push(bitrate) }
+    let footer=std.text.join(attrs,"  ·  ")
+    "$codec\t$rate\t$origin\t$footer\t$lossless"
+}
+
+test "quality sheet and settings render the same measured source" {
+    let measured=dispatch("op\tsignalTile\nformat\tFLAC · 44,1 кГц\nobserved\t1\nmedium\tstream\nbits\t16\nchannels\t2")
+    assert measured=="FLAC\t44,1 кГц\tИз сети\tСтерео  ·  16 бит\tБез потерь"
+    assert dispatch("op\tsignalTile\nformat\tAAC\nquality\tlossless").starts_with("AAC\t\t\t")
+    let rows=dispatch("op\tqualityOptions\nquality\tnormal")
+    assert rows.contains("quality:normal\tОптимальное")
+    assert dispatch("op\tui\npage\tquality\nquality\tnormal").contains(rows)
+}

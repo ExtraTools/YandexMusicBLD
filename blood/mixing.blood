@@ -1,0 +1,78 @@
+namespace bld
+
+// Speed is stored as a percentage and never sent as a floating point number.
+// Slider ticks, presets and +/- actions share one bounded selection.
+fn speedNumber(percent:u64) -> str {
+    let whole=percent/100
+    let frac=twoDigits(percent%100)
+    "$whole,$frac×"
+}
+fn mixingLabel(speed:bool,value:u64) -> str {
+    if speed { return speedNumber(value) }
+    if value==0 { "Выкл" } else { "$value с" }
+}
+fn mixingHint(s:Map<str,str>,speed:bool,value:u64) -> str {
+    if speed {
+        if value!=100 && n(s,"fade")>0 { return "Плавный переход возобновится на скорости 1,00×." }
+        let length=std.num.min(n(s,"remaining"),86400000)
+        if length>0 {
+            let time=sleepClock((length+10*value-1)/(10*value))
+            return "До конца записи на этой скорости — $time"
+        }
+        if value==100 { return "Исходный темп записи." }
+        return "Темп меняется с сохранением высоты голоса."
+    }
+    if value==0 { return "Следующий трек начнётся после окончания текущего." }
+    if !yes(s,"autonext") { return "Для перехода включи автопереход к следующему треку." }
+    if yes(s,"eco") && !yes(s,"savePrefetch") { return "Экономия заряда приостановила предзагрузку." }
+    if n(s,"speed")!=100 { return "Переход сработает на скорости 1,00×." }
+    if !yes(s,"preload") || yes(s,"offline") { return "Без предзагрузки переход работает со скачанными треками." }
+    "В конце трека громкость плавно перетекает в следующий."
+}
+fn mixingPlan(s:Map<str,str>) -> str {
+    let speed=val(s,"kind")=="speed"
+    let minimum=if speed { 50u64 } else { 0u64 }
+    let step=if speed { 5u64 } else { 1u64 }
+    let limit=if speed { 30u64 } else { 12u64 }
+    let initial=if speed && val(s,"value")=="" { 100u64 } else { n(s,"value") }
+    let bounded=std.num.min(std.num.max(minimum,initial),minimum+limit*step)
+    let selected=(bounded-minimum+step/2)/step
+    let tick=match val(s,"cmd") {
+        "slider" => std.num.min(limit,n(s,"tick")),
+        "down" => if selected==0 { 0u64 } else { selected-1 },
+        "up" => std.num.min(selected+1,limit),
+        "reset" => if speed { 10u64 } else { 0u64 },
+        _ => selected
+    }
+    let value=minimum+tick*step
+    let display=mixingLabel(speed,value)
+    let hint=mixingHint(s,speed,value)
+    let title=if speed { "Скорость" } else { "Плавный переход" }
+    let shortcuts=if speed { "75 100 125 150 200" } else { "0 3 6 9 12" }
+    let lines=Vec.new<str>()
+    lines.push("$value\t$tick\t$limit\t$display\t$title\t$hint")
+    for choice in shortcuts.split(" ") {
+        let v=std.num.parse_u64(choice) ?? 0
+        let label=mixingLabel(speed,v)
+        lines.push("$v\t$label")
+    }
+    std.text.join(lines,"\n")
+}
+
+test "playback controls use fixed point ticks and estimate listening time" {
+    let req="op\tmixing\nkind\tspeed\n"
+    assert dispatch("$req\nremaining\t90000").contains("1,00×\tСкорость\tДо конца записи на этой скорости — 01:30")
+    assert dispatch("$req\nvalue\t75\ncmd\tdown").starts_with("70\t4\t30\t0,70×")
+    assert dispatch("$req\nvalue\t50\ncmd\tdown").starts_with("50\t0\t30\t0,50×")
+    assert dispatch("$req\nvalue\t101\ncmd\tup").starts_with("105\t11\t30\t1,05×")
+    assert dispatch("$req\ncmd\tslider\ntick\t40\nremaining\t90000").contains("2,00×\tСкорость\tДо конца записи на этой скорости — 00:45")
+    assert dispatch("$req\ncmd\treset\nvalue\t200").starts_with("100\t10\t30\t1,00×")
+}
+test "mixing preserves disabled choice and describes crossfade limits" {
+    let req="op\tmixing\nkind\tfade\nautonext\t1\n"
+    assert dispatch("$req\nvalue\t0").starts_with("0\t0\t12\tВыкл")
+    assert dispatch("$req\nvalue\t6\nspeed\t125").contains("Переход сработает на скорости 1,00×.")
+    assert dispatch("$req\nvalue\t12\ncmd\tup\nspeed\t100").starts_with("12\t12\t12\t12 с")
+    assert dispatch("$req\nvalue\t7\ncmd\tdown\nspeed\t100").contains("со скачанными треками.")
+    assert dispatch("$req\nvalue\t8\ncmd\treset").starts_with("0\t0\t12\tВыкл")
+}

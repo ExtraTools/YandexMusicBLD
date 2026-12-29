@@ -1,0 +1,185 @@
+namespace bld
+
+// Only numeric identifiers reach library mutation endpoints. Playlist titles
+// pass as form values and never become part of a URL, a command or JSON.
+fn collectionPlan(s:Map<str,str>) -> str {
+    let kind = val(s,"kind")
+    let uid = val(s,"uid")
+    let q = val(s,"q")
+    let id = val(s,"id")
+    if kind == "stationOptions" { return "GET\t/rotor/wave/settings" }
+    if kind == "stationLast" { return "GET\t/rotor/wave/last" }
+    if kind == "stationDashboard" { return "GET\t/rotor/stations/dashboard\tlanguage\tru" }
+    if kind == "history" { return "GET\t/music-history\tfullModelsCount\t50" }
+    if kind == "tracksPage" || kind == "findAlbums" || kind == "findArtists" || kind == "findLists" {
+        if q.trim().is_empty() || q.len()>500 { return "" }
+        let page = if numberId(id) && id.len() < 5 { id.clone() } else { "0" }
+        let section = match kind { "findAlbums"=>"album","findArtists"=>"artist","findLists"=>"playlist",_=>"all" }
+        return "GET\t/search\ttext\t$q\ttype\t$section\tpage\t$page\tnocorrect\tfalse"
+    }
+    if kind == "uuidList" && musicOwner(id) { return "GET\t/playlists/$id" }
+    if kind == "sharedList" && numberId(id) && musicOwner(q) { return "GET\t/users/$q/playlists/$id" }
+    if !numberId(uid) { return "" }
+    if kind == "favoriteLists" { return "GET\t/users/$uid/likes/playlists" }
+    if kind == "favoriteArtists" || kind == "favoriteAlbums" || kind == "books" {
+        let page = if numberId(id) && id.len() < 4 { id.clone() } else { "0" }
+        if kind == "favoriteArtists" { return "GET\t/users/$uid/likes/artists/page\tpage\t$page\tpageSize\t100" }
+        let suffix = if kind == "books" { "\tmetaType\tpodcast" } else { "" }
+        return "GET\t/users/$uid/likes/albums/page\trich\ttrue\tpage\t$page\tpageSize\t100$suffix"
+    }
+    if kind == "newList" && !q.trim().is_empty() && q.len() <= 240 {
+        return "POST\t/users/$uid/playlists/create\ttitle\t$q\tvisibility\tprivate"
+    }
+    if !numberId(id) { return "" }
+    if kind == "likeArtist" || kind == "likeAlbum" || kind == "unlikeArtist" || kind == "unlikeAlbum" {
+        let dir = if kind.ends_with("Artist") { "artists" } else { "albums" }
+        let field = if kind.ends_with("Artist") { "artist-ids" } else { "album-ids" }
+        let action = if kind.starts_with("unlike") { "remove" } else { "add-multiple" }
+        return "POST\t/users/$uid/likes/$dir/$action\t$field\t$id"
+    }
+    if kind == "renameList" && !q.trim().is_empty() && q.len() <= 240 {
+        return "POST\t/users/$uid/playlists/$id/name\tvalue\t$q"
+    }
+    if kind == "listPrivacy" && (q=="public" || q=="private") {
+        return "POST\t/users/$uid/playlists/$id/visibility\tvalue\t$q"
+    }
+    if kind == "listDelete" { return "POST\t/users/$uid/playlists/$id/delete" }
+    if kind == "listAdd" || kind == "listRemove" {
+        let args = q.split(",")
+        if args.len()!=4 || !numberId(args[0]) || !numberId(args[1]) || !numberId(args[2]) { return "" }
+        let rev = args[0]
+        let index = std.num.parse_u64(args[1]) ?? { return "" }
+        if index > 1000000 { return "" }
+        let next = index+1
+        let track = args[2]
+        let alb = args[3]
+        let album = if numberId(alb) { ",\"albumId\":\"$alb\"" } else { "" }
+        let range = if kind=="listAdd" { "\"op\":\"insert\",\"at\":$index" }
+                    else { "\"op\":\"delete\",\"from\":$index,\"to\":$next" }
+        let diff = "[{$range,\"tracks\":[{\"id\":\"$track\"$album}]}]"
+        return "POST\t/users/$uid/playlists/$id/change-relative\tkind\t$id\trevision\t$rev\tdiff\t$diff"
+    }
+    ""
+}
+
+fn cards(kind:str, data:std.json.Cursor) -> str fails { std.json.Bad } {
+    let rows = match kind {
+        "findArtists" => data.field("artists")?.field("results")?,
+        "findAlbums" => data.field("albums")?.field("results")?,
+        "findLists" => data.field("playlists")?.field("results")?,
+        "favoriteArtists" => data.field("artists")?,
+        "favoriteAlbums" | "books" => data.field("albums")?,
+        _ => data,
+    }
+    let results = ""
+    loop {
+        let .Some(raw) = rows.next_elem()? else { break }
+        if kind == "favoriteLists" || kind == "findLists" {
+            let item = raw.field("playlist") ?? raw
+            let owner = item.field("owner") ?? item
+            let uid = stringField(owner,"uid")
+            let id = stringField(item,"kind")
+            let title = stringField(item,"title")
+            let count = stringField(item,"trackCount")
+            if numberId(uid) && numberId(id) && title!="" { results.push(withImage("sharedList\t$id\t$uid\t$title\t$count",item))
+                results.push("\n") }
+        } else if kind == "favoriteArtists" || kind == "findArtists" || kind=="artistCards" {
+            let item = raw.field("artist") ?? raw
+            let id = stringField(item,"id")
+            let title = stringField(item,"name")
+            if numberId(id) && title!="" { results.push(withImage("artist\t$id\t\t$title\tИсполнитель",item))
+                results.push("\n") }
+        } else {
+            let item = raw.field("album") ?? raw
+            let id = stringField(item,"id")
+            let title = stringField(item,"title")
+            let artists = nameList(item) ?? ""
+            if numberId(id) && title!="" { results.push(withImage("album\t$id\t\t$title\t$artists",item))
+                results.push("\n") }
+        }
+    }
+    results
+}
+
+fn listSnapshot(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let rev = stringField(v,"revision")
+    let total = stringField(v,"trackCount")
+    if !numberId(rev) || !numberId(total) { return "" }
+    let rows = v.field("tracks")?
+    let s = "$rev\t$total\n"
+    let pos:u64 = 0
+    loop {
+        let .Some(entry) = rows.next_elem()? else { break }
+        let t = entry.field("track") ?? entry
+        let id = stringField(t,"id")
+        let album = stringField(entry,"albumId")
+        if numberId(id) { s.push("$id\t$pos\t$album\n") }
+        pos += 1
+    }
+    s
+}
+test "playlist operations require revision and one consistent index" {
+    let req = "op\trequest\nkind\tlistRemove\nuid\t245\nid\t9\nq\t"
+    assert dispatch("${req}2,4,311,15\n").contains("\"from\":4,\"to\":5")
+    assert dispatch("${req}2,,311,15\n") == ""
+    assert dispatch("${req}2,4,../,15\n") == ""
+    assert dispatch("${req}2,99999999999999999999,311,15\n") == ""
+    let snap = r#"{"result":{"revision":3,"trackCount":2,"tracks":[{"id":"13","albumId":21},{"track":{"id":55}}]}}"#
+    assert decode("snapshot",snap)? == "3\t2\n13\t0\t21\n55\t1\t\n"
+}
+test "album artist and shared playlist cards" {
+    let albums = r#"{"result":{"albums":[{"album":{"id":1,"title":"А","artists":[{"name":"И"}]}}]}}"#
+    assert decode("favoriteAlbums",albums)? == "album\t1\t\tА\tИ\n"
+    let lists = r#"{"result":[{"playlist":{"owner":{"uid":66},"kind":900,"title":"Best","trackCount":14}}]}"#
+    assert decode("favoriteLists",lists)? == "sharedList\t900\t66\tBest\t14\n"
+    assert dispatch("op\trequest\nkind\tnewList\nuid\t1\nq\tНовый микс\n").ends_with("\tprivate")
+}
+
+fn catalogView(s:Map<str,str>) -> str {
+    let kind=val(s,"section")
+    let name=match kind {
+        "playlists"=>"Мои плейлисты","favoriteLists"=>"Избранные плейлисты",
+        "favoriteArtists"=>"Исполнители","favoriteAlbums"=>"Альбомы","books"=>"Подкасты и книги",
+        "stationDashboard"=>"Волны","findArtists"=>"Исполнители","findAlbums"=>"Альбомы",
+        "findLists"=>"Плейлисты","shelfCards"=>val(s,"sectionTitle"),_=>nameOfEntry(kind),
+    }
+    let ui=head(name,"back","search")
+    if kind=="playlists" {
+        ui.push(item("newList","Создать плейлист","Только для меня","plus"))
+        ui.push(item("playlistSort","Сортировка",playlistSort(val(s,"listSort")),"sort"))
+    }
+    if kind=="recentSearch" { ui.push(item("clearSearch","Очистить историю поиска","В аккаунте Яндекса","delete")) }
+    ui.push("cards\n")
+    ui
+}
+
+fn historyTracks(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let tabs=v.field("historyTabs")?
+    let s=""
+    loop {
+        let .Some(tab)=tabs.next_elem()? else { break }
+        let items=tab.field("items") ?? { continue }
+        loop {
+            let .Some(item)=items.next_elem()? else { break }
+            let tracks=item.field("tracks") ?? { continue }
+            loop {
+                let .Some(track)=tracks.next_elem()? else { break }
+                let data=track.field("data") ?? track
+                let full=data.field("fullModel") ?? data
+                let parsed=line(full)
+                if !parsed.is_empty() { s.push(parsed) }
+                else {
+                    let id=stringField(data,"itemId")
+                    if numberId(id) { s.push("@id\t$id\n") }
+                }
+            }
+        }
+    }
+    s
+}
+test "history takes full tracks and remembers missing models" {
+    let sample=r#"{"historyTabs":[{"items":[{"tracks":[{"data":{"itemId":4}},{"data":{"fullModel":{"id":7,"title":"Track"}}}]}]}]}"#
+    assert decode("history",sample)?.starts_with("@id\t4\n7\tTrack")
+    assert dispatch("op\tevent\naction\tplaylists\n")=="browse\tplaylists"
+}
+

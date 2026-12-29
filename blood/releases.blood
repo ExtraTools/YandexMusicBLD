@@ -1,0 +1,224 @@
+namespace bld
+
+// BLD has an independent 0.x.y release train. Android's build number is a
+// separate monotonic value, never a fourth component of the displayed version.
+fn alphaVersion(v:str) -> u64 {
+    let chunks=v.split(".")
+    if chunks.len()!=3 || chunks[0]!="0" { return 0 }
+    for p in chunks {
+        if p.len()>4 || !numberId(p) || (p.len()>1 && p.starts_with("0")) { return 0 }
+    }
+    let minor=std.num.parse_u64(chunks[1]) ?? 0
+    let patch=std.num.parse_u64(chunks[2]) ?? 0
+    minor*10000 + patch
+}
+fn shaLabel(s:str) -> bool {
+    if !s.starts_with("sha256:") || s.len()!=71 { return false }
+    for i in 7..71 {
+        let c=s.byte(i)
+        if !(c>=48 && c<=57) && !(c>=97 && c<=102) { return false }
+    }
+    true
+}
+// GitHub renders Markdown. Inside the app keep the short changelog only.
+fn releaseBullets(input:str) -> str {
+    let list=Vec.new<str>()
+    for line in input.replace("\r","").split("\n") {
+        let t=line.trim()
+        if t.starts_with("<!-- /bld") || t.starts_with("## Установка") || t=="---" { break }
+        if t.is_empty() || t.starts_with("#") || t.starts_with("<!--") || t.starts_with("[") { continue }
+        let body=if t.starts_with("- ") || t.starts_with("* ") { t[2..].clone() } else { t.clone() }
+        list.push(body.replace("**","").replace("\t"," ").trim().clone())
+        if list.len()>=25 { break }
+    }
+    std.text.join(list," • ")
+}
+fn parseRelease(v:std.json.Cursor,build:u64) -> str fails { std.json.Bad } {
+    if v.bool_or("draft",true)? { return "" }
+    let tag=stringField(v,"tag_name")
+    if !tag.starts_with("v0.") { return "" }
+    let pair=tag[1..].clone().split("-build")
+    if pair.len()!=2 || !numberId(pair[1]) || pair[1].len()>9 { return "" }
+    let version=pair[0]
+    let code=std.num.parse_u64(pair[1]) ?? 0
+    let key=alphaVersion(version)
+    if code==0 || key==0 { return "" }
+    let notes=releaseBullets(v.field("body")?.as_str() ?? "")
+    if stringField(v,"html_url")!="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/$tag" { return "" }
+    let files=v.field("assets")?
+    let apk="YandexMusicBLD-$version-arm64-v8a.apk"
+    let patch="YandexMusicBLD-$build-to-$code.ympatch"
+    let apkInfo=""
+    let small="0\t-"
+    loop {
+        let .Some(asset)=files.next_elem()? else { break }
+        let name=stringField(asset,"name")
+        let bytes=asset.u64_or("size",0) ?? 0
+        let sha=stringField(asset,"digest")
+        if !shaLabel(sha) || bytes==0 || bytes>134217728 { continue }
+        if name==apk { apkInfo="$bytes\t$sha" }
+        if name==patch && code==build+1 { small="$bytes\t$sha" }
+    }
+    if apkInfo.is_empty() { return "" }
+    let clipped=if notes.len()>3000 { notes[..notes.floor_char_boundary(3000)].clone() } else { notes.clone() }
+    "$version\t$code\t$tag\t$apkInfo\t$small\t$clipped"
+}
+fn releaseList(s:Map<str,str>) -> str fails { std.json.Bad } {
+    let data=std.bytes.of_str(val(s,"json"))
+    let list=std.json.Cursor.new(data)
+    let result=""
+    let version=alphaVersion(val(s,"version"))
+    let build=n(s,"build")
+    loop {
+        let .Some(row)=list.next_elem()? else { break }
+        let r=parseRelease(row,build) ?? ""
+        if r=="" { continue }
+        let parts=r.split("\t")
+        let code=std.num.parse_u64(parts[1]) ?? 0
+        let newer=if alphaVersion(parts[0])>version && code>build { "upgrade" } else { "history" }
+        result.push("$newer\t$r\n")
+    }
+    result
+}
+fn patchOrFile(s:Map<str,str>) -> str {
+    if yes(s,"full") { return "apk" }
+    let a=n(s,"apk")
+    let p=n(s,"patch")
+    if a>0 && a<=134217728 && p>0 && p<a && p*100<a*75 { return "patch" }
+    "apk"
+}
+fn updatePanel(s:Map<str,str>) -> str {
+    let ui=head("Обновления","back","releaseSettings")
+    let installed=if alphaVersion(val(s,"version"))>0 { val(s,"version") } else { "0.1.0" }
+    let fresh=val(s,"nextVersion")
+    let available=yes(s,"available") && alphaVersion(fresh)>alphaVersion(installed)
+    let number=if available { fresh.clone() } else { installed.clone() }
+    let status=if yes(s,"checking") { "Проверяем…" } else if available { "Есть обновление" }
+        else if yes(s,"checked") { "Всё актуально" } else { "Версия Alpha" }
+    let style=if available { "new" } else { "installed" }
+    ui.push("alpha\t$number\t$status\t$style\n")
+    ui.push("versions\t$installed\n")
+    if val(s,"updateHint")!="" { ui.push(text(val(s,"updateHint"))) }
+    ui.push("notes\n")
+    if yes(s,"checking") { ui.push("dock\tbusy\tПроверяем…\n") }
+    else if yes(s,"staging") {
+        if yes(s,"cancellable") { ui.push("dock\tcancelUpdate\tОтменить загрузку\n") }
+        else { ui.push("dock\tbusy\tПодготовка…\n") }
+    } else if yes(s,"ready") { ui.push("dock\tinstallReady\tУстановить обновление\n") }
+    else if available {
+        ui.push("dock\tinstall\tОбновить до $fresh\n") }
+    else { ui.push("dock\tcheck\tПроверить ещё раз\n") }
+    ui
+}
+fn checkOnOpen(s:Map<str,str>) -> str {
+    if !yes(s,"checkOnOpen") || yes(s,"offline") || yes(s,"busy") { return "skip" }
+    if yes(s,"updateWifi") && !yes(s,"wifi") { return "skip" }
+    let previous=n(s,"last")
+    let now=n(s,"now")
+    if previous>0 && now>=previous && now-previous<900 { return "skip" }
+    "check"
+}
+test "launch checks honor mobile data and reattachment" {
+    let a="op\tcheckOnOpen\nnow\t3000\n"
+    assert dispatch(a)=="skip"
+    assert dispatch("$a\ncheckOnOpen\t1\nlast\t2997\n")=="skip"
+    assert dispatch("$a\ncheckOnOpen\t1\nupdateWifi\t1\n")=="skip"
+    assert dispatch("$a\ncheckOnOpen\t1\nlast\t10\n")=="check"
+}
+
+fn releaseSettings(s:Map<str,str>) -> str {
+    let ui=head("Обновления Alpha","back","")
+    ui.push(opt(s,"checkOnOpen","Проверять при входе","refresh"))
+    ui.push(opt(s,"checks","Проверять в фоне","clock"))
+    if yes(s,"checks") || yes(s,"checkOnOpen") {
+        ui.push(opt(s,"alerts","Уведомлять о релизах","download"))
+        ui.push(opt(s,"updateWifi","Проверять только по Wi-Fi","speed"))
+    }
+    if yes(s,"checks") {
+        ui.push(opt(s,"autoStage","Загружать обновления заранее","folder"))
+        if yes(s,"autoStage") { ui.push(text("Только по безлимитному Wi-Fi. Установку нужно подтвердить на странице обновлений.")) }
+    }
+    ui.push(opt(s,"announcements","Новости на главной","radio"))
+    ui.push(item("news","Новости Alpha","Прочитать или обновить ленту","wave"))
+    ui.push(opt(s,"fullUpdate","Загружать полный APK","folder"))
+    ui.push(text("BLD выберет патч, если он меньше APK хотя бы на четверть."))
+    ui.push(opt(s,"seamless","Упрощённая установка","check"))
+    ui.push(text("На Android 12 и новее BLD может установить проверенное обновление после твоего подтверждения в приложении. Android может запросить дополнительное подтверждение."))
+    ui.push(item("manualUpdate","Установить из файла","Подписанный APK или патч BLD","folder"))
+    ui
+}
+test "version is numeric and isolated from RS" {
+    assert alphaVersion("0.12.0")>alphaVersion("0.9.9")
+    assert alphaVersion("0.1.0")==10000
+    assert alphaVersion("2.3.1")==0
+    assert alphaVersion("0.1.02")==0
+    assert alphaVersion("0.1.2/../")==0
+    assert dispatch("op\tupdateFile\napk\t1200\npatch\t180\n")=="patch"
+    assert dispatch("op\tupdateFile\napk\t1200\npatch\t901\n")=="apk"
+}
+test "release parser rejects drafts and a different channel" {
+    let raw=r#"[{"draft":false,"tag_name":"v0.1.1-build3","html_url":"https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build3","body":"Фикс","assets":[{"name":"YandexMusicBLD-0.1.1-arm64-v8a.apk","size":300,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}]"#
+    let req="op\treleases\nversion\t0.1.0\nbuild\t2\njson\t"
+    assert dispatch("$req$raw\n").starts_with("upgrade\t0.1.1\t3\t")
+    let draft=raw.replace("false","true")
+    assert dispatch("$req$draft\n")==""
+    let plain=raw.replace("v0.","release-0.")
+    assert dispatch("$req$plain\n")==""
+    let extra=raw.replace("v0.1.1-build3","v0.1.1-build3/other")
+    assert dispatch("$req$extra\n")==""
+    let wrong=raw.replace("ExtraTools/YandexMusicBLD","ExtraTools/YandexMusicRS")
+    assert dispatch("$req$wrong\n")==""
+    let same=raw.replace("0.1.1","0.1.0")
+    assert dispatch("$req$same\n").starts_with("history")
+}
+test "alpha header and download state come from validated version metadata" {
+    let current="op\tui\npage\tupdates\nversion\t0.9.4\n"
+    assert dispatch(current).contains("alpha\t0.9.4\tВерсия Alpha\tinstalled")
+    assert dispatch("$current\navailable\t1\nnextVersion\t0.10.13\n").contains("alpha\t0.10.13\tЕсть обновление\tnew")
+    assert dispatch("$current\navailable\t1\nnextVersion\t2.3.1\n").contains("dock\tcheck")
+    assert dispatch("$current\nstaging\t1\ncancellable\t1\n").contains("dock\tcancelUpdate")
+    assert dispatch("$current\nready\t1\n").contains("dock\tinstallReady")
+}
+// Manual imports may replace a test build with a signed rebuild of the
+// very same alpha version. The host checks a strictly larger versionCode.
+fn acceptVersion(s:Map<str,str>) -> str {
+    let a=alphaVersion(val(s,"version"))
+    let b=alphaVersion(val(s,"file"))
+    if a>0 && b>=a { return "yes" }
+    "no"
+}
+test "manual APK imports reject unrelated channels and semantic downgrades" {
+    let request="op\tacceptVersion\nversion\t0.10.0\nfile\t"
+    assert dispatch("${request}0.9.9") == "no"
+    assert dispatch("${request}0.10.0") == "yes"
+    assert dispatch("${request}0.10.1") == "yes"
+    assert dispatch("${request}2.3.1") == "no"
+}
+
+// The periodic job may fetch and verify a release only. Installation is always
+// initiated by a separate action in a visible activity.
+fn backgroundRelease(s:Map<str,str>) -> str {
+    if !yes(s,"checks") || !yes(s,"checked") || yes(s,"offline") || !yes(s,"available") { return "skip" }
+    if yes(s,"ready") { return "ready" }
+    if yes(s,"autoStage") && yes(s,"wifi") && !yes(s,"metered") && !yes(s,"lowBattery") { return "prepare" }
+    "notify"
+}
+test "no automatic preparation without consent, power and unmetered Wi-Fi" {
+    let a="op\tbackgroundRelease\nchecks\t1\nchecked\t1\navailable\t1\nwifi\t1\n"
+    assert dispatch(a)=="notify"
+    let b="$a\nautoStage\t1\n"
+    assert dispatch(b)=="prepare"
+    assert dispatch("$b\nmetered\t1\n")=="notify"
+    assert dispatch("$b\nwifi\t0\n")=="notify"
+    assert dispatch("$b\nlowBattery\t1\n")=="notify"
+    assert dispatch("$b\nready\t1\n")=="ready"
+    assert dispatch("$b\noffline\t1\n")=="skip"
+    assert dispatch("$b\nchecked\t0\n")=="skip"
+}
+
+test "GitHub headings, separators and downloads are kept out of the notes" {
+    let github="## Что нового\n\n<!-- bld:android -->\n- **Плеер.** Появилась очередь.\r\n- Моя волна.\n\n---\n[Скачать](https://github.com/)"
+    assert releaseBullets(github)=="Плеер. Появилась очередь. • Моя волна."
+    assert releaseBullets("Простой текст")=="Простой текст"
+    assert releaseBullets("## Что нового\n\n## Установка\nКнопка")==""
+}

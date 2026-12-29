@@ -1,0 +1,30 @@
+<resources><style name="Blood" parent="android:style/Theme.Material.NoActionBar">
+ <item name="android:windowBackground">#060406</item><item name="android:colorAccent">#ff334d</item>
+ <item name="android:statusBarColor">#060406</item><item name="android:navigationBarColor">#060406</item>
+ <item name="android:windowLightStatusBar">false</item><item name="android:windowLightNavigationBar">false</item>
+</style><style name="BloodLight" parent="android:style/Theme.Material.Light.NoActionBar">
+ <item name="android:windowBackground">#fffbfc</item>
+ <item name="android:colorAccent">#c4002c</item>
+ <item name="android:statusBarColor">#fffbfc</item>
+ <item name="android:navigationBarColor">#fffbfc</item>
+ <item name="android:windowLightStatusBar">true</item>
+ <item name="android:windowLightNavigationBar">true</item>
+</style>
+<style name="RsDark" parent="android:style/Theme.Material.NoActionBar">
+ <item name="android:windowBackground">#000000</item>
+ <item name="android:colorAccent">#ffeb00</item>
+ <item name="android:statusBarColor">#000000</item>
+ <item name="android:navigationBarColor">#000000</item>
+ <item name="android:windowLightStatusBar">false</item>
+ <item name="android:windowLightNavigationBar">false</item>
+</style>
+<style name="RsLight" parent="android:style/Theme.Material.Light.NoActionBar">
+ <item name="android:windowBackground">#ffffff</item>
+ <item name="android:colorAccent">#865500</item>
+ <item name="android:statusBarColor">#ffffff</item>
+ <item name="android:navigationBarColor">#ffffff</item>
+ <item name="android:windowLightStatusBar">true</item>
+ <item name="android:windowLightNavigationBar">true</item>
+</style>
+<style name="BloodBoot" parent="@style/RsDark"/>
+</resources>

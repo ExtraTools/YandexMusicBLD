@@ -1,0 +1,676 @@
+package app.local.yandexmusicbld;
+
+import android.app.*;
+import android.content.*;
+import android.media.*;
+import android.media.session.*;
+import android.os.*;
+import java.util.StringJoiner;
+import static app.local.yandexmusicbld.Core.*;
+
+public final class Playback extends Service {
+    static Playback self;
+    static String error="",actualFormat="";
+    static long sleepAt;
+    static boolean sleepEnd;
+    static boolean playing(){return self!=null&&self.wants;}
+    static boolean waiting(){return self==null||!self.ready()||self.seeking||self.front.buffering;}
+    // The currently selected item can be visible without a running service
+    // after process restoration. Keep explicit seeks in memory even if the
+    // user opted out of saving progress across launches.
+    private static Track stagedTrack;
+    private static long stagedRevision;
+    private static int stagedIndex,stagedPosition;
+    private static boolean staged(){
+        return stagedTrack!=null&&stagedTrack==current()&&stagedRevision==playRevision&&stagedIndex==index;
+    }
+    static void discardSeek(){stagedTrack=null;}
+    static int elapsed(){
+        if(staged())return stagedPosition;
+        if(self!=null&&self.front!=null&&self.front.track==current())return self.front.position();
+        return on("resume")?number("elapsed",0):0;
+    }
+    static int duration(){
+        if(self!=null&&self.front!=null&&self.front.track==current())return self.front.length();
+        return current()==null?0:current().ms;
+    }
+    static void seek(int to){
+        Deck d=self==null?null:self.front;
+        String decision=call("seek","selected",current()==null?0:1,"target",Math.max(0,to),
+            "duration",duration(),"stale",d!=null&&d.track!=current()?1:0,"bound",d==null?0:1,
+            "ready",d!=null&&d.ready?1:0,"pendingRadio",self!=null&&self.waitingMore?1:0);
+        if(decision.isEmpty())return;
+        previewRevision=-1; // Scrubbing opts into the complete track.
+        int target=Integer.parseInt(decision.substring(decision.indexOf('\t')+1));
+        Journal.event("seek",target,new TraceLine().n("duration",duration()).n("ready",d!=null&&d.ready?1:0));
+        if(decision.startsWith("remember\t")){
+            stagedTrack=current();stagedRevision=playRevision;stagedIndex=index;stagedPosition=target;
+            if(on("resume"))put("elapsed",String.valueOf(target));
+            if(self==null)updateTransport();else self.progressChanged();
+            return;
+        }
+        if(decision.startsWith("prepare\t")){
+            self.front.startAt=self.front.lastPosition=target;
+            if(on("resume"))put("elapsed",String.valueOf(target));
+            self.progressChanged();return;
+        }
+        self.cancelTransition();self.seeking=true;
+        try{
+            self.front.media.seekTo(target,MediaPlayer.SEEK_CLOSEST_SYNC);
+            self.front.lastPosition=target;
+            if(self.listen!=null)self.listen.seek(target);
+        }catch(IllegalStateException ex){self.seeking=false;Journal.error("seek_error",ex);}
+        self.progressChanged();
+    }
+    static void timer(int mins){
+        Journal.event("timer_minutes",mins);
+        sleepEnd=mins<0;
+        sleepAt=mins<=0?0:SystemClock.elapsedRealtime()+mins*60000L;
+        if(self!=null){self.schedule();self.replan();}
+        update();
+    }
+    private Deck front,next,tail;
+    // Android may reclaim a paused playback service while the track sheet is
+    // open. Retain the last measurement only for this exact queue selection.
+    // No URI, player, media bytes, login or Activity is kept alive.
+    private static final class Measurement{
+        final java.lang.ref.WeakReference<Track> owner;
+        final int channels,bits,epoch;
+        final long revision;
+        final String label,medium;
+        Measurement(Deck d){
+            owner=new java.lang.ref.WeakReference<>(d.track);
+            label=d.label;medium=d.medium;channels=d.channels;bits=d.bits;
+            epoch=d.epoch;revision=playRevision;
+        }
+        boolean applies(Track t){
+            return owner.get()==t&&current()==t&&revision==playRevision&&epoch==Net.epoch;
+        }
+    }
+    private static Measurement measurement;
+    private static void remember(Deck d){measurement=d!=null&&d.measured?new Measurement(d):null;}
+    static String formatFor(Track t){
+        if(t==null)return "";
+        if(self!=null&&self.front!=null&&self.front.track==t&&!actualFormat.isEmpty())return actualFormat;
+        Measurement info=measurement;
+        return info!=null&&info.applies(t)?info.label:t.format;
+    }
+    static String signal(Track t){return signal(t,false);}
+    static String signal(Track t,boolean panel){return signal(t,panel?"signalCard":"signal");}
+    static String signal(Track t,String layout){
+        Deck source=self==null?null:self.front;
+        boolean actual=source!=null&&source.track==t&&source.ready;
+        Measurement info=measurement;
+        boolean last=source==null&&info!=null&&info.applies(t);
+        return call(layout,"observed",last||actual&&source.measured?1:0,"actual",actual?1:0,
+            "format",actual?source.label:last?info.label:t.format,"medium",actual?source.medium:last?info.medium:t.local()?"document":"",
+            "channels",actual?source.channels:last?info.channels:0,"bits",actual?source.bits:last?info.bits:0,"equalizer",get("equalizer"),"speed",get("speed"),
+            "speedLabel",String.format(java.util.Locale.ROOT,"%.2f×",number("speed",100)/100f).replace('.',','));
+    }
+    private Listening listen;
+    private MediaSession session;
+    private final SessionQueue mediaQueue=new SessionQueue();
+    MediaSession.Token controllerToken(){return session.getSessionToken();}
+    private PendingIntent openPlayer;
+    // SystemUI keys its media controls by notification id. Removing a card
+    // can asynchronously stop a new session if it reuses that key.
+    private static final String NOTICE="playbackNotice";
+    private int noticeId,previousNotice;
+    private Track publishedTrack;
+    private android.graphics.Bitmap publishedArt;
+    private int publishedLength=-1;
+    private boolean publishedWants,publishedLiked,publishedOnline;
+    private Track artworkFor;
+    private android.graphics.Bitmap artwork;
+    private boolean artworkEnabled;
+    private void updateArtwork(Track t){
+        boolean allowed=Artwork.visible();
+        if(t==artworkFor&&artworkEnabled==allowed)return;
+        artworkFor=t;artworkEnabled=allowed;artwork=null;
+        if(!allowed)return;
+        Artwork.obtain(t,207,bitmap->{
+            if(released||!artworkEnabled||current()!=t||artworkFor!=t)return;
+            artwork=bitmap;
+            h.post(()->{if(!released&&artworkFor==t&&current()==t)publish(false);});
+        });
+    }
+    private AudioFocusRequest focus;
+    private AudioManager manager;
+    private boolean wants,regain,seeking,waitingMore,duck,released,failedPrime;
+    private int generation;
+    private final Handler h=new Handler(Looper.getMainLooper());
+    private final Runnable alarm=()->{sleepAt=0;pause();};
+    private final Runnable prime=this::considerNext;
+    private Deck pendingReplay;
+    private final Runnable reopen=this::reopenPending;
+    private void reopenPending(){
+        Deck d=pendingReplay;
+        if(d==null||released||!wants||front!=d||current()!=d.track)return;
+        pendingReplay=null;h.removeCallbacks(reopen);
+        d.open(null);
+    }
+    int lastOverlapMs;
+    private long manualStart;
+    private final Runnable manualFade=new Runnable(){
+        public void run(){
+            if(front==null||tail==null||lastOverlapMs<=0)return;
+            double f=Math.min(1,(SystemClock.uptimeMillis()-manualStart)/(double)lastOverlapMs);
+            float gain=duck?.25f:1f;
+            front.volume((float)Math.sin(f*Math.PI*.5)*gain);
+            tail.volume((float)Math.cos(f*Math.PI*.5)*gain);
+            if(f<1)h.postDelayed(this,34);
+        }
+    };
+    private final Runnable fadeComplete=()->{endOverlap();considerNext();};
+    private long monitoredAt;
+    private final Runnable checkpoint=new Runnable(){public void run(){
+        if(ready()&&wants){
+            int pos=elapsed();
+            if(on("resume"))put("elapsed",String.valueOf(pos));
+            if(listen!=null)listen.interval(pos);
+            if(Journal.elapsed(monitoredAt)>=60000){monitoredAt=Journal.now();Journal.resources("playback_position",pos);}
+            h.postDelayed(this,15000);
+        }
+    }};
+    private final BroadcastReceiver unplug=new BroadcastReceiver(){
+        public void onReceive(Context c,Intent i){Journal.event("audio_unplug",1);pause();}
+    };
+    public IBinder onBind(Intent intent){return null;}
+    boolean ready(){return front!=null&&front.ready;}
+    int speed(){return Math.max(50,Math.min(200,number("speed",100)));}
+    public void onCreate(){
+        super.onCreate();init(this);self=this;Journal.resources("player_start",queue.size());
+        NotificationManager notifications=getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel("music","Плеер",NotificationManager.IMPORTANCE_LOW));
+        previousNotice=number(NOTICE,0);
+        noticeId=0x01000000|((previousNotice+1)&0x00ffffff);
+        put(NOTICE,Integer.toString(noticeId));
+        // A detached, paused card can outlive a killed process.
+        if((previousNotice&0xff000000)==0x01000000)notifications.cancel(previousNotice);
+        session=new MediaSession(this,"BLD");
+        openPlayer=PendingIntent.getActivity(this,0,new Intent(this,Main.class).setAction("player"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        session.setSessionActivity(openPlayer);
+        session.setQueueTitle("Очередь");
+        session.setCallback(new MediaSession.Callback(){
+            public void onPlay(){resume();}
+            public void onPause(){pause();}
+            public void onSkipToNext(){step("next");}
+            public void onSkipToPrevious(){step("prev");}
+            public void onSeekTo(long p){seek((int)Math.max(0,Math.min(p,Integer.MAX_VALUE)));}
+            public void onSkipToQueueItem(long id){
+                if(released)return;
+                int target=mediaQueue.resolve(id);
+                if(target<0)return;
+                if(target==index&&ready()){seek(0);if(!wants)resume();return;}
+                index=target;put("index",Integer.toString(target));loadTrack(0);
+            }
+            public void onFastForward(){chapter("forward");}
+            public void onRewind(){chapter("rewind");}
+            public void onSetPlaybackSpeed(float value){
+                if(released||!Float.isFinite(value)||value<.5f||value>2f)return;
+                String picked=call("mediaCommand","action","speed","percent",Math.round(value*100));
+                if(picked.isEmpty()||picked.equals(get("speed")))return;
+                put("speed",picked);tempo();
+            }
+            public void onCustomAction(String verb,Bundle extras){
+                if("bld.like".equals(verb)||"bld.hide".equals(verb))Reactions.toggle(current(),"bld.hide".equals(verb));
+            }
+            public void onStop(){
+                if(released||self!=Playback.this)return;
+                Journal.event("session_stop",wants?1:0);stopSelf();
+            }
+        });
+        manager=getSystemService(AudioManager.class);
+        focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attrs()).setOnAudioFocusChangeListener(change->{
+                Journal.event("audio_focus",change);
+                if(released)return;
+                if(change==AudioManager.AUDIOFOCUS_GAIN){
+                    duck=false;gain();if(regain)resume();
+                }else if(change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK){
+                    duck=true;gain();
+                }else{
+                    boolean temporary=change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT&&wants;
+                    pause(!temporary);regain=temporary;
+                }
+            }).build();
+        registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        schedule();
+    }
+    void schedule(){
+        h.removeCallbacks(alarm);
+        if(sleepAt>0)h.postDelayed(alarm,Math.max(0,sleepAt-SystemClock.elapsedRealtime()));
+    }
+    AudioAttributes attrs(){
+        return new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
+    }
+    private void chapter(String command){
+        Track t=current();if(released||t==null)return;
+        String pos=call("mediaCommand","action",command,"spoken",t.spoken()?1:0,"position",elapsed(),"duration",duration());
+        if(!pos.isEmpty())seek(Integer.parseInt(pos));
+    }
+    private void gain(){
+        float value=duck?.25f:1f;
+        if(front!=null)front.volume(value);
+        if(tail!=null)tail.volume(value);
+    }
+    boolean route(){
+        try{
+            if(tail!=null)Devices.route(tail.media);
+            return !ready()||Devices.route(front.media);
+        }catch(Exception ignored){return false;}
+    }
+    void applyFx(){
+        if(front!=null&&!front.effects()){
+            put("equalizer","0");error="Устройство не поддерживает эквалайзер";update();
+        }
+        if(tail!=null)tail.effects();
+    }
+    void tempo(){
+        if(ready()&&wants){
+            try{front.speed(speed());}
+            catch(Exception e){Journal.error("speed_error",e);put("speed","100");error="Скорость недоступна на этом устройстве";}
+        }
+        replan();state();
+    }
+    PendingIntent command(String a,int n){
+        Intent action=new Intent(this,Playback.class).setAction(a).putExtra(NOTICE,noticeId);
+        return PendingIntent.getService(this,(noticeId<<3)|n,action,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    void state(){publish(true);}
+    // No queue/content changes. The session position still needs to be exact.
+    private void progressChanged(){publish(false);updateTransport();}
+    void publish(boolean redraw){
+        Track t=current();if(t==null||released||session==null)return;
+        updateArtwork(t);
+        boolean liked=likes.contains(t.id),online=Net.signed()&&!on("offline");
+        int heart=liked?R.drawable.i_liked:R.drawable.i_like;
+        String likeTitle=liked?"Убрать из лайков":"Мне нравится";
+        long actions=PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_SEEK_TO|PlaybackState.ACTION_STOP;
+        if(Build.VERSION.SDK_INT>=29)actions|=PlaybackState.ACTION_SET_PLAYBACK_SPEED;
+        if(t.spoken())actions|=PlaybackState.ACTION_FAST_FORWARD|PlaybackState.ACTION_REWIND;
+        actions|=PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM;
+        boolean sound=ready()&&!front.buffering;
+        PlaybackState.Builder state=new PlaybackState.Builder().setActions(actions)
+            .setActiveQueueItemId(mediaQueue.publish(session))
+            .setState(!wants?PlaybackState.STATE_PAUSED:sound?PlaybackState.STATE_PLAYING:PlaybackState.STATE_BUFFERING,elapsed(),wants&&sound?speed()/100f:0);
+        if(online&&!t.local())state.addCustomAction("bld.hide","Не рекомендовать",R.drawable.i_dislike);
+        if(online||t.local())state.addCustomAction("bld.like",likeTitle,heart);
+        session.setPlaybackState(state.build());
+        int length=Math.max(0,duration());
+        boolean metadataChanged=publishedTrack!=t||publishedLength!=length||publishedArt!=artwork;
+        if(metadataChanged){
+            MediaMetadata.Builder metadata=new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE,t.title).putString(MediaMetadata.METADATA_KEY_ARTIST,t.artist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION,length);
+            if(artwork!=null)metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,artwork);
+            session.setMetadata(metadata.build());
+            if(publishedTrack==null)session.setActive(true);
+            publishedTrack=t;publishedLength=length;publishedArt=artwork;
+        }
+        if(redraw)update();
+        if(!metadataChanged&&publishedWants==wants&&publishedLiked==liked&&publishedOnline==online)return;
+        publishedWants=wants;publishedLiked=liked;publishedOnline=online;
+        Notification.Builder builder=new Notification.Builder(this,"music").setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(t.title).setContentText(t.artist).setCategory(Notification.CATEGORY_TRANSPORT)
+            .setContentIntent(openPlayer).setDeleteIntent(command("stop",4)).setOnlyAlertOnce(true).setOngoing(wants)
+            .addAction(android.R.drawable.ic_media_previous,"Назад",command("prev",1))
+            .addAction(wants?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play,wants?"Пауза":"Играть",command("toggle",2))
+            .addAction(android.R.drawable.ic_media_next,"Дальше",command("next",3))
+            .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1,2));
+        if(t.local()||online)builder.addAction(heart,likeTitle,command("like",5));
+        if(!t.local()&&online)builder.addAction(R.drawable.i_dislike,"Не рекомендовать",command("hide",6));
+        if(artwork!=null)builder.setLargeIcon(artwork);
+        Notification info=builder.build();
+        if(wants)startForeground(noticeId,info);
+        else{
+            stopForeground(STOP_FOREGROUND_DETACH);
+            try{getSystemService(NotificationManager.class).notify(noticeId,info);}catch(SecurityException ignored){}
+        }
+    }
+    public int onStartCommand(Intent intent,int flags,int id){
+        if(current()==null||intent==null){stopSelf();return START_NOT_STICKY;}
+        String a=intent.getAction();
+        int source=intent.getIntExtra(NOTICE,noticeId);
+        // An explicit Play on the previous card may revive a killed process.
+        // Once the new service has started, no old button may change it.
+        boolean restore=source==previousNotice&&front==null&&!waitingMore&&"toggle".equals(a);
+        previousNotice=0;
+        if(source!=noticeId&&!restore){
+            Journal.operation("media_stale",a,index);
+            if(front==null&&!waitingMore)stopSelfResult(id);
+            return START_NOT_STICKY;
+        }
+        Journal.operation("media_command",a,index);
+        switch(a==null?"":a){
+            case "like":case "hide":Reactions.toggle(current(),"hide".equals(a));break;
+            case "stop":stopSelf();break;
+            case "start":loadTrack(number("elapsed",0));break;
+            case "toggle":if(wants)pause();else resume();break;
+            case "prev":case "next":case "dislike":step(a);break;
+            default:stopSelf();
+        }
+        return START_NOT_STICKY;
+    }
+    private int candidate(){
+        if(index<0||index>=queue.size()||queue.size()<2)return -1;
+        if(index+1<queue.size())return index+1;
+        return !on("wave")&&"all".equals(get("repeat"))?0:-1;
+    }
+    private void endOverlap(){
+        h.removeCallbacks(fadeComplete);h.removeCallbacks(manualFade);
+        if(tail!=null){tail.close();tail=null;}
+        if(front!=null){front.unshape();front.volume(duck?.25f:1f);}
+    }
+    private void cancelTransition(){
+        h.removeCallbacks(prime);
+        if(next!=null){next.close();next=null;}
+        endOverlap();
+    }
+    private final Runnable publishQueue=()->{if(!released&&current()!=null)publish(false);};
+    void editedQueue(){
+        replan();
+        h.removeCallbacks(publishQueue);h.post(publishQueue);
+    }
+    void replan(){cancelTransition();failedPrime=false;considerNext();}
+    // The alarm is armed only while decoding. Re-evaluate the position
+    // after buffering, an audio focus change, a seek or a speed change.
+    private void excerpt(boolean ended){
+        if(!previewing()||front==null||front.track!=current())return;
+        String decision=call("previewCue","position",elapsed(),"duration",duration(),"rate",speed(),
+            "timer",sleepEnd?1:0,"ended",ended?1:0,"last",index+1>=queue.size()?1:0);
+        if(decision.startsWith("wait\t")){
+            h.postDelayed(prime,Long.parseLong(decision.substring(5)));
+        }else if(decision.equals("next")){
+            report("skip");index++;put("index",Integer.toString(index));loadTrack(0);
+        }else{
+            sleepEnd=false;previewRevision=-1;pause();
+        }
+    }
+    private void considerNext(){
+        h.removeCallbacks(prime);
+        if(!ready()||!wants||seeking||front.buffering||failedPrime||tail!=null)return;
+        if(previewing()){excerpt(false);return;}
+        int pos=candidate();if(pos<0)return;
+        Track t=queue.get(pos);
+        if(next!=null&&next.track!=t){next.close();next=null;}
+        boolean saved=t.local()||Offline.playable(t);
+        String cmd=call("transition","playing",1,"autonext",get("autonext"),"repeat",get("repeat"),
+            "position",elapsed(),"duration",duration(),"next",1,"nextLen",t.ms,"episode",current().spoken()?1:0,
+            "nextEpisode",t.spoken()?1:0,"sleepEnd",sleepEnd?1:0,"speed",speed(),"eco",get("eco"),
+            "savePrefetch",get("savePrefetch"),"preload",get("preload"),"fade",number("fade",0),
+            "local",saved?1:0,"offline",get("offline"),"primed",next!=null&&next.ready?1:0,"pending",next!=null?1:0);
+        if("prime".equals(cmd)){
+            next=new Deck(this,t,0);next.open(null);
+        }else if(cmd.startsWith("alarm\t")){
+            h.postDelayed(prime,Math.max(45,Long.parseLong(cmd.substring(6))));
+        }else if(cmd.startsWith("blend\t")&&next!=null&&next.ready){
+            handOver(pos,Integer.parseInt(cmd.substring(6)));
+        }
+    }
+    private void handOver(int to,int ms){
+        Deck successor=next;
+        if(successor==null||!successor.ready||successor.track!=queue.get(to))return;
+        boolean manual=false;
+        if(ms>0){
+            try{
+                successor.curve(ms,true);front.curve(ms,false);successor.media.start();
+            }catch(RuntimeException unsupported){
+                successor.unshape();front.unshape();
+                try{
+                    successor.volume(0);successor.media.start();manual=true;
+                    Journal.event("fade_software",ms);
+                }catch(RuntimeException refused){
+                    successor.close();next=null;failedPrime=true;
+                    Journal.event("fade_unavailable",ms);return;
+                }
+            }
+        }
+        report("finish");
+        if(ms>0){tail=front;h.postDelayed(fadeComplete,ms+75);}
+        else front.close();
+        front=successor;next=null;failedPrime=false;seeking=false;
+        index=to;put("index",Integer.toString(to));put("elapsed","0");actualFormat=front.label;remember(front);
+        lastOverlapMs=ms;Journal.event("transition_ms",ms);
+        applyFx();readyTrack();
+        if(manual){manualStart=SystemClock.uptimeMillis();manualFade.run();}
+    }
+    void prepared(Deck deck){
+        if(deck==next){considerNext();return;}
+        if(deck!=front||released)return;
+        actualFormat=deck.label;remember(deck);
+        applyFx();
+        if(previewing()&&current()==deck.track&&deck.startAt==0&&!deck.retried)
+            deck.startAt=Integer.parseInt(call("previewCue","duration",deck.length(),"action","start"));
+        if(deck.startAt>0&&deck.startAt<deck.length()){
+            seeking=true;
+            try{deck.media.seekTo(deck.startAt,MediaPlayer.SEEK_CLOSEST_SYNC);}catch(IllegalStateException ex){seeking=false;}
+        }
+        readyTrack();
+    }
+    private void readyTrack(){
+        if(current()==null||front.track!=current())return;
+        if(Devices.override())route();
+        // A queue item is not a library mutation. Persist recent plays in
+        // the bounded history, and albums/likes only on explicit actions.
+        if(wants){update();resume();}else state();
+    }
+    void complete(Deck deck){
+        if(deck==tail){endOverlap();considerNext();return;}
+        if(deck==front&&wants)step("end");
+    }
+    void buffered(Deck deck){
+        if(deck!=front)return;
+        if(listen!=null){
+            if(deck.buffering)listen.buffering();else if(wants)listen.running(elapsed());
+        }
+        considerNext();progressChanged();
+    }
+    void seekDone(Deck deck){
+        if(deck!=front)return;
+        seeking=false;failedPrime=false;considerNext();progressChanged();
+    }
+    private void report(String reason){
+        if(listen!=null){listen.end(reason,elapsed());listen=null;}
+    }
+    void step(String action){
+        if(current()==null||released)return;
+        Journal.operation("queue_step",action,index,new TraceLine().n("size",queue.size()).n("position",elapsed()));
+        boolean end="end".equals(action);
+        if(previewing()){
+            if(end||action.equals("next")){excerpt(true);return;}
+            if(action.equals("prev")){index=Math.max(0,index-1);put("index",Integer.toString(index));loadTrack(0);return;}
+            previewRevision=-1;
+        }
+        if(end&&(sleepEnd||!on("autonext"))){sleepEnd=false;finishTrack();return;}
+        String cmd=call("queue","count",queue.size(),"at",index,"action",action,"elapsed",elapsed(),"repeat",get("repeat"),
+            "wave",get("wave"),
+            "signed",Net.signed()?1:0,"offline",get("offline"),"local",current().local()?1:0,
+            "episode",current().spoken()?1:0,"loopLocal",get("origin").startsWith("local\t")?1:0,"autowave",get("autowave"));
+        if(cmd.equals("restart")){
+            if(end)report("finish");
+            if(ready()){seek(0);resume();}else loadTrack(0);
+            return;
+        }
+        if(cmd.equals("stop")){finishTrack();return;}
+        if(end&&next!=null&&next.ready&&candidate()>=0&&cmd.equals(String.valueOf(candidate()))&&queue.get(candidate())==next.track){
+            handOver(candidate(),0);return;
+        }
+        report(end?"finish":"dislike".equals(action)?"dislike":"skip");
+        if(cmd.equals("radio")){more(true);return;}
+        if(cmd.equals("more")){
+            if(Net.signed()&&!on("offline"))more();else finishTrack();
+            return;
+        }
+        int selected=Integer.parseInt(cmd);
+        if(on("offline")&&!Offline.playable(queue.get(selected))){
+            int d="prev".equals(action)?-1:1;
+            int attempts=0;
+            while(selected!=index&&!Offline.playable(queue.get(selected))&&attempts++<queue.size()){
+                selected+=d;
+                if(selected<0||selected>=queue.size()){
+                    if(!"all".equals(get("repeat"))){finishTrack();return;}
+                    selected=Math.floorMod(selected,queue.size());
+                }
+            }
+            if(selected==index&&!Offline.playable(queue.get(selected))){finishTrack();return;}
+        }
+        index=selected;put("index",Integer.toString(index));loadTrack(0);
+    }
+    void more(){more(false);}
+    void more(boolean freshWave){
+        if(waitingMore)return;
+        drop();wants=true;waitingMore=true;state();
+        int request=generation,epoch=Net.epoch;
+        String session=freshWave?"":get("session");
+        StringJoiner played=new StringJoiner(",");
+        for(int i=Math.max(0,queue.size()-20);i<queue.size();i++)if(!queue.get(i).local())played.add(queue.get(i).id);
+        Net.async(epoch,()->{
+            try{
+                final Net.Batch fresh=Net.continueWave(session,played.toString(),freshWave?"":get("station"));
+                if(fresh.tracks.isEmpty())throw new java.io.IOException();
+                h.post(()->{
+                    if(request!=generation||epoch!=Net.epoch)return;
+                    waitingMore=false;
+                    if(freshWave){
+                        prefs.edit().putString("station","").putString("session",fresh.session).putString("wave","1")
+                            .putString("origin",call("origin","radio",1)).apply();
+                        queue.clear();
+                    }else if(!fresh.session.isEmpty())put("session",fresh.session);
+                    if(queue.size()>120)queue.subList(0,queue.size()-90).clear();
+                    index=queue.size();queue.addAll(fresh.tracks);saveQueue();put("elapsed","0");
+                    if(wants)loadTrack(0);else state();
+                });
+            }catch(Exception e){h.post(()->{if(request==generation)failed(Net.explain(e));});}
+        });
+    }
+    void finishTrack(){
+        report("finish");pause();seek(0);put("elapsed","0");
+    }
+    void drop(){
+        report("skip");cancelTransition();generation++;waitingMore=false;failedPrime=false;seeking=false;
+        pendingReplay=null;h.removeCallbacks(reopen);
+        if(front!=null){front.close();front=null;}
+        h.removeCallbacks(checkpoint);
+    }
+    void loadTrack(int from){
+        drop();wants=true;regain=false;error="";lastOverlapMs=0;
+        Track t=current();if(t==null){stopSelf();return;}
+        if(staged())from=stagedPosition;
+        else if(from==0&&t.spoken()&&on("resume")&&!on("private"))from=number(Listening.positionKey(t),0);
+        discardSeek();
+        put("elapsed",String.valueOf(from));
+        measurement=null;actualFormat=t.format;front=new Deck(this,t,from);state();front.open(null);
+        Journal.event("load_track",t.local()?0:1);
+    }
+    void decoderError(Deck deck,int what,int extra){
+        if(deck.cache!=null&&deck.cache.refusal()!=null){deckError(deck,deck.cache.refusal().hint);return;}
+        String policy=call("recover","front",!released&&deck==front?1:0,"same",current()==deck.track?1:0,"wanted",wants?1:0,
+            "retried",deck.retried?1:0,"local",deck.local?1:0,"offline",get("offline"),"cached",deck.cache!=null?1:0,
+            "what",what,"extra",extra,"routeAttempts",deck.routeAttempts);
+        boolean routeLost=policy.equals("route")||policy.equals("routeWait");
+        if(policy.equals("rebind")||routeLost){
+            int at=deck.position();cancelTransition();deck.close();seeking=false;
+            Deck replay=new Deck(this,deck.track,at);front=replay;replay.retried=true;
+            replay.routeAttempts=routeLost?deck.routeAttempts+1:0;
+            int delay=policy.equals("routeWait")?9600:routeLost?2400:450;
+            if(listen!=null)listen.buffering();
+            if(on("resume"))put("elapsed",Integer.toString(at));
+            // A pause during backoff keeps the position but does not bind or
+            // fetch another source until the listener explicitly resumes.
+            pendingReplay=replay;h.removeCallbacks(reopen);h.postDelayed(reopen,delay);
+            state();Journal.event("decoder_retry",what,new TraceLine().n("extra",extra)
+                .n("attempt",Math.max(1,replay.routeAttempts)).n("delay_ms",delay).n("position",at));
+            return;
+        }
+        if(policy.equals("fail")&&front==deck){
+            failed((extra==-19||extra==-32)?"Нет доступа к аудиовыходу. Проверь устройство и нажми «Играть»":"Не удалось воспроизвести трек");
+            return;
+        }
+        deckError(deck,"Не удалось воспроизвести трек");
+    }
+    void deckError(Deck deck,String reason){
+        if(deck==tail){endOverlap();return;}
+        if(deck==next){next.close();next=null;failedPrime=true;return;}
+        if(deck!=front||released)return;
+        if(deck.cache!=null&&deck.cache.refusal()!=null){failed(deck.cache.refusal().hint);return;}
+        if(deck.cache!=null&&deck.url.startsWith("https://")&&!on("offline")&&wants&&deck.track==current()){
+            int at=deck.position();cancelTransition();deck.close();
+            front=new Deck(this,deck.track,at);front.retried=true;front.label=deck.label;front.open(deck.url);
+            if(listen!=null)listen.buffering();state();return;
+        }
+        failed(reason);
+    }
+    void failed(String reason){
+        report("stop");drop();wants=false;error=reason;manager.abandonAudioFocusRequest(focus);state();
+    }
+    void resume(){
+        regain=false;
+        if(released||current()==null)return;
+        if(waitingMore){wants=true;state();return;}
+        if(front==null||front.track!=current()){loadTrack(on("resume")?number("elapsed",0):0);return;}
+        wants=true;
+        if(!ready()){reopenPending();progressChanged();return;}
+        if(manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){Journal.event("audio_focus_blocked",1);failed("Звук занят другим приложением");return;}
+        try{gain();if(!front.media.isPlaying())front.media.start();}
+        catch(IllegalStateException e){Journal.error("media_start_error",e);failed("Не удалось запустить звук");return;}
+        if(front.appliedSpeed!=speed()){
+            try{front.speed(speed());}catch(Exception e){Journal.error("speed_error",e);put("speed","100");error="Скорость недоступна на этом устройстве";}
+        }
+        if(!on("private")){
+            heard(current());
+            if(!current().local()){
+                if(listen==null)listen=new Listening(current(),front.local,duration());
+                listen.running(elapsed());
+            }
+        }
+        h.removeCallbacks(checkpoint);h.postDelayed(checkpoint,15000);progressChanged();considerNext();
+        Journal.event("playing",speed(),new TraceLine().n("index",index).n("position",elapsed()).n("duration",duration()));
+    }
+    void pause(){pause(true);}
+    void pause(boolean abandon){
+        regain=false;wants=false;duck=false;h.removeCallbacks(reopen);cancelTransition();
+        if(abandon)manager.abandonAudioFocusRequest(focus);
+        if(ready()){
+            try{
+                front.media.pause();int at=elapsed();
+                if(listen!=null)listen.paused(at);
+                put("elapsed",on("resume")?String.valueOf(at):"0");
+            }catch(IllegalStateException ex){drop();}
+        }
+        h.removeCallbacks(checkpoint);progressChanged();Journal.event("paused",abandon?1:0,new TraceLine().n("index",index).n("position",elapsed()));
+    }
+    void option(String what){
+        switch(what){
+            case "equalizer":applyFx();return;
+            case "saveArt":case "covers":publish(false);return;
+            case "private":if(on("private"))listen=null;return;
+            case "offline":
+                publish(false);
+                if(on("offline")&&front!=null&&!front.local&&!front.track.local()&&!Offline.playable(front.track)){
+                    int at=elapsed();report("stop");drop();put("elapsed",Integer.toString(at));wants=false;
+                    manager.abandonAudioFocusRequest(focus);state();
+                }else if(on("offline")&&waitingMore)failed("Включён офлайн-режим");
+                break;
+            case "speed":tempo();return;
+            case "fade":case "autonext":case "shuffle":case "repeat":case "preload":case "eco":case "savePrefetch":case "quality":break;
+            default:return;
+        }
+        replan();
+    }
+    void endAccount(){
+        measurement=null;
+        discardSeek();wants=regain=false;listen=null;
+        drop();h.removeCallbacksAndMessages(null);stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+    }
+    public void onDestroy(){
+        Journal.event("session_end",wants?1:0);
+        released=true;publishedTrack=null;publishedArt=null;artwork=null;artworkFor=null;sleepAt=0;sleepEnd=false;error="";actualFormat="";
+        if(current()!=null&&ready()&&on("resume"))put("elapsed",String.valueOf(elapsed()));
+        report("stop");h.removeCallbacksAndMessages(null);drop();manager.abandonAudioFocusRequest(focus);
+        unregisterReceiver(unplug);session.setCallback(null);session.setActive(false);session.release();self=null;
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        getSystemService(NotificationManager.class).cancel(noticeId);super.onDestroy();update();
+    }
+}

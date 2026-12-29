@@ -1,0 +1,70 @@
+namespace bld
+
+// RS 2.3.1 preset curves. Levels use half-decibels so values stay exact
+// across the Android preference store and the native bridge.
+fn presets() -> str {
+    let rows=""
+    rows.push("Своя настройка\t0,0,0,0,0,0,0,0,0,0\n")
+    rows.push("По умолчанию\t0,0,0,0,0,0,0,0,0,0\n")
+    rows.push("Классическая музыка\t-1,-1,-1,-1,-1,-1,-7,-7,-7,-9\n")
+    rows.push("Клубная музыка\t-1,-1,8,5,5,5,3,-1,-1,-1\n")
+    rows.push("Танцевальная музыка\t9,7,2,-1,-1,-5,-7,-7,-1,-1\n")
+    rows.push("Усиление НЧ\t8,9,9,5,1,-4,-8,-10,-11,-11\n")
+    rows.push("Усиление НЧ и ВЧ\t7,5,-1,-7,-4,1,8,11,12,12\n")
+    rows.push("Усиление ВЧ\t-9,-9,-9,-4,2,11,16,16,16,16\n")
+    rows.push("Колонки ноутбука\t4,11,5,-3,-2,1,4,9,12,14\n")
+    rows.push("Большой зал\t10,10,5,5,-1,-4,-4,-4,-1,-1\n")
+    rows.push("Концерт\t-4,-1,4,5,5,5,4,2,2,2\n")
+    rows.push("Вечеринка\t7,7,-1,-1,-1,-1,-1,-1,7,7\n")
+    rows.push("Поп\t-1,4,7,8,5,-1,-2,-2,-1,-1\n")
+    rows.push("Регги\t-1,-1,-1,-5,-1,6,6,-1,-1,-1\n")
+    rows.push("Рок\t8,4,-5,-8,-3,4,8,11,11,11\n")
+    rows.push("Ска\t-2,-4,-4,-1,4,5,8,9,11,9\n")
+    rows.push("Мягкое звучание\t4,1,-1,-2,-1,4,8,9,11,12\n")
+    rows.push("Софт-рок\t4,4,2,-1,-4,-5,-3,-1,2,8\n")
+    rows.push("Техно\t8,5,-1,-5,-4,-1,8,9,9,8\n")
+    rows
+}
+test "19 curves share the ten RS centre bands" {
+    let rows=presets().trim().split("\n")
+    assert rows.len()==19
+    for row in rows {
+        let p=row.split("\t")
+        assert p.len()==2
+        assert p[1].split(",").len()==10
+    }
+}
+
+// The slider uses 0..48, with 24 at 0 dB. The DSP and preferences store
+// half-dB levels -24..24. Band selection never depends on screen density.
+fn eqBand(s:Map<str,str>) -> str {
+    let labels=["60 Гц","170 Гц","310 Гц","600 Гц","1 кГц","3 кГц","6 кГц","12 кГц","14 кГц","16 кГц"]
+    let index=std.num.min(n(s,"index"),9)
+    let target=match val(s,"action") {
+        "previous" => (index+9)%10,
+        "next" => (index+1)%10,
+        _ => index,
+    }
+    let raw=std.num.min(n(s,"level"),48)
+    let value=match val(s,"action") {
+        "lower" => if raw>0 { raw-1 } else { 0u64 },
+        "raise" => std.num.min(raw+1,48),
+        "flat" => 24u64,
+        _ => raw,
+    }
+    let label=labels[target]
+    "$target\t$label\t$value"
+}
+
+test "equalizer selects an adjacent frequency, wraps and holds the gain endpoints" {
+    let hi="op\teqBand\nindex\t9\nlevel\t48\n"
+    let lo="op\teqBand\nindex\t0\nlevel\t0\n"
+    assert dispatch("$hi\naction\tnext")=="0\t60 Гц\t48"
+    assert dispatch("$lo\naction\tprevious")=="9\t16 кГц\t0"
+    assert dispatch("$lo\naction\tlower").ends_with("\t0")
+    assert dispatch("$hi\naction\traise").ends_with("\t48")
+    assert dispatch("$hi\naction\tlower").ends_with("\t47")
+    assert dispatch("$lo\naction\traise").ends_with("\t1")
+    assert dispatch("$lo\naction\tflat").ends_with("\t24")
+    assert dispatch("op\teqBand\nindex\t4\nlevel\t23")=="4\t1 кГц\t23"
+}

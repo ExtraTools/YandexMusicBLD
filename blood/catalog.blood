@@ -1,0 +1,276 @@
+namespace bld
+
+// Music API response mapping. Only whitelisted fields are sent to Android.
+// A field containing CR/LF or tabs must never become another UI command.
+fn safe(a:str) -> str {
+    a.replace("\n"," ").replace("\t"," ").replace("\r"," ")
+}
+fn stringField(c:std.json.Cursor,key:str) -> str {
+    let v = c.field(key) ?? { return "" }
+    safe(v.as_str() ?? num(v.as_u64() ?? { return "" }))
+}
+fn nameList(track:std.json.Cursor) -> str fails { std.json.Bad } {
+    let artists = track.field("artists")?
+    let names = ""
+    loop {
+        let .Some(a) = artists.next_elem()? else { break }
+        let name = stringField(a,"name")
+        if !name.is_empty() {
+            if !names.is_empty() { names.push(", ") }
+            names.push(name)
+        }
+    }
+    names
+}
+fn numberId(id:str) -> bool {
+    if id.len() == 0 || id.len() > 22 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if b < 48 || b > 57 { return false }
+    }
+    true
+}
+fn averageColor(track:std.json.Cursor) -> str fails { std.json.Bad } {
+    let v=stringField(track.field("derivedColors")?,"average")
+    if v.len()!=6 && v.len()!=7 { return "" }
+    if v.len()==7 && !v.starts_with("#") { return "" }
+    let start=v.len()-6
+    for i in start..v.len() {
+        let c=v.byte(i)
+        if !(c>=48 && c<=57) && !(c>=65 && c<=70) && !(c>=97 && c<=102) { return "" }
+    }
+    v[start..].clone()
+}
+fn trackHue(track:std.json.Cursor) -> str fails { std.json.Bad } {
+    let color=track.field("trackParameters")?.field("hue")?.as_f64()?
+    if color>=0.0 && color<=360.0 { return std.text.show(color) }
+    ""
+}
+fn artField(c:std.json.Cursor) -> str {
+    let v=stringField(c,"uri")
+    if v.len()>768 || v.contains("|") || v.contains(" ") || v.contains("?") {return ""}
+    v
+}
+fn portrait(track:std.json.Cursor) -> str fails { std.json.Bad } {
+    artField(track.field("artists")?.index(0)?.field("cover")?)
+}
+fn cutout(track:std.json.Cursor) -> str fails { std.json.Bad } {
+    let founder=track.field("artists")?.index(0)?
+    let picture=artField(track.field("cutoutCover") ?? founder.field("cutoutCover")?)
+    picture
+}
+fn line(track:std.json.Cursor) -> str {
+    let id = stringField(track,"id")
+    let name = stringField(track,"title")
+    if !numberId(id) || name.is_empty() || !(track.bool_or("available",true) ?? true) { return "" }
+    let artists = nameList(track) ?? ""
+    let cover = stringField(track,"coverUri")
+    let ms = track.u64_or("durationMs",0) ?? 0
+    let ver = stringField(track,"version")
+    let title = if ver == "" { name.clone() } else { "$name ($ver)" }
+    let tag = if stringField(track,"contentWarning") == "explicit" || (track.bool_or("explicit",false) ?? false) { "E" } else { "" }
+    let albumId = albumFor(track) ?? ""
+    let artistId = firstArtist(track) ?? ""
+    let kind=stringField(track,"type")
+    let detail=match kind {
+        "podcast-episode" | "audiobook" | "fairy-tale" => "\t$kind",
+        _ => "",
+    }
+    let avg=averageColor(track) ?? ""
+    let hue=trackHue(track) ?? ""
+    let avatar=portrait(track) ?? ""
+    let face=cutout(track) ?? ""
+    if avg!="" || hue!="" || avatar!="" || face!="" {
+        if detail=="" { detail="\t" }
+        detail.push("\t$avg|$hue|$avatar|$face")
+    }
+    "$id\t$title\t$artists\t$cover\t$ms\t$tag\t$albumId\t$artistId$detail\n"
+}
+fn decode(kind:str, json:str) -> str fails { std.json.Bad } {
+    readCatalog(kind,std.bytes.of_str(json))?
+}
+// Borrow the server response directly. Large albums and the liked-ID index
+// never go through the line-based UI message format.
+fn readCatalog(kind:str, data:[u8]) -> str fails { std.json.Bad } {
+    let top = std.json.Cursor.new(data)
+    let v = top.field("result") ?? top
+    let result = ""
+    match kind {
+        "artistSummary"=>{ return artistIdentity(v) },
+        "artistRelease"=>{ return releaseCard(v) },
+        "artistPopular" | "artistStudio" | "artistMixes" | "artistComps" | "artistSimilar"=>{ return blockCards(v) },
+        "people"=>{ return trackPeople(v) },
+        "searchInfo"=>{ return searchInfo(v) },
+        "searchSections"=>{ return searchSections(v) },
+        "block" | "concerts" | "playlistsByKey"=>{ return blockCards(v) },
+        "skeleton"=>{ return skeleton(v)? },
+        "tagKeys"=>{ return tagKeys(v)? },
+        "chart" | "episodes" | "artistAlbums" | "artistAlso" | "artistPage" | "discography" |
+        "artistFriends" | "shelf" | "shelfRecent" | "findShows" | "findEpisodes" | "familiar" |
+        "artistTrailer" | "albumTrailer" | "listTrailer" | "queries" | "queriesFor" | "credits" |
+        "artistInfo" | "trackInfo" | "mixes" | "missed" | "newLists" | "pins" | "recentSearch" |
+        "dislikedTracks" | "dislikedArtists"=>{ return discoveryDecode(kind,v)? },
+        _=>{},
+    }
+    if kind.starts_with("find") || kind.starts_with("favorite") || kind == "books" { return cards(kind,v)? }
+    if kind=="wheel" || kind=="likedWaves" { return wheelList(v,kind=="likedWaves")? }
+    if kind=="shareWave" {
+        let key=stringField(v,"shareId")
+        if validKey(key) { return "https://music.yandex.ru/myvibe/$key" }
+        return ""
+    }
+    if kind == "newId" {
+        let id = stringField(v,"kind")
+        if numberId(id) { return id }
+        return ""
+    }
+    if kind == "history" { return historyTracks(v)? }
+    if kind == "stationOptions" { return tuner(v) }
+    if kind == "stationLast" { return rememberedSeeds(v)? }
+    if kind == "stationDashboard" { return stations(v)? }
+    if kind == "snapshot" { return listSnapshot(v)? }
+    if kind=="accountSettings" {
+        let flag=v.field("aiContentReductionEnabled") ?? { return "" }
+        let enabled=flag.as_bool() ?? { return "" }
+        return if enabled { "1" } else { "0" }
+    }
+    if kind == "account" {
+        let a = v.field("account")?
+        let uid = stringField(a,"uid")
+        let login = stringField(a,"login")
+        if !numberId(uid) { return "" }
+        let name=stringField(a,"displayName")
+        let avatar=stringField(a,"defaultAvatarId")
+        if name!="" || avatar!="" { return "$uid\t$login\t$name\t$avatar" }
+        return "$uid\t$login"
+    }
+    if kind == "stream" {
+        let info = v.field("downloadInfo")?
+        let codec = stringField(info,"codec")
+        let legacy=info.u64_or("bitrate",0) ?? 0
+        let bits=info.u64_or("bitrateInKbps",legacy) ?? legacy
+        let rate=if bits>=8000 { bits/1000 } else { bits }
+        if !validKey(codec) || codec.len()>24 || rate>100000 { return "" }
+        let single = stringField(info,"url")
+        let url = if single != "" { single.clone() } else { info.field("urls")?.index(0)?.as_str()? }
+        if !url.starts_with("https://") || url.len()>16384 || url.contains("\t") || url.contains("\n") || url.contains(" ") || (info.bool_or("preview",false) ?? true) { return "" }
+        return "$codec\t$rate\t$url"
+    }
+    if kind=="album" || kind=="playlist" || kind=="sharedList" || kind=="uuidList" {
+        result.push(recordLine(kind,v))
+    }
+    if kind == "album" {
+        let volumes = v.field("volumes")?
+        loop {
+            let .Some(tracks) = volumes.next_elem()? else { break }
+            let songs = tracks
+            loop {
+                let .Some(track) = songs.next_elem()? else { break }
+                result.push(line(track))
+            }
+        }
+        return result
+    }
+    let rows = match kind {
+        "search" => v.field("tracks")?.field("results")?,
+        "tracksPage" => { let tracks=v.field("tracks") ?? { return "" }
+            tracks.field("results") ?? { return "" } },
+        "wave" => v.field("sequence")?,
+        "likes" => v.field("library")?.field("tracks")?,
+        "playlist" | "sharedList" | "uuidList" => v.field("tracks")?,
+        "artist" => v.field("tracks")?,
+        "similar" => v.field("similarTracks")?,
+        _ => v,
+    }
+    if kind == "wave" {
+        let id = stringField(v,"radioSessionId")
+        result.push("@session\t$id\n")
+        let batch=stringField(v,"batchId")
+        if validKey(batch) { result.push("@batch\t$batch\n") }
+    }
+    loop {
+        let .Some(r) = rows.next_elem()? else { break }
+        if kind == "playlists" {
+            let id = stringField(r,"kind")
+            let title = stringField(r,"title")
+            let count = stringField(r,"trackCount")
+            if numberId(id) && title != "" {
+                let stamp=stringField(r,"modified")
+                let cover=imageUri(r)
+                result.push("$id\t$title\t$count")
+                if stamp!="" || cover!="" {
+                    let picture=if cover.len()<1500 { cover.clone() } else { "" }
+                    result.push("\t$stamp\t$picture")
+                }
+                result.push("\n")
+            }
+        } else if kind == "likes" {
+            let id = stringField(r,"id")
+            if !numberId(id) { return "!malformed" }
+            result.push("$id\n")
+        } else {
+            let track = r.field("track") ?? r
+            let model = line(track)
+            if (kind=="sharedList" || kind=="playlist" || kind=="uuidList") && model=="" && stringField(track,"title")=="" {
+                let key=stringField(r,"id")
+                if numberId(key) { result.push("@id\t$key\n") }
+            } else { result.push(model) }
+        }
+    }
+    result
+}
+test "read real-shaped track fields" {
+    let raw = r#"{"result":{"tracks":{"results":[{"id":42,"title":"Вода","artists":[{"name":"А"},{"name":"Б"}],"durationMs":123},{"id":1,"available":false,"title":"Скрытый"}]}}}"#
+    let rows = decode("search",raw)?
+    assert rows.starts_with("42\tВода\tА, Б\t\t123")
+    assert !rows.contains("Скрытый")
+}
+test "catalog cannot inject UI commands" {
+    assert !numberId("../../x")
+    assert safe("a\tb\nc") == "a b c"
+}
+test "no preview when requesting full stream" {
+    let sample = r#"{"result":{"downloadInfo":{"url":"https://example.org/test","preview":true}}}"#
+    assert decode("stream",sample)? == ""
+}
+
+fn albumFor(track:std.json.Cursor) -> str fails { std.json.Bad } { stringField(track.field("albums")?.index(0)?,"id") }
+
+fn firstArtist(track:std.json.Cursor) -> str fails { std.json.Bad } { stringField(track.field("artists")?.index(0)?,"id") }
+
+test "playlist data uses real field separators" {
+    let raw = r#"{"result":[{"kind":2001,"title":"Вечер","trackCount":3},{"kind":2,"title":"a\nb\tc","trackCount":0}]}"#
+    assert decode("playlists",raw)? == "2001\tВечер\t3\n2\ta b c\t0\n"
+}
+
+test "accept both wrapped and plain batches" {
+    let raw = r#"{"sequence":[{"track":{"id":21,"title":"Полночь","artists":[{"id":7,"name":"X"}],"albums":[{"id":"11"}]}}],"radioSessionId":"new-session"}"#
+    assert decode("wave",raw)? == "@session\tnew-session\n21\tПолночь\tX\t\t0\t\t11\t7\n"
+}
+
+test "never replace the offline collection with a partial ID response" {
+    let bad=r#"{"result":{"library":{"tracks":[{"id":"123"},{}]}}}"#
+    let empty=r#"{"result":{"library":{"tracks":[]}}}"#
+    assert decode("likes",bad)?=="!malformed"
+    assert decode("likes",empty)?==""
+}
+test "audio options accept the alternate bitrate field and require full tracks" {
+    let raw=r#"{"result":{"downloadInfo":{"codec":"mp3","bitrate":320000,"urls":["https://audio.invalid/f"]}}}"#
+    assert decode("stream",raw)?=="mp3\t320\thttps://audio.invalid/f"
+    let preview=r#"{"result":{"downloadInfo":{"codec":"flac","preview":true,"url":"https://audio.invalid/f"}}}"#
+    assert decode("stream",preview)?==""
+}
+
+
+test "playlist metadata carries its modification date and image" {
+    let a=r#"{"result":[{"kind":14,"title":"Закат","modified":"2025-01-03","cover":{"uri":"covers/%%"},"trackCount":1}]}"#
+    assert decode("playlists",a)?=="14\tЗакат\t1\t2025-01-03\tcovers/%%\n"
+}
+
+test "optional mobile track appearance is validated independent of sound" {
+    let raw=r#"{"result":[{"id":15,"title":"Sky","derivedColors":{"average":"0AaCC0"},"trackParameters":{"hue":27.5},"artists":[{"name":"Sky","cover":{"uri":"avatars.yandex.net/data/%%"}}],"cutoutCover":{"uri":"avatars.yandex.net/face/%%"}},{"id":16,"title":"Bad","derivedColors":{"average":"XYZ321"},"trackParameters":{"hue":361},"artists":[{"name":"X","cover":{"uri":"bad|url"}}]}]}"#
+    let rows=decode("tracks",raw)?.lines()
+    assert rows.len()==2 && rows[0].contains("\t0AaCC0|27.5")
+    assert rows[0].ends_with("|avatars.yandex.net/data/%%|avatars.yandex.net/face/%%")
+    assert rows[1].split("\t").len()==8
+}

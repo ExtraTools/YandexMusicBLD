@@ -1,0 +1,36 @@
+namespace bld
+
+// RS samples a third of the way in, with room for one 12.5 second
+// excerpt and a second of guard time. All times are media milliseconds;
+// the alarm is on the wall clock, so it must follow playback rate.
+fn previewCue(s:Map<str,str>) -> str {
+    let ms=std.num.min(n(s,"duration"),2147483647)
+    let room=if ms>13500 { ms-13500 } else { 0 }
+    let from=std.num.min(ms*33/100,room)
+    if val(s,"action")=="start" { return num(from) }
+    let at=std.num.min(n(s,"position"),2147483647)
+    let end=if ms>0 { std.num.min(from+12500,ms) } else { 12500 }
+    if at>=end || yes(s,"ended") {
+        if yes(s,"last") || yes(s,"timer") || yes(s,"stop") { return "pause" }
+        return "next"
+    }
+    let speed=std.num.max(50,std.num.min(n(s,"rate"),200))
+    let delay=std.num.max(50,((end-at)*100+speed-1)/speed)
+    "wait\t$delay"
+}
+
+test "record previews use clipped start and speed-aware alarms" {
+    let op="op\tpreviewCue\nduration\t"
+    assert dispatch("${op}180000\naction\tstart")=="59400"
+    assert dispatch("${op}16000\naction\tstart")=="2500"
+    assert dispatch("${op}5400\naction\tstart")=="0"
+    assert dispatch("${op}180000\nposition\t59400\nrate\t200")=="wait\t6250"
+    assert dispatch("${op}180000\nposition\t59400\nrate\t50")=="wait\t25000"
+    assert dispatch("${op}180000\nposition\t71900")=="next"
+    assert dispatch("${op}180000\nposition\t71900\nlast\t1")=="pause"
+    assert dispatch("${op}180000\nposition\t71900\ntimer\t1")=="pause"
+    assert dispatch("${op}16000\nposition\t14000\nrate\t100")=="wait\t1000"
+    assert dispatch("${op}5400\nposition\t5380\nrate\t100")=="wait\t50"
+    assert dispatch("${op}5400\nended\t1")=="next"
+    assert dispatch("${op}0\nended\t1\nlast\t1")=="pause"
+}

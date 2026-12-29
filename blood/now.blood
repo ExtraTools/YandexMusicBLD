@@ -1,0 +1,182 @@
+namespace bld
+
+// Source identity belongs to the queue. Opening a track from the queue itself
+// must not replace the originating album, playlist, or radio station.
+fn queueSource(s:Map<str,str>) -> str {
+    if yes(s,"radio") { return "wave\t\t\tМоя волна" }
+    let page=val(s,"page")
+    if page=="queue" { return "keep" }
+    if page=="listing" {
+        let kind=val(s,"kind")
+        let id=val(s,"id")
+        let owner=val(s,"owner")
+        let title=val(s,"heading")
+        let link=shareLink(s)
+        if (kind=="album" || kind=="artist" || kind=="uuidList" || kind=="playlist" || kind=="sharedList") && link!="" {
+            return "$kind\t$id\t$owner\t$title"
+        }
+        if kind=="chart" { return "chart\t\t\tЧарт" }
+        if kind=="history" { return "history\t\t\tИстория" }
+        if kind=="similar" && numberId(id) { return "similar\t$id\t\tПохожие треки" }
+    }
+    match page {
+        "likes"=>if yes(s,"savedOnly") { "saved\t\t\tСкачанные лайки" } else { "likes\t\t\tМне нравится" },
+        "local"=>"local\t\t\tНа устройстве",
+        "downloads"=>"downloads\t\t\tСкачанные",
+        "collection"=>if val(s,"listMode")=="preview" { "likes\t\t\tМне нравится" } else { "recent\t\t\tНедавние" },
+        "recent"=>"recent\t\t\tНедавние",
+        _=>"queue\t\t\tСейчас играет",
+    }
+}
+fn sourceDestination(s:Map<str,str>) -> str {
+    let source=val(s,"origin")
+    if source=="wave" { return "tab\thome" }
+    if source=="likes" || source=="saved" { return "likes\t$source" }
+    if source=="local" || source=="downloads" || source=="recent" { return "open\t$source" }
+    if !yes(s,"signed") || yes(s,"offline") { return "open\tqueue" }
+    match source {
+        "playlist"|"artist"|"album"|"sharedList"|"uuidList"|"similar"|"chart"|"history"=>"listing\t$source",
+        _=>"open\tqueue",
+    }
+}
+fn playerEvent(s:Map<str,str>,a:str) -> str {
+    match a {
+        "openSource"=>sourceDestination(s),
+        "signalInfo"|"shareTrack"=>"dialog\t$a",
+        "dislike"|"currentArtist"|"currentAlbum"=>{
+            if yes(s,"isLocal") { return "" }
+            if a=="dislike" && (!yes(s,"signed") || yes(s,"offline")) { return "" }
+            "remote\t$a"
+        },
+        _=>"",
+    }
+}
+fn signalDetails(s:Map<str,str>) -> str {
+    let fmt=val(s,"format")
+    let from=sourceName(s)
+    let codec=if fmt=="" { "Формат пока неизвестен" } else { fmt }
+    let text=codec.clone()
+    let depth=n(s,"bits")
+    if depth>=8 && depth<=64 { text.push("\nГлубина · $depth бит") }
+    let channels=n(s,"channels")
+    if channels==1 { text.push("\nМоно") }
+    if channels==2 { text.push("\nСтерео") }
+    if channels>2 && channels<=32 { text.push("\nКаналов · $channels") }
+    if from!="" { text.push("\n$from") }
+    if yes(s,"equalizer") { text.push("\nЭквалайзер включён") }
+    if n(s,"speed")>0 && n(s,"speed")!=100 {
+        let speed=val(s,"speedLabel")
+        if speed!="" { text.push("\nСкорость $speed") }
+    }
+    text
+}
+// Width and height are logical pixels after Android insets.
+fn playerLayout(s:Map<str,str>) -> str {
+    let width=n(s,"width")
+    let height=n(s,"height")
+    let split=width>=440 && height*6<=width*5
+    let slim=if split { height<322 } else { height<462 }
+    let narrow=width<555 && split
+    let condensed=height<660 || width<340 || split
+    let cover=if split {
+        let inset=if slim { 68u64 } else { 84u64 }
+        let limit=if height>inset+124 { height-inset } else { 124 }
+        let maxWidth=if narrow { width*39/100 } else { width*45/100 }
+        std.num.min(limit,maxWidth)
+    } else {
+        // Pin both control rows above the gesture inset. The station card
+        // is the only secondary element that may require scrolling.
+        let controls=if slim { 276u64 } else if condensed { 321u64 } else { 368u64 }
+        let limit=if height>controls+116 { height-controls } else { 116 }
+        let maxWidth=if width>218 { width-40 } else { 172 }
+        std.num.min(limit,maxWidth)
+    }
+    let size=std.num.min(cover,530)
+    let layout=if split { "split" } else { "stack" }
+    let compact=if slim { "2" } else if condensed { "1" } else { "0" }
+    let percent=if narrow { "40" } else { "46" }
+    "playerBody\t$layout\t$size\t$compact\t$percent\n"
+}
+test "compact controls use actual application area after system bars" {
+    assert dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t320\nheight\t496").contains("playerBody\tstack\t175\t1")
+    assert dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t520\nheight\t296").contains("playerBody\tsplit\t202\t2\t40")
+    assert dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t568\nheight\t320").contains("playerBody\tsplit\t252\t2")
+    assert dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t411\nheight\t875").contains("playerBody\tstack\t371\t0")
+}
+fn playerControls(s:Map<str,str>) -> str {
+    let local=yes(s,"isLocal")
+    let dislike=!local && yes(s,"signed") && !yes(s,"offline")
+    let leading=if dislike { "dislike" } else { "shuffle" }
+    let lyrics=if local { "quality" } else { "lyrics" }
+    let last=if dislike { "shuffle" } else { "tempo" }
+    let ui=if val(s,"theme")=="blood" {
+        "transport\t$leading\nextras\trepeat\ttimer\t$lyrics\tequalizer\t$last\n"
+    } else {
+        let hide=if dislike { "dislike" } else { "dislikeOff" }
+        let text=if local || yes(s,"offline") { "lyricsOff" } else { "lyrics" }
+        "transport\t$hide\nextras\trepeat\ttimer\t$text\tsignalInfo\tshuffle\n"
+    }
+    if !local && yes(s,"signed") && !yes(s,"offline") {
+        let name=val(s,"title")
+        ui.push(item("trackwave","Моя волна по треку",name,"wave"))
+        if !yes(s,"isWave") { ui.push(item("radio","Вернуться к Моей волне","Продолжить подборку рекомендаций","radio")) }
+        ui.push("related\n")
+    }
+    ui
+}
+test "remember source and arbitrary queue jumps" {
+    assert dispatch("op\torigin\npage\tlisting\nkind\talbum\nid\t41\nheading\tНочь\n")=="album\t41\t\tНочь"
+    assert dispatch("op\torigin\npage\tqueue\n")=="keep"
+    assert dispatch("op\torigin\npage\tqueue\nradio\t1\n").starts_with("wave\t")
+    assert dispatch("op\tevent\naction\topenSource\norigin\tplaylist\nsigned\t1\n")=="listing\tplaylist"
+    assert dispatch("op\tevent\naction\topenSource\norigin\tplaylist\nsigned\t1\noffline\t1\n")=="open\tqueue"
+    assert dispatch("op\tevent\naction\topenSource\norigin\tsaved\n")=="likes\tsaved"
+    assert dispatch("op\tevent\naction\topenSource\norigin\tunknown\n")=="open\tqueue"
+}
+test "player controls and signal reflect real medium" {
+    let local=dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t360\nheight\t760\nisLocal\t1\n")
+    assert local.contains("playerBody\tstack\t320\t0")
+    assert !local.contains("trackwave") && !local.contains("dislike")
+    let remote=dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t760\nheight\t360\nsigned\t1\n")
+    assert remote.contains("playerBody\tsplit\t276\t1")
+    assert remote.contains("transport\tdislike") && remote.contains("trackwave")
+    assert dispatch("op\tsignal\nchannels\t2\nmedium\toffline\nformat\tFLAC · 44,1 кГц\n")=="FLAC · 44,1 кГц\nСтерео\nИз загрузок"
+    assert dispatch("op\tsignal\nmedium\tmissing\n")=="Формат пока неизвестен"
+}
+
+fn listingMatches(s:Map<str,str>) -> bool {
+    if !yes(s,"containsCurrent") || yes(s,"filtered") { return false }
+    let origin=val(s,"origin")
+    let page=val(s,"page")
+    if page=="queue" { return true }
+    if page=="listing" {
+        if origin=="queue" || origin=="" || origin!=val(s,"kind") { return false }
+        if val(s,"originId")!=val(s,"id") { return false }
+        return val(s,"originOwner")==val(s,"owner")
+    }
+    if page=="likes" && yes(s,"savedOnly") { return origin=="saved" }
+    page==origin
+}
+fn listingControl(s:Map<str,str>) -> str {
+    if listingMatches(s) {
+        if yes(s,"playing") { return "pause\tplay\tПауза" }
+        return "play\tplay\tПродолжить"
+    }
+    "play\tall\tСлушать всё"
+}
+test "play on the same list controls the current queue only" {
+    let a="op\tlistControl\npage\tlisting\nkind\talbum\nid\t21\norigin\talbum\noriginId\t21\ncontainsCurrent\t1\n"
+    assert dispatch(a)=="play\tplay\tПродолжить"
+    assert dispatch("$a\nplaying\t1\n")=="pause\tplay\tПауза"
+    assert dispatch("$a\noriginId\t22\n").starts_with("play\tall")
+    assert dispatch("$a\nfiltered\t1\n").starts_with("play\tall")
+    assert dispatch("op\tlistControl\npage\tlikes\nsavedOnly\t1\norigin\tlikes\ncontainsCurrent\t1\n").starts_with("play\tall")
+}
+
+test "regular Android player mirrors the five stable controls" {
+    let a="op\tui\npage\tplayer\n"
+    let player=dispatch("${a}signed\t1\n")
+    assert player.contains("transport\tdislike\nextras\trepeat\ttimer\tlyrics\tsignalInfo\tshuffle\n")
+    assert dispatch("${a}isLocal\t1\n").contains("transport\tdislikeOff\nextras\trepeat\ttimer\tlyricsOff\tsignalInfo\tshuffle\n")
+    assert dispatch("${a}theme\tblood\nisLocal\t1\n").contains("extras\trepeat\ttimer\tquality\tequalizer\ttempo\n")
+}

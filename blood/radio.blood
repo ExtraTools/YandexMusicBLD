@@ -1,0 +1,163 @@
+namespace bld
+
+// Keep preferences portable between changes to the server's vocabulary.
+fn radioSeed(seed:str) -> bool {
+    if seed.len()>220 { return false }
+    let parts=seed.split(":")
+    if parts.len()<2 || parts.len()>5 { return false }
+    for part in parts { if !validKey(part) { return false } }
+    true
+}
+fn wavePlan(s:Map<str,str>) -> str {
+    let source=val(s,"id")
+    let batch=normalizedSeeds(source,false)
+    let seeds=if numberId(source) { "track:$source" }
+        else if batch!="" { batch.replace(",","\",\"") }
+        else if source=="favorites" { "user:favorite" }
+        else { "user:onyourwave" }
+    if seeds=="user:onyourwave" {
+        for setting in val(s,"q").split(",") {
+            if radioSeed(setting) && setting.starts_with("setting") && seeds.len()<900 {
+                seeds.push("\",\"$setting")
+            }
+        }
+    }
+    let flag=if yes(s,"family") { ",\"allowExplicit\":false" } else { "" }
+    "JSON\t/rotor/session/new\t{\"seeds\":[\"$seeds\"],\"includeTracksInResponse\":true,\"includeWaveModel\":true,\"interactive\":true$flag}"
+}
+fn rememberedSeeds(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let seeds=v.field("seeds")?
+    let options=Vec.new<str>()
+    let normal=false
+    loop {
+        let .Some(s)=seeds.next_elem()? else { break }
+        let name=s.as_str()?
+        if name=="user:onyourwave" { normal=true }
+        else if name.starts_with("setting") && radioSeed(name) { options.push(name) }
+        else { return "" }
+    }
+    if normal { return std.text.join(options,",") }
+    ""
+}
+fn tunerGroup(group:std.json.Cursor, key:str) -> str fails { std.json.Bad } {
+    let opts=group.field("possibleValues")?
+    let title=stringField(group,"name")
+    let s=""
+    loop {
+        let .Some(item)=opts.next_elem()? else { break }
+        let name=stringField(item,"name")
+        let seed=stringField(item,"serializedSeed")
+        if name=="" { continue }
+        if item.bool_or("unspecified",false) ?? false { s.push("$key\t$title\t$name\t\n") }
+        else if radioSeed(seed) && seed.starts_with("setting") { s.push("$key\t$title\t$name\t$seed\n") }
+    }
+    s
+}
+fn stationOf(item:std.json.Cursor) -> str fails { std.json.Bad } {
+    let id=item.field("id")?
+    let kind=stringField(id,"type")
+    let tag=stringField(id,"tag")
+    if validKey(kind) && validKey(tag) { return "$kind:$tag" }
+    ""
+}
+fn activities(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let result=""
+    let blocks=v.field("blocks")?
+    loop {
+        let .Some(block)=blocks.next_elem()? else { break }
+        if stringField(block,"type")!="contexts" { continue }
+        let items=block.field("items")?
+        loop {
+            let .Some(item)=items.next_elem()? else { break }
+            let seed=stationOf(item) ?? ""
+            let title=stringField(item,"name")
+            if seed!="" && title!="" { result.push("station\tПод занятие\t$title\t$seed\n") }
+        }
+    }
+    result
+}
+fn tuner(v:std.json.Cursor) -> str {
+    let result=activities(v) ?? ""
+    let restrict=v.field("settingRestrictions") ?? { return result }
+    for key in ["diversity","moodEnergy","language"] {
+        let opts=restrict.field(key) ?? { continue }
+        result.push(tunerGroup(opts,key) ?? "")
+    }
+    result
+}
+fn stations(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let list=v.field("stations") ?? v
+    let s=""
+    loop {
+        let .Some(raw)=list.next_elem()? else { break }
+        let it=raw.field("station") ?? raw
+        let seed=stationOf(it) ?? ""
+        let title=stringField(it,"name")
+        if title!="" && seed!="" { s.push("station\t$seed\t\t$title\tВолна\n") }
+    }
+    s
+}
+test "radio tuner and seeds from the account" {
+    let sample=r#"{"result":{"settingRestrictions":{"language":{"name":"Язык","possibleValues":[{"name":"Русский","serializedSeed":"settingLanguage:russian"},{"name":"Все","unspecified":true}]}}}}"#
+    assert decode("stationOptions",sample)?.contains("\tРусский\tsettingLanguage:russian")
+    let recent=r#"{"seeds":["settingLanguage:russian","user:onyourwave"]}"#
+    assert decode("stationLast",recent)? == "settingLanguage:russian"
+    assert !radioSeed("seed:bad\"")
+    assert !dispatch("op\trequest\nkind\twave\nq\tsetting:test\",extra\n").contains("extra")
+    assert dispatch("op\trequest\nkind\twave\nq\tsettingLanguage:russian\nfamily\t1\n").contains("\"user:onyourwave\",\"settingLanguage:russian\"")
+}
+
+
+// Warm only the first personal selection. An explicit press can join an
+// already running request. Neither warmup nor a late response means Play.
+fn firstStation(s:Map<str,str>) -> str {
+    if !yes(s,"signed") || yes(s,"offline") { return "skip" }
+    let tap=yes(s,"play")
+    if !tap {
+        if !yes(s,"preload") || yes(s,"current") || yes(s,"private") || yes(s,"custom") { return "skip" }
+        if yes(s,"eco") && !yes(s,"savePrefetch") { return "skip" }
+        if yes(s,"wifiOnly") && !yes(s,"wifi") { return "skip" }
+        if yes(s,"busy") { return "skip" }
+    }
+    if yes(s,"same") && n(s,"age")<120000 {
+        if !tap { return "skip" }
+        return if yes(s,"ready") { "start" } else { "join" }
+    }
+    if tap { "fetch" } else if yes(s,"cooldown") { "skip" } else { "prepare" }
+}
+test "first selection never autoplays and does not compete with listening" {
+    let a="op\tfirstStation\nsigned\t1\n"
+    assert dispatch(a)=="skip"
+    assert dispatch("$a\npreload\t1")=="prepare"
+    assert dispatch("$a\npreload\t1\nprivate\t1")=="skip"
+    assert dispatch("$a\npreload\t1\ncurrent\t1")=="skip"
+    assert dispatch("$a\npreload\t1\nwifiOnly\t1")=="skip"
+    assert dispatch("$a\npreload\t1\neco\t1")=="skip"
+    assert dispatch("$a\npreload\t1\neco\t1\nsavePrefetch\t1")=="prepare"
+    assert dispatch("$a\npreload\t1\nsame\t1\nready\t1")=="skip"
+    assert dispatch("$a\nplay\t1\nsame\t1")=="join"
+    assert dispatch("$a\nplay\t1\nsame\t1\nready\t1\nage\t119999")=="start"
+    assert dispatch("$a\nplay\t1\nsame\t1\nready\t1\nage\t120000")=="fetch"
+    assert dispatch("$a\nplay\t1\noffline\t1")=="skip"
+}
+
+// Profile preferences can arrive just after the listener presses Play. Never
+// silently discard that tap, and never autoplay a superseded request.
+fn waveResult(s:Map<str,str>) -> str {
+    if !yes(s,"owner") || yes(s,"offline") || !yes(s,"sameQueue") { return "discard" }
+    if yes(s,"samePrefs") { return "accept" }
+    if yes(s,"pressed") && yes(s,"active") && !yes(s,"restarted") { return "refresh" }
+    "discard"
+}
+test "a late radio preference cannot swallow Play or replace a new song" {
+    let a="op\twaveResult\nowner\t1\nsameQueue\t1\n"
+    assert dispatch(a)=="discard"
+    assert dispatch("$a\nsamePrefs\t1")=="accept"
+    let tap="$a\nactive\t1\npressed\t1"
+    assert dispatch(tap)=="refresh"
+    assert dispatch("$tap\nrestarted\t1")=="discard"
+    assert dispatch("$tap\noffline\t1")=="discard"
+    assert dispatch("op\twaveResult\nowner\t1\nactive\t1\npressed\t1")=="discard"
+    assert dispatch("op\twaveResult\nsameQueue\t1\nactive\t1\npressed\t1")=="discard"
+}
+

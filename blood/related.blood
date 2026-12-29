@@ -1,0 +1,70 @@
+namespace bld
+
+// Below the player. A peek at the link or a playback callback is not reason
+// to refresh the track, and a failed block does not discard its neighbour.
+fn relatedRequest(s:Map<str,str>) -> str {
+    if !yes(s,"signed") || yes(s,"offline") || yes(s,"local") || !numberId(val(s,"id")) { return "" }
+    if !yes(s,"tap") && (yes(s,"eco") || !yes(s,"visible") || !yes(s,"expanded")) { return "" }
+    let people=val(s,"people")
+    let similar=val(s,"similar")
+    let action=""
+    if people=="" || (yes(s,"tap") && people=="failed") { action.push("people\n") }
+    if similar=="" || (yes(s,"tap") && similar=="failed") { action.push("similar\n") }
+    action
+}
+fn relatedRows(s:Map<str,str>) -> str {
+    let people=val(s,"people")
+    let similar=val(s,"similar")
+    let artists=n(s,"artists")
+    let songs=n(s,"songs")
+    let out=""
+    if people=="" && similar=="" {
+        let detail=if yes(s,"eco") { "Загрузить исполнителей и похожие треки" } else { "Исполнители и похожие треки" }
+        return "request\tОб этом треке\t$detail\n"
+    }
+    if people=="ready" && artists>0 {
+        out.push("group\tИсполнители и релизы\n")
+        for i in 0..std.num.min(artists,4) { out.push("person\t$i\n") }
+        if artists>4 { out.push("people\tВсе участники и релизы\n") }
+    }
+    if people=="ready" {
+        if numberId(val(s,"album")) {
+            if yes(s,"inTrailer") { out.push("wait\tЗагружаем трейлер…\n") }
+            else { out.push("trailer\tПослушать трейлер альбома\n") }
+        }
+        out.push("credits\tАвторы и описание\n")
+    }
+    if similar=="ready" && songs>0 {
+        out.push("group\tПохожие треки\n")
+        for i in 0..std.num.min(songs,5) { out.push("track\t$i\n") }
+        if songs>5 { out.push("all\tПоказать все\n") }
+    }
+    if people=="pending" || similar=="pending" { out.push("wait\tПодбираем музыку…\n") }
+    if people=="failed" || similar=="failed" { out.push("request\tПопробовать ещё раз\tЗагрузить пропущенные разделы\n") }
+    out
+}
+test "player sections load on demand and retry only a missing block" {
+    let req="op\trelatedRequest\nsigned\t1\nid\t61\n"
+    assert dispatch(req)==""
+    assert dispatch("$req\nvisible\t1")==""
+    let open="$req\nvisible\t1\nexpanded\t1"
+    assert dispatch(open)=="people\nsimilar\n"
+    assert dispatch("$open\neco\t1")==""
+    assert dispatch("$open\npeople\tpending\nsimilar\tready")==""
+    assert dispatch("$open\npeople\tfailed\nsimilar\tready\ntap\t1")=="people\n"
+    assert dispatch("$open\ntap\t1\noffline\t1")==""
+    let body=dispatch("op\trelatedRows\npeople\tready\nartists\t8\nsimilar\tready\nsongs\t31")
+    assert body.contains("track\t4\n") && !body.contains("track\t5\n")
+    assert body.contains("all\tПоказать все") && body.contains("person\t3")
+    assert !body.contains("person\t4")
+    assert !dispatch("op\tui\npage\tplayer\nsigned\t1\nisLocal\t1").contains("\nrelated\n")
+}
+
+test "trailer needs a real album id and prevents repeated playback taps" {
+    let source="op\trelatedRows\npeople\tready\nsimilar\tready"
+    assert !dispatch(source).contains("trailer")
+    assert !dispatch("$source\nalbum\tguest").contains("trailer")
+    assert dispatch("$source\nalbum\t312").contains("trailer\t")
+    assert !dispatch("$source\nalbum\t312\ninTrailer\t1").contains("trailer\t")
+}
+

@@ -1,0 +1,137 @@
+namespace bld
+
+// Each record is key TAB UTF-8 value. The host strips control characters
+// from external text. No auth tokens or file paths cross the UI boundary.
+fn parse(input: str) -> Map<str,str> {
+    let state = Map.new<str,str>()
+    for row in input.lines() {
+        let fields = row.split("\t")
+        if fields.len() == 2 { state.insert(fields[0].clone(), fields[1].clone()) }
+    }
+    state
+}
+fn val(s: Map<str,str>, key: str) -> str { s.get(key) ?? "" }
+fn yes(s: Map<str,str>, key: str) -> bool { val(s,key) == "1" }
+fn n(s: Map<str,str>, key: str) -> u64 { std.num.parse_u64(val(s,key)) ?? 0 }
+fn num(v: u64) -> str { std.text.show(v) }
+fn dispatch(input: str) -> str {
+    if input.starts_with("op\tlogLabels\n") { return journalLabels(input[13..]) }
+    if input.starts_with("op\tissues\n") { return journalRows(input[10..]) }
+    if input.starts_with("op\tlrc\n") { return timedText(input[7..]) }
+    let s = parse(input)
+    match val(s,"op") {
+        "ui" => screen(s),
+        "palette" => palette(s),
+        "rsWave" => rsWave(s),
+        "entityLayout" => entityLayout(s),
+        "previewCue" => previewCue(s),
+        "waveColors" => waveColors(s),
+        "choices" => choicePlan(val(s,"kind")),
+        "likesPolicy" => likesPolicy(s),
+        "likesBatches" => likesBatches(s),
+        "mergeLikes" => mergeLikes(s),
+        "origin" => queueSource(s),
+        "listControl" => listingControl(s),
+        "signal" => signalDetails(s),
+        "signalCard" => signalCard(s),
+        "peopleMenu" => artistOptions(s),
+        "relatedRequest" => relatedRequest(s),
+        "relatedRows" => relatedRows(s),
+        "tabs" => tabBar(s),
+        "searchIntent" => searchIntent(s),
+        "searchTerms" => searchTerms(s),
+        "searchHint" => searchHint(s),
+        "editTabs" => editTabs(s),
+        "presets" => presets(),
+        "eqBand" => eqBand(s),
+        "opCode" => opCode(val(s,"name")),
+        "link" => musicLink(val(s,"link")),
+        "share" => shareLink(s),
+        "audioLabel" => audioLabel(s),
+        "device" => devicePlan(s),
+        "waveActions" => waveActions(val(s,"id")),
+        "notice" => notice(s),
+        "newsMarkup" => newsMarkup(val(s,"html")),
+        "listen" => listenPlan(s),
+        "lyricDelay" => lyricDelay(s),
+        "transition" => transition(s),
+        "sleepDial" => sleepDial(s),
+        "timerLayout" => timerLayout(s),
+        "mixing" => mixingPlan(s),
+        "firstStation" => firstStation(s),
+        "waveResult" => waveResult(s),
+        "recover" => recovery(s),
+        "backgroundRelease" => backgroundRelease(s),
+        "checkOnOpen" => checkOnOpen(s),
+        "releases" => releaseList(s) ?? "!malformed",
+        "updateFile" => patchOrFile(s),
+        "acceptVersion" => acceptVersion(s),
+        "event" => event(s),
+        "mode" => mode(s),
+        "motion" => motion(s),
+        "contact" => contact(s),
+        "queueEdit" => queueEdit(s),
+        "artistModules" => artistModules(),
+        "recordTools" => recordTools(s),
+        "mediaWindow" => mediaWindow(s),
+        "mediaCommand" => mediaCommand(s),
+        "transfer" => transfer(s),
+        "profiles" => saveProfiles(s),
+        "saveFormats" => saveFormats(s),
+        "saveAllowed" => saveAllowed(s),
+        "saveLabel" => saveLabel(val(s,"quality")),
+        "saveSheet" => saveSheet(s),
+        "enqueue" => enqueuePlan(s),
+        "saveName" => downloadTitle(s),
+        "saveGroup" => saveGroup(s),
+        "saveFolder" => saveFolder(s),
+        "saveAdvance" => saveAdvance(s),
+        "saveStatus" => queueStatus(s),
+        "source" => sourcePolicy(s),
+        "menu" => actionMenu(s),
+        "trackSheet" => trackSheet(s),
+        "rsMenu" => rsMenu(s),
+        "quality" => qualities(s),
+        "qualityOptions" => qualityOptions(s),
+        "signalTile" => signalTile(s),
+        "filter" => filterPolicy(s),
+        "queue" => queue(s),
+        "seek" => seekPlan(s),
+
+        "headers" => headerPlan(s),
+        "serverReply" => serverReply(s),
+        "waveFallback" => waveFallback(s),
+        "downloadRecovery" => downloadRecovery(s),
+        "request" => plan(s),
+        "auth" => authStep(s),
+        "signIn" => signInPage(s),
+        "decode" => decode(val(s,"kind"),val(s,"json")) ?? "!malformed",
+        _ => "",
+    }
+}
+
+@export("bld_dispatch")
+pub fn bridge(src: [u8], mut dest: [u8]) -> u64 {
+    let request = std.text.from_utf8_slice(src) ?? ""
+    writeResponse(dispatch(request),mut dest)
+}
+
+@export("bld_catalog")
+pub fn catalog(kind:[u8], data:[u8], mut dest:[u8]) -> u64 {
+    let name = std.text.from_utf8_slice(kind) ?? ""
+    let out = readCatalog(name,data) ?? "!malformed"
+    writeResponse(out,mut dest)
+}
+
+fn writeResponse(out:str,mut dest:[u8]) -> u64 {
+    if out.len() <= dest.len() {
+        for i in 0..out.len() { dest[i] = out.byte(i) }
+    }
+    out.len()
+}
+test "UTF-8 values" {
+    let m = parse("name\tМоя волна\nempty\t\n")
+    assert val(m,"name") == "Моя волна"
+    assert val(m,"missing") == ""
+}
+

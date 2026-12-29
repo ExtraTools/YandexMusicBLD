@@ -1,0 +1,86 @@
+namespace bld
+
+// Artist details are independent requests. A missing release or bio cannot
+// discard a track list. The lookup keys below are not server-supplied paths.
+fn artistRequest(kind:str,id:str) -> str {
+    if !numberId(id) { return "" }
+    if kind=="artistSummary" { return "GET\t/artists/$id/info" }
+    let endpoint=match kind {
+        "artistRelease"=>"artist-release",
+        "artistPopular"=>"artist-albums",
+        "artistStudio"=>"artist-studio-albums",
+        "artistMixes"=>"artist-playlists",
+        "artistComps"=>"artist-compilations",
+        "artistSimilar"=>"similar-artists",
+        _=>{ return "" },
+    }
+    "GET\t/artists/$id/blocks/$endpoint"
+}
+
+fn artistModules() -> str {
+    "artistRelease\tНовый релиз\nartistPopular\tПопулярные альбомы\nartistMixes\tПлейлисты с исполнителем\nartistComps\tСборники\nartistSimilar\tПохожие исполнители\n"
+}
+fn artistPage(s:Map<str,str>) -> str {
+    let count=std.num.min(n(s,"visible"),5)
+    let page=head("Исполнитель","back","search")
+    page.push("performer\t$count\n")
+    page
+}
+fn groupedCount(s:str) -> str {
+    if !numberId(s) || s.len()>15 || s=="0" { return "" }
+    let result=""
+    for i in 0..s.len() {
+        if i>0 && (s.len()-i)%3==0 { result.push(" ") }
+        result.push(s[i..i+1])
+    }
+    result
+}
+fn artistIdentity(data:std.json.Cursor) -> str {
+    let performer=data.field("artist") ?? data
+    let stats=data.field("stats") ?? performer.field("stats") ?? performer
+    let id=stringField(performer,"id")
+    let name=stringField(performer,"name")
+    if !numberId(id) || name=="" { return "" }
+    let photo=imageUri(performer)
+    let listeners=groupedCount(stringField(stats,"lastMonthListeners"))
+    let likes=groupedCount(stringField(performer,"likesCount"))
+    let caption=if listeners!="" { "$listeners за месяц" }
+        else if likes!="" { "В коллекциях · $likes" } else { "Исполнитель" }
+    "artist\t$id\t\t$name\t$caption\t$photo"
+}
+fn releaseCard(data:std.json.Cursor) -> str {
+    let model=data.field("release") ?? { return "" }
+    let album=model.field("album") ?? model
+    let id=stringField(album,"id")
+    let title=stringField(album,"title")
+    if !numberId(id) || title=="" { return "" }
+    let format=match stringField(album,"type") {
+        "single"=>"Сингл", "ep"=>"EP", "compilation"=>"Сборник", _=>"Альбом",
+    }
+    let source=stringField(model,"releaseDate")
+    let parts=source.split("-")
+    let date=if !parts.is_empty() && parts[0].len()==4 && numberId(parts[0]) { parts[0].clone() } else { stringField(album,"year") }
+    let info=if date.len()==4 && numberId(date) { "$format · $date" } else { format.clone() }
+    let row=withImage("album\t$id\t\t$title\t$info",album)
+    "$row\n"
+}
+test "artist view lets music load independently of related cards" {
+    let plan=dispatch("op\tui\npage\tlisting\nperformer\t1\nvisible\t900")
+    assert plan=="head\tИсполнитель\tback\tsearch\nperformer\t5\n"
+    assert dispatch("op\tui\npage\tlisting\nperformer\t1\nvisible\t0").contains("performer\t0\n")
+    assert dispatch("op\tui\npage\tlisting\nheading\tСингл\nvisible\t16").contains("listTools")
+    assert dispatch("op\trequest\nkind\tartistRelease\nid\t212")=="GET\t/artists/212/blocks/artist-release"
+    assert dispatch("op\trequest\nkind\tartistSimilar\nid\t..")==""
+    assert dispatch("op\trequest\nkind\tartistMixes\nid\t3")=="GET\t/artists/3/blocks/artist-playlists"
+}
+test "artist identity, release and optional labels" {
+    let js=r#"{"result":{"artist":{"id":12,"name":"Север","cover":{"uri":"covers/%%"}},"stats":{"lastMonthListeners":1234567}}}"#
+    assert decode("artistSummary",js)?=="artist\t12\t\tСевер\t1 234 567 за месяц\tcovers/%%"
+    assert groupedCount("120")=="120"
+    assert groupedCount("1234000")=="1 234 000"
+    assert groupedCount("bad")==""
+    let disc=r#"{"result":{"release":{"releaseDate":"2024-12-10","album":{"id":456,"type":"single","title":"Снег"}}}}"#
+    assert decode("artistRelease",disc)?.starts_with("album\t456\t\tСнег\tСингл · 2024")
+    assert decode("artistRelease",r#"{"result":{}}"#)?==""
+    assert decode("artistSimilar",r#"{"result":{"items":[{"type":"artist_item","data":{"artist":{"id":15,"name":"Полюс"}}}]}}"#)?.contains("artist\t15\t\tПолюс")
+}

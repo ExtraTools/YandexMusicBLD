@@ -1,0 +1,75 @@
+namespace bld
+// The service owns the immutable queue snapshot. Positions are zero based.
+fn queue(s: Map<str,str>) -> str {
+    let count = n(s,"count")
+    let at = n(s,"at")
+    if count == 0 || at >= count { return "stop" }
+    let repeat = val(s,"repeat")
+    let action = val(s,"action")
+    if action == "end" && repeat == "one" { return "restart" }
+    if action == "prev" {
+        if n(s,"elapsed") > 3500 { return "restart" }
+        if at > 0 { return num(at - 1) }
+        if repeat == "all" { return num(count - 1) }
+        return "restart"
+    }
+    // Queue entries are already in playback order, including shuffle.
+    // Going back, priming the next source and the visible queue must agree.
+    if at + 1 < count { return num(at + 1) }
+    if yes(s,"wave") { return "more" }
+    if repeat == "all" || yes(s,"loopLocal") { return "0" }
+    if yes(s,"autowave") && yes(s,"signed") && !yes(s,"offline") && !yes(s,"episode") && !yes(s,"local") { return "radio" }
+    "stop"
+}
+test "queue boundaries" {
+    assert dispatch("op\tqueue\ncount\t2\nat\t1\n") == "stop"
+    assert dispatch("op\tqueue\ncount\t2\nat\t1\nwave\t1\n") == "more"
+    assert dispatch("op\tqueue\ncount\t2\nat\t1\nrepeat\tall\n") == "0"
+    assert dispatch("op\tqueue\ncount\t2\nat\t1\nrepeat\tone\naction\tend\n") == "restart"
+    assert dispatch("op\tqueue\ncount\t2\nat\t0\nshuffle\t1\n") == "1"
+}
+
+
+test "queue end respects the local library, explicit repeat, and network" {
+    let base="op\tqueue\ncount\t2\nat\t1\naction\tend\nautowave\t1\nsigned\t1\n"
+    assert dispatch(base)=="radio"
+    assert dispatch("$base\noffline\t1\n")=="stop"
+    assert dispatch("$base\nlocal\t1\nloopLocal\t1\n")=="0"
+    assert dispatch("$base\nepisode\t1\n")=="stop"
+    assert dispatch("$base\nrepeat\tall\n")=="0"
+    assert dispatch("$base\nwave\t1\n")=="more"
+}
+test "shuffle follows the prepared queue and does not strand a radio session" {
+    let a="op\tqueue\ncount\t10\nat\t9\nshuffle\t1\n"
+    assert dispatch(a)=="stop"
+    assert dispatch("$a\nwave\t1\n")=="more"
+    assert dispatch("$a\naction\tprev\n")=="8"
+    assert dispatch("op\tqueue\ncount\t10\nat\t3\nshuffle\t1\nseed\t6\n")=="4"
+}
+
+// Scrubbing is allowed before a decoder exists. A muted, restored queue
+// must stay silent until the user actually presses Play. The active decoder
+// belongs to a particular item, which can change during a drag.
+fn seekPlan(s:Map<str,str>) -> str {
+    if !yes(s,"selected") || yes(s,"stale") || yes(s,"pendingRadio") { return "" }
+    let duration=n(s,"duration")
+    let limit=if duration>0 { std.num.min(duration,2147483647)-1 } else { 2147483647 }
+    let target=std.num.min(n(s,"target"),limit)
+    let command=if !yes(s,"bound") { "remember" } else if !yes(s,"ready") { "prepare" } else { "seek" }
+    "$command\t$target"
+}
+test "seeking a restored or loading track never implies autoplay" {
+    let a="op\tseek\nselected\t1\ntarget\t9031\n"
+    assert dispatch(a)=="remember\t9031"
+    assert dispatch("$a\nbound\t1\n")=="prepare\t9031"
+    assert dispatch("$a\nbound\t1\nready\t1\n")=="seek\t9031"
+    assert dispatch("$a\nbound\t1\nready\t1\nstale\t1\n")==""
+    assert dispatch("$a\npendingRadio\t1\n")==""
+    assert dispatch("op\tseek\ntarget\t1\n")==""
+}
+test "seek bounds fit Android and do not trigger immediate completion" {
+    let a="op\tseek\nselected\t1\ntarget\t4294967296\n"
+    assert dispatch(a)=="remember\t2147483647"
+    assert dispatch("$a\nduration\t71900\n")=="remember\t71899"
+    assert dispatch("$a\nduration\t1\n")=="remember\t0"
+}

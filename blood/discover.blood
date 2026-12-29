@@ -1,0 +1,237 @@
+namespace bld
+
+// Browse/search routes use closed sets of operations. Primary keys are
+// validated independently from text entered in the search field.
+fn discoveryPlan(s:Map<str,str>) -> str {
+    let kind=val(s,"kind")
+    let uid=val(s,"uid")
+    let id=val(s,"id")
+    let q=val(s,"q")
+    let page=if numberId(id) && id.len()<4 { id.clone() } else { "0" }
+    let public=match kind {
+        "chart"=>"GET\t/landing/block/chart",
+        "mixes"=>"GET\t/landing/block/mixes/mixes_music",
+        "missed"=>"GET\t/landing/block/editorial/compilation/foreign",
+        "newLists"=>"GET\t/landing-blocks/new-playlists",
+        "recentSearch"=>"GET\t/landing-blocks/history",
+        "queries"=>"GET\t/search/suggestions/q2v",
+        "episodes"=>"GET\t/non-music/new-episodes",
+        "shelf"=>"GET\t/non-music/bookshelf/liked",
+        "shelfRecent"=>"GET\t/non-music/bookshelf/recently-played",
+        "pins"=>"GET\t/pins",
+        "queriesFor" | "findShows" | "findEpisodes"=>{
+            if q.trim().is_empty() || q.len()>500 { return "" }
+            if kind=="queriesFor" { return "GET\t/search/suggest\tpart\t$q" }
+            let t=if kind=="findShows" { "podcast" } else { "podcast-episode" }
+            "GET\t/search\ttext\t$q\ttype\t$t\tpage\t$page\tnocorrect\tfalse"
+        },
+        _=>"",
+    }
+    if public!="" { return public }
+    if numberId(uid) {
+        if kind=="clearSearch" { return "GET\t/users/$uid/search-history/clear" }
+        if kind=="dislikedArtists" { return "GET\t/users/$uid/dislikes/artists\twith-timestamps\tfalse" }
+        if kind=="dislikedTracks" { return "GET\t/users/$uid/dislikes/tracks" }
+    }
+    if kind=="pin" || kind=="unpin" {
+        let method=if kind=="pin" { "PUT" } else { "DELETE" }
+        if q=="station" && radioSeed(id) {
+            return "$method\t/pin/wave\t{\"seeds\":[\"$id\"]}\tseeds\t$id"
+        }
+        if !numberId(id) { return "" }
+        if q=="artist" || q=="album" { return "$method\t/pin/$q\t{\"id\":\"$id\"}\tid\t$id" }
+        if numberId(q) { return "$method\t/pin/playlist\t{\"uid\":\"$q\",\"kind\":\"$id\"}\tuid\t$q\tkind\t$id" }
+        return ""
+    }
+    if !numberId(id) { return "" }
+    if numberId(uid) {
+        if (kind=="likeList" || kind=="unlikeList") && numberId(q) {
+            let method=if kind=="likeList" { "add-multiple" } else { "remove" }
+            return "POST\t/users/$uid/likes/playlists/$method\tplaylist-ids\t$q:$id"
+        }
+        if kind=="undislike" { return "POST\t/users/$uid/dislikes/tracks/remove\ttrack-ids\t$id" }
+        if kind=="dislikeArtist" || kind=="undislikeArtist" {
+            let method=if kind=="dislikeArtist" { "add-multiple" } else { "remove" }
+            return "POST\t/users/$uid/dislikes/artists/$method\tartist-ids\t$id"
+        }
+    }
+    match kind {
+        "artistPage"=>{
+            let p=if numberId(q) && q.len()<4 { q.clone() } else { "0" }
+            "GET\t/artists/$id/tracks\tpage\t$p\tpage-size\t100"
+        },
+        "artistInfo"=>"GET\t/artists/$id/brief-info",
+        "artistAlbums" | "artistAlso" | "discography"=>{
+            let sub=match kind { "artistAlso"=>"also", "discography"=>"discography", _=>"direct" }
+            "GET\t/artists/$id/$sub-albums\tpage\t0\tpage-size\t200\tsort-by\tyear"
+        },
+        "artistFriends"=>"GET\t/artists/$id/similar",
+        "familiar"=>"GET\t/artists/$id/familiar-you\twaveTracksLimit\t100\tcollectionTracksLimit\t100\tcollectionAlbumsLimit\t20",
+        "artistTrailer"=>"GET\t/artists/$id/trailer",
+        "albumTrailer"=>"GET\t/albums/$id/trailer",
+        "listTrailer"=>if numberId(q) { "GET\t/users/$q/playlists/$id/trailer" } else { "" },
+        "credits"=>"GET\t/tracks/$id/credits",
+        "trackInfo"=>if numberId(q) { "GET\t/tracks/$id:$q/full-info" } else { "GET\t/tracks/$id/full-info" },
+        _=>"",
+    }
+}
+
+fn nameOfEntry(kind:str) -> str {
+    match kind {
+        "discography"=>"Дискография", "artistAlbums"=>"Альбомы", "artistAlso"=>"Участие в сборниках",
+        "artistFriends"=>"Похожие исполнители", "findShows"=>"Подкасты", "findEpisodes"=>"Выпуски",
+        "shelf"=>"Моя полка", "shelfRecent"=>"Слушал недавно", "recentSearch"=>"История поиска",
+        "missed"=>"Можно было пропустить", "mixes"=>"Подборки", "newLists"=>"Новые плейлисты",
+        "pins"=>"Закреплённое", "dislikedArtists"=>"Скрытые исполнители",
+        "dislikedTracks"=>"Скрытые треки", "likedWaves"=>"Любимые волны",
+        _=>"Коллекция",
+    }
+}
+
+fn manySongs(rows:std.json.Cursor) -> str fails { std.json.Bad } {
+    let out=""
+    let items=rows
+    loop {
+        let .Some(raw)=items.next_elem()? else { break }
+        out.push(line(raw.field("track") ?? raw))
+    }
+    out
+}
+fn episodes(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let blocks=v.field("blocks")?
+    let result=""
+    loop {
+        let .Some(block)=blocks.next_elem()? else { break }
+        let rows=block.field("entities") ?? { continue }
+        result.push(manySongs(rows)?)
+    }
+    result
+}
+fn creditLines(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let result=""
+    let credits=v.field("credits")?
+    loop {
+        let .Some(c)=credits.next_elem()? else { break }
+        let k=stringField(c,"title")
+        let who=stringField(c,"value")
+        if k!="" && who!="" { result.push("$k\t$who\n") }
+    }
+    result
+}
+fn aboutArtist(v:std.json.Cursor) -> str {
+    let a=v.field("artist") ?? v
+    let stats=a.field("stats") ?? a
+    let about=a.field("description") ?? a
+    let n=stringField(stats,"lastMonthListeners")
+    let text=stringField(about,"text")
+    let genres=a.field("genres") ?? a
+    let out=""
+    if text!="" { out.push("Об исполнителе\t$text\n") }
+    if numberId(n) { out.push("Слушателей за месяц\t$n\n") }
+    loop {
+        let .Some(g)=genres.next_elem() ?? { break } else { break }
+        let name=safe(g.as_str() ?? "")
+        if !name.is_empty() { out.push("Жанр\t$name\n") }
+    }
+    out
+}
+
+fn suggestions(v:std.json.Cursor,initial:bool) -> str fails { std.json.Bad } {
+    let rows=if initial { v.field("items")? } else { v.field("suggestions")? }
+    let result=""
+    loop {
+        let .Some(r)=rows.next_elem()? else { break }
+        let name=if initial { stringField(r,"query") } else { safe(r.as_str() ?? "") }
+        if name.trim()!="" && name.len()<200 { result.push("$name\n") }
+    }
+    result
+}
+fn landingCard(raw:std.json.Cursor) -> str { entityCard(raw,"auto") }
+fn landingCards(v:std.json.Cursor, pin:bool) -> str fails { std.json.Bad } {
+    let rows=if pin { v.field("pins")? } else { v.field("items")? }
+    let out=""
+    loop {
+        let .Some(item)=rows.next_elem()? else { break }
+        out.push(landingCard(item))
+    }
+    out
+}
+fn discoveryDecode(kind:str,v:std.json.Cursor) -> str fails { std.json.Bad } {
+    match kind {
+        "chart"=>manySongs(v.field("chart")?.field("tracks")?)?,
+        "artistPage"=>manySongs(v.field("tracks")?)?,
+        "findEpisodes"=>manySongs(v.field("podcast_episodes")?.field("results")?)?,
+        "episodes"=>episodes(v)?,
+        "artistAlbums" | "artistAlso" | "discography"=>cards("favoriteAlbums",v)?,
+        "artistFriends"=>cards("artistCards",v.field("similarArtists")?)?,
+        "dislikedArtists"=>cards("artistCards",v)?,
+        "dislikedTracks"=>{
+            let out=""
+            for id in decodeIds(v)?.lines() { if numberId(id) { out.push("@id\t$id\n") } }
+            out
+        },
+        "shelf" | "shelfRecent"=>cards("albumCards",v.field("entities")?)?,
+        "findShows"=>cards("albumCards",v.field("podcasts")?.field("results")?)?,
+        "familiar"=>{
+            let out=""
+            for key in ["collection","wave"] {
+                let b=v.field(key) ?? { continue }
+                let tracks=b.field("tracks") ?? { continue }
+                out.push(manySongs(tracks)?)
+            }
+            out
+        },
+        "albumTrailer" | "artistTrailer" | "listTrailer"=>{
+            let t=v.field("trailer") ?? v
+            let rows=t.field("tracks") ?? { return line(v.field("track")?) }
+            manySongs(rows)?
+        },
+        "queries" | "queriesFor"=>suggestions(v,kind=="queries")?,
+        "credits"=>creditLines(v)?,
+        "artistInfo"=>aboutArtist(v),
+        "trackInfo"=>{
+            let t=v.field("track") ?? v
+            let short=stringField(t,"shortDescription")
+            let desc=stringField(t,"description")
+            if desc=="" { short.clone() } else { desc.clone() }
+        },
+        _=>landingCards(v,kind=="pins")?,
+    }
+}
+fn decodeIds(v:std.json.Cursor) -> str fails { std.json.Bad } {
+    let rows=v.field("library")?.field("tracks")?
+    let out=""
+    loop {
+        let .Some(r)=rows.next_elem()? else { break }
+        let id=stringField(r,"id")
+        if numberId(id) { out.push("$id\n") }
+    }
+    out
+}
+test "search suggestions and chart" {
+    let raw=r#"{"suggestions":["раз","два\nтри"]}"#
+    assert decode("queriesFor",raw)?=="раз\nдва три\n"
+    let chart=r#"{"chart":{"tracks":[{"track":{"id":42,"title":"Первый"}}]}}"#
+    assert decode("chart",chart)?.starts_with("42\tПервый")
+    let shows=r#"{"podcasts":{"results":[{"id":11,"title":"Беседа"}]}}"#
+    assert decode("findShows",shows)?.contains("Беседа")
+    assert dispatch("op\trequest\nkind\tartistAlbums\nid\t123\n").contains("/artists/123/direct-albums")
+}
+test "landing and pins sanitize metadata" {
+    let data=r#"{"items":[{"type":"playlist_item","data":{"playlist":{"kind":67,"owner":{"uid":134},"title":"Выбор"}}},{"type":"album_item","data":{"album":{"id":"../","title":"Нет"}}}]}"#
+    assert decode("mixes",data)?=="sharedList\t67\t134\tВыбор\t\n"
+    let pins=r#"{"pins":[{"type":"artist_item","data":{"name":"Роса","id":11}}]}"#
+    assert decode("pins",pins)?=="artist\t11\t\tРоса\tИсполнитель\n"
+    assert dispatch("op\trequest\nkind\tunpin\nid\t1\nq\tartist\n").starts_with("DELETE\t/pin/artist\t")
+    assert dispatch("op\trequest\nkind\tpin\nid\t1\nq\twave\n")==""
+}
+test "track, artist and podcast details" {
+    let fixture=r#"{"blocks":[{"entities":[{"track":{"id":"72","title":"Тихий час"}}]}],"credits":[{"title":"Вокал","value":"Вася"}]}"#
+    assert decode("episodes",fixture)?.starts_with("72\tТихий час")
+    assert decode("credits",fixture)?=="Вокал\tВася\n"
+    let a=r#"{"artist":{"stats":{"lastMonthListeners":5678},"genres":["pop","folk"]}}"#
+    assert decode("artistInfo",a)?.contains("месяц\t5678")
+    assert decode("artistInfo",a)?.contains("Жанр\tfolk")
+    let b=r#"{"library":{"tracks":[{"id":"12"},{"id":"x"}]}}"#
+    assert decode("dislikedTracks",b)?=="@id\t12\n"
+}

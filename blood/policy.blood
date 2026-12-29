@@ -1,0 +1,217 @@
+namespace bld
+
+fn qualities(s: Map<str,str>) -> str {
+    match val(s,"quality") {
+        "low" => "low,normal",
+        "normal" => "normal",
+        "high" => "high,normal,low",
+        _ => "lossless,high,normal",
+    }
+}
+fn sourcePolicy(s:Map<str,str>) -> str {
+    if yes(s,"local") { return "document" }
+    if !yes(s,"signed") { return "login" }
+    if yes(s,"saved") { return "offline" }
+    if yes(s,"cached") { return "cache" }
+    if yes(s,"offline") { return "unavailable" }
+    "stream"
+}
+fn transfer(s:Map<str,str>) -> str {
+    if yes(s,"cancelled") { return "cancel" }
+    if !yes(s,"signed") { return "stop" }
+    if n(s,"left") == 0 { return "complete" }
+    if yes(s,"paused") || yes(s,"offline") { return "pause" }
+    if !yes(s,"connected") { return "wait" }
+    if yes(s,"wifiOnly") && !yes(s,"wifi") { return "wifi" }
+    if n(s,"free") < 64 * 1024 * 1024 { return "storage" }
+    "download"
+}
+fn filterPolicy(s:Map<str,str>) -> str {
+    match val(s,"page") {
+        "home"=>"recent",
+        "collection"=>if yes(s,"signed") && !yes(s,"offline") && val(s,"theme")!="blood" { "preview" } else { "recent" },
+        "recent" => "history",
+        "queue" => "queue",
+        "likes" => if yes(s,"savedOnly") { "saved" } else if yes(s,"offline") { "usable" } else { "likes" },
+        "downloads" => "offline",
+        "local" => "documents",
+        "search" => "search",
+        "listing" => "remote",
+        _ => "none",
+    }
+}
+fn mode(s:Map<str,str>) -> str {
+    match val(s,"action") {
+        "wave" => if yes(s,"signed") && !yes(s,"offline") { "remote\twave" }
+                  else if n(s,"count") > 0 { "start\tmix" }
+                  else { "import" },
+        "online" => if yes(s,"signed") { "remote\twave" } else { "dialog\tlogin" },
+        "trackwave" => if yes(s,"signed") && !yes(s,"local") { "remote\ttrackwave" } else { "start\tmix" },
+        "like" => if yes(s,"local") { "device" } else if !yes(s,"signed") { "login" }
+                  else if yes(s,"isLiked") { "unlike" } else { "like" },
+        _ => "",
+    }
+}
+fn actionMenu(s:Map<str,str>) -> str {
+    let l = if yes(s,"isLiked") { "like\tУбрать из лайков\n" } else { "like\tМне нравится\n" }
+    if yes(s,"playing") { l.push("playNext\tСлушать следующим\n") }
+    l.push("enqueue\tВ конец очереди\n")
+    if yes(s,"queued") { l.push("unqueue\tУбрать из очереди\n") }
+    if !yes(s,"local") {
+        l.push("toList\tВ плейлист\n")
+        if yes(s,"owned") { l.push("fromList\tУбрать из плейлиста\n") }
+        l.push("trackwave\tМоя волна по треку\nsimilar\tПохожие треки\n")
+        if yes(s,"album") { l.push("album\tПерейти к альбому\n") }
+        if yes(s,"artist") { l.push("artist\tИсполнители и альбомы\n") }
+        if yes(s,"saved") { l.push("copyFile\tСохранить копию в папку\nerase\tУдалить загрузку из BLD\n") }
+        else if yes(s,"pending") { l.push("cancelOne\tУбрать из очереди загрузок\n") }
+        else { l.push("save\tСкачать\n") }
+        l.push("lyrics\tТекст песни\ncredits\tАвторы и описание\n")
+        if yes(s,"hidden") { l.push("undislike\tВернуть в рекомендации\n") }
+        else { l.push("dislike\tНе рекомендовать\n") }
+    }
+    l.push("share\tПоделиться\nabout\tСведения о треке\n")
+    if yes(s,"local") { l.push("remove\tУбрать из библиотеки\n") }
+    l
+}
+fn durationLabel(ms:u64) -> str {
+    let minutes = ms / 60000
+    let seconds = (ms / 1000) % 60
+    if seconds < 10 { return "$minutes:0$seconds" }
+    "$minutes:$seconds"
+}
+
+test "offline data may only be used by its account" {
+    assert dispatch("op\tsource\nsaved\t1\nsigned\t0\n") == "login"
+    assert dispatch("op\tsource\nsaved\t1\nsigned\t1\noffline\t1\n") == "offline"
+    assert dispatch("op\tsource\nlocal\t1\n") == "document"
+}
+test "device files have no remote actions" {
+    let menu = dispatch("op\tmenu\nlocal\t1\n")
+    assert !menu.contains("save")
+    assert menu.contains("remove")
+}
+test "pause before fetching or checking the network" {
+    let state = "op\ttransfer\nleft\t2\nsigned\t1\n"
+    assert dispatch("${state}paused\t1\n") == "pause"
+    assert dispatch(state) == "wait"
+    assert dispatch("${state}connected\t1\nwifiOnly\t1\n") == "wifi"
+    assert dispatch("${state}connected\t1\nfree\t420000000\n") == "download"
+}
+test "quality stays explicit in power saving mode" {
+    assert dispatch("op\tquality\nquality\tlossless\neco\t1\n").starts_with("lossless")
+    assert durationLabel(61000) == "1:01"
+}
+
+test "saved music is independent of like status" {
+    let source="op\tfilter\npage\tlikes\n"
+    assert dispatch(source)=="likes"
+    assert dispatch("$source\nsavedOnly\t1\n")=="saved"
+    assert dispatch("$source\noffline\t1\n")=="usable"
+    assert dispatch("$source\nsavedOnly\t1\noffline\t1\n")=="saved"
+}
+
+test "automatic uses best available lossy, independent downloads remain editable" {
+    assert dispatch("op\tquality\nquality\thigh\n")=="high,normal,low"
+    let page=dispatch("op\tui\npage\tquality\nquality\thigh\nsaveLabel\tПревосходное\n")
+    assert page.contains("Автоматическое")
+    assert page.contains("downloadQuality\tКачество загрузок\tПревосходное")
+}
+
+// The quick strip and the longer menu share a single source of available
+// actions. Download state is independent of like state and of the queue.
+fn trackSheet(s:Map<str,str>) -> str {
+    let rows=actionMenu(s)
+    let top=""
+    let list=""
+    let remove=""
+    let offline=yes(s,"offline") && !yes(s,"local")
+    for line in rows.lines() {
+        let pair=line.split("\t")
+        if pair.len()!=2 { continue }
+        let k=pair[0].clone()
+        if offline && k!="share" && k!="about" && k!="erase" && k!="copyFile" && k!="unqueue" && k!="cancelOne" && k!="playNext" && k!="enqueue" { continue }
+        let icon=match k {
+            "like"=>if yes(s,"isLiked") { "liked" } else { "like" },
+            "share"=>"share", "save"=>"download", "playNext"=>"next",
+            "enqueue"=>"queue", "toList"=>"plus", "trackwave"=>"radio",
+            "similar"=>"wave", "album"=>"album", "artist"=>"profile",
+            "credits"=>"music", "lyrics"=>"lyrics", "copyFile"=>"folder",
+            "undislike"=>"refresh", "dislike"=>"dislike", "about"=>"quality",
+            "cancelOne"|"erase"|"remove"|"unqueue"|"fromList"=>"delete",
+            _=>{ continue },
+        }
+        let short=match k {
+            "like"=>if yes(s,"isLiked") { "В лайках" } else { "Лайк" },
+            "share"=>"Отправить", "save"=>"Скачать", "playNext"=>"Далее",
+            _=>"",
+        }
+        if short!="" { top.push("$line\t$icon\t$short\n") }
+        else if icon=="delete" { remove.push("$line\t$icon\n") }
+        else { list.push("$line\t$icon\n") }
+    }
+    "$top$list$remove"
+}
+test "track actions reflect account, file and connection state" {
+    let a="op\ttrackSheet\nplaying\t1\n"
+    let local=dispatch("$a\nlocal\t1\nisLiked\t1")
+    assert local.starts_with("like\tУбрать из лайков\tliked\tВ лайках\n")
+    assert !local.contains("trackwave")
+    assert local.ends_with("remove\tУбрать из библиотеки\tdelete\n")
+    let cloud=dispatch("$a\nartist\t1\nalbum\t1")
+    assert cloud.contains("save\tСкачать\tdownload\tСкачать")
+    assert cloud.contains("trackwave\t")
+    assert cloud.contains("artist\t")
+    let offline=dispatch("$a\noffline\t1\nsaved\t1")
+    assert !offline.contains("trackwave") && !offline.contains("toList")
+    assert offline.contains("copyFile") && offline.contains("erase")
+    assert offline.contains("share") && offline.contains("playNext")
+}
+
+// Render a named layout for each enabled action. Unknown commands never
+// become menu rows and no hidden network actions leak into the offline menu.
+fn rsMenu(s:Map<str,str>) -> str {
+    let source=trackSheet(s)
+    let out=""
+    let local=yes(s,"local")
+    let saved=yes(s,"fromDevice") || local
+    let order=["trackwave","like","playNext","enqueue","share","save","toList","album","artist","about","dislike","undislike","copyFile","cancelOne","erase","similar","lyrics","credits","unqueue","fromList","remove"]
+    for id in order {
+        for line in source.lines() {
+            let f=line.split("\t")
+            if f.len()<3 || f[0]!=id { continue }
+            let role=match id {
+                "trackwave"=>if saved { "other" } else { "wave" },
+                "like"=>if local { "other" } else { "round" },
+                "playNext"|"enqueue"=>"round",
+                "copyFile"|"cancelOne"|"erase"|"save"|"toList"|"album"|"artist"|"about"|"dislike"|"undislike"|"share"=>if saved { "other" } else { "row" },
+                _=>"other",
+            }
+            let glyph=if id=="playNext" { "play" } else { f[2].clone() }
+            let label=match id {
+                "like"=>if local { f[1].clone() } else { "Нравится" },
+                "playNext"=>"Следующим","enqueue"=>"В очередь","toList"=>"Добавить в плейлист",
+                "artist"=>"Перейти к исполнителю","about"=>"О треке","dislike"=>"Не нравится",
+                "undislike"=>"Убрать из «Не нравится»",
+                _=>f[1].clone(),
+            }
+            let desc=f[1].clone()
+            out.push("$id\t$label\t$glyph\t$role\t$desc\n")
+        }
+    }
+    out
+}
+test "RS track action sheet matches device and catalog layouts" {
+    let menu="op\trsMenu\nplaying\t1\n"
+    let catalog=dispatch("$menu\nisLiked\t1\nartist\t1\nalbum\t1")
+    assert catalog.starts_with("trackwave\tМоя волна по треку\tradio\twave")
+    assert catalog.contains("like\tНравится\tliked\tround")
+    assert catalog.contains("playNext\tСледующим\tplay\tround")
+    assert catalog.contains("enqueue\tВ очередь\tqueue\tround")
+    assert catalog.contains("share\tПоделиться\tshare\trow")
+    assert catalog.contains("artist\tПерейти к исполнителю\tprofile\trow")
+    let file=dispatch("$menu\nlocal\t1")
+    assert file.contains("like\tМне нравится\tlike\tother")
+    assert file.contains("playNext\tСледующим\tplay\tround")
+    assert !file.contains("trackwave") && file.contains("remove\tУбрать из библиотеки\tdelete\tother")
+}

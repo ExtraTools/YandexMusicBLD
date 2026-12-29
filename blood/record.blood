@@ -1,0 +1,67 @@
+namespace bld
+
+// A release or playlist is projected with its tracks, in one pass over the
+// server response. Unknown labels fall back to the original listing view.
+fn recordKind(code:str) -> str {
+    match code {
+        "single"=>"Сингл", "ep"=>"EP", "compilation"=>"Сборник",
+        "podcast"=>"Подкаст", "audiobook"=>"Аудиокнига",
+        "fairy-tale"=>"Сказка", "playlist"=>"Плейлист", _=>"Альбом",
+    }
+}
+fn recordLine(kind:str,v:std.json.Cursor) -> str {
+    let title=stringField(v,"title")
+    if title.is_empty() || title.len()>4096 { return "" }
+    let album=kind=="album"
+    let code=if album { stringField(v,"type") } else { "playlist" }
+    let label=recordKind(code)
+    let stamp=stringField(v,"year")
+    let info=if album && stamp.len()==4 && numberId(stamp) { "$label · $stamp" } else { label.clone() }
+    let owner=v.field("owner") ?? v
+    let editor=if album { nameList(v) ?? "" } else { stringField(owner,"name") }
+    let key=if album { firstArtist(v) ?? "" } else { "" }
+    let person=if numberId(key) { key.clone() } else { "" }
+    let photo=imageUri(v)
+    let description=stringField(v,"description")
+    let short=if description=="" { stringField(v,"shortDescription") } else { description.clone() }
+    let note=if short.len()<=16384 { short.clone() } else { "" }
+    if editor.len()>8192 || photo.len()>4096 { return "" }
+    "@record\t$title\t$label\t$info\t$editor\t$person\t$photo\t$note\n"
+}
+
+fn recordTools(s:Map<str,str>) -> str {
+    let b=val(s,"label")
+    let group=val(s,"entity")
+    let out=""
+    let spoken=b=="Подкаст" || b=="Аудиокнига" || b=="Сказка"
+    if group=="album" && spoken {
+        if yes(s,"about") { out.push("details\tОб издании\n") }
+    } else if group!="uuidList" {
+        out.push("radio\tМоя волна\n")
+    }
+    if group=="playlist" { out.push("edit\tУправление плейлистом\n") }
+    if group=="album" || group=="sharedList" { out.push("heart\tВ коллекцию\n") }
+    if yes(s,"tracks") { out.push("download\tСкачать все треки\n") }
+    if group!="uuidList" { out.push("menu\tДругие действия\n") }
+    out
+}
+
+test "release and playlist headers travel with the correct queue" {
+    let data=r#"{"result":{"title":"Свет","type":"single","year":2024,"artists":[{"id":99,"name":"Север"}],"volumes":[[{"id":123,"title":"Песня"}]]}}"#
+    let rows=decode("album",data)?
+    assert rows.starts_with("@record\tСвет\tСингл\tСингл · 2024\tСевер\t99\t\t\n123\tПесня")
+    let list=r#"{"result":{"title":"Сборка\nВ пути","owner":{"name":"Друг"},"tracks":[{"id":"98"},{"id":55},{"id":98}]}}"#
+    assert decode("sharedList",list)?=="@record\tСборка В пути\tПлейлист\tПлейлист\tДруг\t\t\t\n@id\t98\n@id\t55\n@id\t98\n"
+    let raw=r#"{"result":{"title":"Путь","type":"audiobook","description":"Две главы","volumes":[]}}"#
+    assert decode("album",raw)?.contains("\tАудиокнига\tАудиокнига\t\t\t\tДве главы\n")
+    assert decode("album",r#"{"result":{"volumes":[]}}"#)?==""
+}
+test "spoken albums use their description in place of a music radio" {
+    let base="op\trecordTools\nentity\talbum\nlabel\tПодкаст\ntracks\t1"
+    let actions=dispatch("$base\nabout\t1")
+    assert actions.contains("Об издании")
+    assert !actions.contains("radio")
+    assert actions.contains("download")
+    assert dispatch("op\trecordTools\nentity\tplaylist\n").contains("edit")
+    assert !dispatch("op\trecordTools\nentity\tsharedList\n").contains("edit")
+}

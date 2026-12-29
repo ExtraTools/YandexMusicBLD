@@ -1,0 +1,75 @@
+namespace bld
+
+// Membership and metadata have different lifetimes. Read the small ordered
+// list on resume, only fetching models that have not been seen recently.
+fn likesPolicy(s:Map<str,str>) -> str {
+    if !yes(s,"signed") || yes(s,"offline") || yes(s,"running") { return "skip" }
+    let now=n(s,"now")
+    let checked=n(s,"checked")
+    let details=n(s,"details")
+    if !yes(s,"manual") && checked>0 && now>=checked && now-checked<900 { return "skip" }
+    if details>0 && now>=details && now-details<86400 { return "missing" }
+    "refresh"
+}
+fn idSet(value:str) -> Map<str,str> {
+    let ids=Map.new<str,str>()
+    for id in value.split(",") {
+        if numberId(id) { ids.insert(id.clone(),"1") }
+    }
+    ids
+}
+fn likesBatches(s:Map<str,str>) -> str {
+    let skip=idSet(val(s,"known"))
+    let count:u64=0
+    let out=""
+    for id in val(s,"order").split(",") {
+        if !numberId(id) || (skip.get(id) ?? "")=="1" { continue }
+        skip.insert(id.clone(),"1")
+        if count>0 { out.push(if count%100==0 { "\n" } else { "," }) }
+        out.push(id)
+        count+=1
+    }
+    out
+}
+// Reconcile the server snapshot against successful taps made while it loaded.
+// First retain recent additions, then use the server's order without reviving
+// tracks the listener unliked during the request. Local files stay on device.
+fn mergeLikes(s:Map<str,str>) -> str {
+    let previous=idSet(val(s,"before"))
+    let current=idSet(val(s,"current"))
+    let seen=Map.new<str,str>()
+    let out=""
+    for key in ["current","remote"] {
+        for id in val(s,key).split(",") {
+            if !numberId(id) || (seen.get(id) ?? "")=="1" { continue }
+            let existed=(previous.get(id) ?? "")=="1"
+            let exists=(current.get(id) ?? "")=="1"
+            if key=="current" && existed { continue }
+            if key=="remote" && existed && !exists { continue }
+            seen.insert(id.clone(),"1")
+            if !out.is_empty() { out.push(",") }
+            out.push(id)
+        }
+    }
+    out
+}
+test "refresh only when required" {
+    let req="op\tlikesPolicy\nsigned\t1\nnow\t10000\nchecked\t9400\ndetails\t3000\n"
+    assert dispatch(req)=="skip"
+    assert dispatch("${req}manual\t1\n")=="missing"
+    assert dispatch("${req}manual\t1\noffline\t1\n")=="skip"
+    assert dispatch("op\tlikesPolicy\nsigned\t1\nnow\t100000\ndetails\t100\n")=="refresh"
+    assert dispatch("op\tlikesPolicy\nsigned\t1\nnow\t5\nchecked\t900\ndetails\t900\n")=="refresh"
+}
+test "batch liked tracks by 100 and deduplicate" {
+    assert dispatch("op\tlikesBatches\norder\t42,3,7,3,1,7,1,oops\nknown\t42,7\n")=="3,1"
+    let many="op\tlikesBatches\norder\t"
+    for i in 1..204 { many.push("$i,") }
+    let groups=dispatch(many).split("\n")
+    assert groups.len()==3 && groups[1].starts_with("101,") && groups[2]=="201,202,203"
+}
+test "reconcile likes on slow connections" {
+    assert dispatch("op\tmergeLikes\nbefore\t2,5,7\ncurrent\t8,2,7\nremote\t5,6,2,6\n")=="8,6,2"
+    assert dispatch("op\tmergeLikes\nbefore\t4,2\ncurrent\t4,2\n")==""
+    assert dispatch("op\tmergeLikes\nremote\t3,4,50,5\n")=="3,4,50,5"
+}

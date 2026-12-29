@@ -1,0 +1,86 @@
+namespace bld
+
+fn appearance(s:Map<str,str>) -> str {
+    if yes(s,"amoled") { return "amoled" }
+    match val(s,"theme") {
+        "light"=>"light", "system"=>"system", "blood"=>"blood", "amoled"=>"amoled", _=>"dark",
+    }
+}
+fn themeTitle(key:str) -> str {
+    match key {
+        "light"=>"Светлая", "system"=>"Системная", "amoled"=>"AMOLED", "blood"=>"Blood", _=>"Тёмная",
+    }
+}
+fn appearancePage(s:Map<str,str>) -> str {
+    let ui=head("Оформление","back","")
+    ui.push(group("Тема"))
+    let current=appearance(s)
+    for id in "system,light,dark,amoled,blood".split(",") {
+        let icon=if current==id { "check" } else { "picture" }
+        let hint=match id {
+            "system"=>"Как на устройстве", "light"=>"Светлые панели и жёлтый акцент",
+            "amoled"=>"Чистый чёрный фон", "blood"=>"Красный шёлк и хром", _=>"Тёмное оформление RS",
+        }
+        ui.push(item("theme:$id",themeTitle(id),hint,icon))
+    }
+    ui.push(group("Управление"))
+    ui.push(item("navigation","Нижняя панель","Разделы и их порядок","sort"))
+    ui.push(item("opt","Оптимизация","Обложки, анимации и частота кадров","speed"))
+    ui
+}
+fn aboutPage(s:Map<str,str>) -> str {
+    let ui=head("О приложении","back","")
+    ui.push("brand\n")
+    ui.push(group("YandexMusicBLD"))
+    ui.push(text("Независимый клиент Яндекс Музыки для Android. Эта версия работает отдельно от RS. Для музыки из каталога нужны аккаунт и доступ к сервису."))
+    ui.push(item("updates","Обновления",val(s,"version"),"refresh"))
+    ui.push(item("licenses","Компоненты и лицензии","Blood, Android, Manrope и другие","folder"))
+    ui.push(item("site:help","Справка Яндекс Музыки","","right"))
+    ui.push(item("site:terms","Соглашение сервиса","","right"))
+    ui.push(item("site:privacy","Политика конфиденциальности","","right"))
+    ui.push(item("site:recommendations","Правила рекомендаций","","right"))
+    ui
+}
+fn publicSite(key:str) -> str {
+    match key {
+        "account"=>"https://id.yandex.ru/personal",
+        "plus"=>"https://plus.yandex.ru/my",
+        "help"=>"https://yandex.ru/support/music-app-android/",
+        "clips"=>"https://music.yandex.ru/clips",
+        "terms"=>"https://yandex.ru/legal/music_mobile_agreement/",
+        "privacy"=>"https://yandex.ru/legal/confidential/",
+        "recommendations"=>"https://music.yandex.ru/legal/recommendations/ru/#music",
+        _=>"",
+    }
+}
+fn profileEvent(action:str) -> str {
+    if action.starts_with("theme:") {
+        let value=action.split(":").get(1) ?? ""
+        if value=="blood" || value=="dark" || value=="light" || value=="amoled" || value=="system" { return "theme\t$value" }
+    }
+    if action.starts_with("site:") {
+        let dest=publicSite(action.split(":").get(1) ?? "")
+        if dest!="" { return "site\t$dest" }
+    }
+    ""
+}
+test "appearance persists selected mode and protects external destinations" {
+    assert dispatch("op\tevent\naction\ttheme:system")=="theme\tsystem"
+    assert dispatch("op\tevent\naction\ttheme:blue")==""
+    assert dispatch("op\tui\npage\tappearance\namoled\t1").contains("Чистый чёрный фон\tcheck")
+    assert dispatch("op\tevent\naction\tsite:account")=="site\thttps://id.yandex.ru/personal"
+    assert dispatch("op\tevent\naction\tsite:other")==""
+}
+
+// Interface copy is independent of the short-lived challenge. It is never
+// passed into the Blood plans, written to disk or placed into instance state.
+fn signInPage(s:Map<str,str>) -> str {
+    if yes(s,"failed") { return "Не удалось войти\tПовторить\tОтмена" }
+    if yes(s,"ready") { return "Вход в Яндекс\tОткрыть Яндекс\tКопировать код\tНа странице ya.ru/device введи код и подтверди вход. Затем вернись в приложение." }
+    "Вход в Яндекс\tЗапрашиваем код…\tОтмена"
+}
+test "device sign-in copy covers cancellation and retry" {
+    assert dispatch("op\tsignIn\nfailed\t1\n").contains("Повторить")
+    assert dispatch("op\tsignIn\nready\t1\n").contains("ya.ru/device")
+    assert !dispatch("op\tsignIn\n").contains("Копировать")
+}

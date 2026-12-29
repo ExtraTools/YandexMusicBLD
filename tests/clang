@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Only for the x86_64 emulator. Production builds use Blood’s normal ARM64 IR."""
+import sys, os, re, subprocess, tempfile
+clang=os.environ['ANDROID_NDK_HOME']+'/toolchains/llvm/prebuilt/linux-x86_64/bin/clang'
+args=[a.replace('--target=aarch64-unknown-linux-android28','--target=x86_64-linux-android26') for a in sys.argv[1:]]
+with tempfile.TemporaryDirectory() as work:
+ for ix,a in enumerate(args):
+  if not a.endswith('.ll'): continue
+  ir=open(a).read()
+  ir=re.sub(r'^target (?:triple|datalayout) = .*$', '', ir, flags=re.M)
+  ir=ir.replace('"target-cpu"="generic"', '"target-cpu"="x86-64"')
+  ir=ir.replace('call void @llvm.aarch64.isb(i32 15)','fence seq_cst')
+  for op in ('addp','tbl1'):
+   sym='llvm.aarch64.neon.'+op+'.v16i8'
+   if sym not in ir:continue
+   ir=re.sub('declare [^\\n]*@'+re.escape(sym)+r'\([^\n]+','',ir)
+   ir=ir.replace('@'+sym,'@test_'+op)
+   v='<16 x i8>'
+   ir+=f'\ndefine internal {v} @test_{op}({v} %a, {v} %b) alwaysinline {{\n'
+   for i in range(16):
+    if op=='tbl1':
+     ir+=f''' %i{i} = extractelement {v} %b, i32 {i}
+ %pass{i} = icmp ult i8 %i{i}, 16
+ %safe{i} = and i8 %i{i}, 15
+ %val{i} = extractelement {v} %a, i8 %safe{i}
+ %s{i} = select i1 %pass{i}, i8 %val{i}, i8 0
+'''
+    else:
+     name='%a' if i<8 else '%b'
+     ir+=f''' %i{i} = extractelement {v} {name}, i32 {2*(i%8)}
+ %j{i} = extractelement {v} {name}, i32 {2*(i%8)+1}
+ %s{i} = add i8 %i{i}, %j{i}
+'''
+    ir+=f' %v{i} = insertelement {v} '+('poison' if not i else f'%v{i-1}')+f', i8 %s{i}, i32 {i}\n'
+   ir+=f' ret {v} %v15\n}}\n'
+  args[ix]=work+'/test.ll'
+  open(args[ix],'w').write(ir)
+ sys.exit(subprocess.call([clang,*args]))

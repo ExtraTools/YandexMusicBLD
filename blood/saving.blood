@@ -1,0 +1,231 @@
+namespace bld
+
+// Downloads keep their selected profile, independent of later changes to
+// streaming quality. Estimates are decimal, as in Android storage settings.
+fn saveProfiles(s:Map<str,str>) -> str {
+    let len=std.num.min(n(s,"seconds"),315360000)
+    if len==0 { return "" }
+    let modes=["lossless","high","normal","low"]
+    let rates=[1000u64,320,192,96]
+    let out=""
+    for i in 0..4 {
+        let q=modes[i]
+        let label=saveLabel(q)
+        let bytes=len*rates[i]*125
+        let approx=(bytes+500000)/1000000
+        let m=if approx==0 { 1u64 } else { approx }
+        let size=""
+        if m>=1000 {
+            let gb=(m+50)/100
+            let a=gb/10
+            let b=gb%10
+            size="$a,$b ГБ"
+        } else { size="$m МБ" }
+        out.push("$q\t$label\t$size\t$bytes\n")
+    }
+    out
+}
+fn downloadTitle(s:Map<str,str>) -> str {
+    let prefix=val(s,"artist").trim()
+    let title=val(s,"track").trim()
+    let base=if prefix=="" { title.clone() } else { "$prefix — $title" }
+    let name=base.replace("/","-").replace("\\","-").replace(":","-").replace("?","").replace("*","").replace("\"","").replace("|","-").replace(">","").replace("<","").trim()
+    if name.is_empty() || name.starts_with(".") { return "Трек" }
+    if name.len()>160 { return name[..name.floor_char_boundary(160)].clone() }
+    name.clone()
+}
+fn enqueuePlan(s:Map<str,str>) -> str {
+    if !yes(s,"signed") { return "signIn" }
+    if n(s,"count")==0 { return "nothing" }
+    if n(s,"estimate")>0 && n(s,"free")<n(s,"estimate")+32000000 { return "storage" }
+    if yes(s,"offline") { return "park" }
+    if yes(s,"wifiOnly") && !yes(s,"wifi") { return "wait" }
+    "enqueue"
+}
+fn queueStatus(s:Map<str,str>) -> str {
+    let total=n(s,"total")
+    let left=n(s,"left")
+    if total==0 || left>total { return "Загрузки" }
+    let complete=total-left
+    let bad=n(s,"errors")
+    if bad>0 && bad<=complete {
+        let ok=complete-bad
+        return "Скачано $ok из $total · ошибок $bad"
+    }
+    "Скачано $complete из $total"
+}
+test "duration and quality produce bounded estimates" {
+    let rows=dispatch("op\tprofiles\nseconds\t8000").lines()
+    assert rows[0]=="lossless\tFLAC\t1,0 ГБ\t1000000000"
+    assert rows[1].ends_with("320 МБ\t320000000")
+    assert rows[3].ends_with("96 МБ\t96000000")
+    assert dispatch("op\tprofiles\nseconds\t1").contains("1 МБ")
+    assert dispatch("op\tsaveName\nartist\tГость: A/B\ntrack\t*Ночь?..")=="Гость- A-B — Ночь.."
+    assert dispatch("op\tsaveName\ntrack\t../root")=="Трек"
+}
+test "queue count does not present unsuccessful tracks as downloaded" {
+    assert dispatch("op\tsaveStatus\ntotal\t42\nleft\t25\nerrors\t3")=="Скачано 14 из 42 · ошибок 3"
+    assert dispatch("op\tsaveStatus\ntotal\t1\nleft\t0")=="Скачано 1 из 1"
+    assert dispatch("op\tenqueue\nsigned\t1\ncount\t90\nwifiOnly\t1")=="wait"
+    assert dispatch("op\tenqueue\nsigned\t1\ncount\t90\nestimate\t1200\nfree\t30000000")=="storage"
+}
+
+// Save profiles have a codec contract. A compatible listening stream
+// (e.g. AAC) is not automatically a valid MP3 download.
+fn saveLabel(q:str) -> str {
+    match q {
+        "lossless" => "FLAC",
+        "high" => "MP3 до 320 кбит/с",
+        "normal" => "MP3 до 192 кбит/с",
+        "low" => "Экономичное",
+        _ => "Как при прослушивании",
+    }
+}
+fn saveFormats(s:Map<str,str>) -> str {
+    match val(s,"quality") {
+        "low" => "save-low,save-normal",
+        "normal" => "save-normal,save-low",
+        "high" => "save-high,save-normal,save-low",
+        _ => "lossless,save-high,save-normal,save-low",
+    }
+}
+fn saveAllowed(s:Map<str,str>) -> str {
+    let q=val(s,"quality")
+    let codec=val(s,"codec")
+    let rate=n(s,"rate")
+    let best=q=="" || q=="lossless"
+    if codec=="FLAC" || codec=="flac" || codec=="flac-mp4" {
+        return if best { "yes" } else { "" }
+    }
+    if codec!="mp3" && codec!="MP3" { return "" }
+    if rate>320 { return "" }
+    if q=="normal" || q=="low" {
+        if rate==0 || rate>192 { return "" }
+    } else if !best && q!="high" { return "" }
+    "yes"
+}
+test "save contract is checked for direct streams and cache promotions" {
+    let base="op\tsaveAllowed\nquality\tnormal\n"
+    assert dispatch("$base\ncodec\tMP3\nrate\t192")=="yes"
+    assert dispatch("$base\ncodec\tmp3\nrate\t193")==""
+    assert dispatch("$base\ncodec\tMP3\nrate\t0")==""
+    assert dispatch("$base\ncodec\taac\nrate\t128")==""
+    assert dispatch("$base\ncodec\tflac")==""
+    assert dispatch("op\tsaveAllowed\nquality\tlossless\ncodec\tflac-mp4")=="yes"
+    assert dispatch("op\tsaveAllowed\nquality\tlossless\ncodec\tmp3\nrate\t320")=="yes"
+    assert dispatch("op\tsaveAllowed\nquality\tlow\ncodec\tmp3\nrate\t96")=="yes"
+    assert dispatch("op\tsaveAllowed\nquality\thigh\ncodec\tMP3\nrate\t384")==""
+}
+test "download requests only ask for the advertised codecs" {
+    let plan="op\trequest\nkind\tstream\nid\t15\nts\t123456\n"
+    assert dispatch("$plan\nq\tsave-normal").contains("\tquality\tnq\tcodecs\tmp3\t")
+    assert dispatch("$plan\nq\thigh").contains("mp3,aac,he-aac")
+    assert dispatch("op\tsaveFormats\nquality\tnormal")=="save-normal,save-low"
+    assert dispatch("op\tsaveLabel\nquality\tnormal")=="MP3 до 192 кбит/с"
+}
+
+// Keep title, format explanation and CTA consistent for a single track,
+// a whole album and a queued Wi-Fi-only download.
+fn saveSheet(s:Map<str,str>) -> str {
+    let count=n(s,"count")
+    if count==0 || !yes(s,"signed") { return "" }
+    let title=if count==1 { "Скачать трек" } else { "Скачать треки · $count" }
+    let q=val(s,"quality")
+    let detail=match q {
+        "lossless" => "Если FLAC недоступен, скачаем MP3.",
+        "high" => "Лучший доступный MP3 до 320 кбит/с.",
+        "normal" => "Только MP3 с битрейтом до 192 кбит/с.",
+        "low" => "MP3 с меньшим расходом трафика.",
+        _ => { return "" },
+    }
+    let status=enqueuePlan(s)
+    let hint=match status {
+        "storage" => "Мало места. Выбери другое качество или освободи память.",
+        "wait" => "Загрузка начнётся при подключении к Wi-Fi.",
+        "park" => "Загрузка начнётся после выхода из офлайна.",
+        _ => if yes(s,"copies") { "На устройстве сохранится вторая копия." } else { "" },
+    }
+    let action=match status {
+        "park" | "wait" => "В очередь",
+        _ => "Скачать",
+    }
+    "$title\t$detail\t$action\t$status\t$hint"
+}
+test "save sheet reflects connectivity, storage and file substitutions" {
+    let a="op\tsaveSheet\ncount\t1\nsigned\t1\nquality\tlossless\n"
+    assert dispatch(a).starts_with("Скачать трек\tЕсли FLAC недоступен, скачаем MP3.\tСкачать\tenqueue")
+    assert dispatch("$a\noffline\t1").contains("\tВ очередь\tpark\t")
+    assert dispatch("$a\nwifiOnly\t1").contains("\twait\t")
+    assert dispatch("$a\nestimate\t123000000\nfree\t200000").contains("\tstorage\t")
+    assert dispatch("$a\ncopies\t1").contains("вторая копия")
+    assert dispatch("op\tsaveSheet\ncount\t2\nsigned\t0")==""
+}
+
+// The value persisted with a queue item is a short typed key, never a path.
+// Re-validate the key when loading an older or partially restored queue.
+fn saveGroup(s:Map<str,str>) -> str {
+    let kind=val(s,"kind")
+    if kind=="likes" { return "likes" }
+    let id=val(s,"id")
+    if kind=="album" && numberId(id) { return "album:$id" }
+    if kind=="playlist" || kind=="sharedList" {
+        let owner=val(s,"owner")
+        if numberId(owner) && numberId(id) { return "playlist:$owner:$id" }
+    }
+    if kind=="uuidList" && validKey(id) && id.len()<=64 { return "list:$id" }
+    "track"
+}
+fn saveFolder(s:Map<str,str>) -> str {
+    let quality=match val(s,"quality") {
+        "lossless"=>"Lossless",
+        "high"=>"MP3-320",
+        "normal"=>"MP3-192",
+        "low"=>"Economy",
+        _=>{ return "" },
+    }
+    let key=val(s,"group")
+    let a=key.split(":")
+    let base="Tracks"
+    if key=="likes" { base="Likes" }
+    if a.len()==2 {
+        let id=a[1]
+        if a[0]=="album" && numberId(id) { base="Albums/$id" }
+        if a[0]=="list" && validKey(id) && id.len()<=64 { base="Playlists/$id" }
+    }
+    if a.len()==3 && a[0]=="playlist" {
+        let user=a[1]
+        let id=a[2]
+        if numberId(user) && numberId(id) { base="Playlists/$user-$id" }
+    }
+    "$base/$quality"
+}
+// Count only final failures, not retries, interruptions or pauses for Wi-Fi.
+fn saveAdvance(s:Map<str,str>) -> str {
+    if yes(s,"success") { return "0\tcontinue" }
+    let errors=std.num.min(n(s,"streak"),4)+1
+    if errors>=5 && n(s,"left")>0 { return "5\tpause" }
+    "$errors\tcontinue"
+}
+test "quality and download destination survive restoration" {
+    assert dispatch("op\tsaveGroup\nkind\tlikes")=="likes"
+    assert dispatch("op\tsaveGroup\nkind\talbum\nid\t159")=="album:159"
+    assert dispatch("op\tsaveGroup\nkind\tsharedList\nid\t56\nowner\t81")=="playlist:81:56"
+    assert dispatch("op\tsaveGroup\nkind\tuuidList\nid\t9b-fe8")=="list:9b-fe8"
+    assert dispatch("op\tsaveGroup\nkind\talbum\nid\t../789")=="track"
+    let prefix="op\tsaveFolder\nquality\thigh\ngroup\t"
+    assert dispatch("${prefix}likes")=="Likes/MP3-320"
+    assert dispatch("${prefix}playlist:81:56")=="Playlists/81-56/MP3-320"
+    assert dispatch("${prefix}list:9b-fe8")=="Playlists/9b-fe8/MP3-320"
+    assert dispatch("${prefix}album:42")=="Albums/42/MP3-320"
+    for key in ["list:..","playlist:09:90/../7","album:/a","album:","../","album:1:2",""] {
+        assert dispatch("$prefix$key")=="Tracks/MP3-320"
+    }
+    assert dispatch("op\tsaveFolder\nquality\t../music")==""
+}
+test "download queue spares the remaining files after five failures" {
+    let q="op\tsaveAdvance\nstreak\t4\n"
+    assert dispatch("$q\nsuccess\t1\nleft\t60")=="0\tcontinue"
+    assert dispatch("$q\nleft\t60")=="5\tpause"
+    assert dispatch("$q\nleft\t0")=="5\tcontinue"
+    assert dispatch("op\tsaveAdvance\nleft\t12")=="1\tcontinue"
+}

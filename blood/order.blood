@@ -1,0 +1,27 @@
+namespace bld
+
+// Fisher–Yates for a playlist. first==count shuffles an unplayed suffix,
+// otherwise the tapped song remains first. Android gives us a seed and an
+// array, so a large queue never needs to be marshalled as text.
+@export("bld_order")
+pub fn playbackOrder(seed:u64,first:u64,mut slots:[u64]) -> u64 {
+    let count=slots.len()
+    if count>150000 || first>count { return 0 }
+    for i in 0..count { slots[i]=i }
+    if count<2 { return count }
+    let fixed=if first<count { 1u64 } else { 0u64 }
+    if fixed==1 { slots[0]=first
+        slots[first]=0 }
+    let state=1+seed%2147483646
+    let upper=count
+    while upper>fixed+1 {
+        state=(state*48271)%2147483647
+        let target=fixed+state%(upper-fixed)
+        upper=upper-1
+        let tmp=slots[upper]
+        slots[upper]=slots[target]
+        slots[target]=tmp
+    }
+    count
+}
+

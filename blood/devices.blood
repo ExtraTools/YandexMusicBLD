@@ -1,0 +1,195 @@
+namespace bld
+
+// Only destinations returned by the Yandex redirector are considered.
+// The transport validates the hostname and the peer certificate again.
+fn deviceServer(host:str) -> bool {
+    if host.len()>252 { return false }
+    let parts=host.split(":")
+    if parts.len()>2 || parts.len()==0 { return false }
+    if parts.len()==2 {
+        let port=std.num.parse_u64(parts[1]) ?? 0
+        if port==0 || port>65535 || !numberId(parts[1]) { return false }
+    }
+    let name=parts[0]
+    if !name.ends_with(".yandex.ru") && !name.ends_with(".yandex.net") { return false }
+    for label in name.split(".") {
+        if !validKey(label) || label.len()>63 || label.contains("_") || label.starts_with("-") || label.ends_with("-") { return false }
+    }
+    true
+}
+fn deviceKey(id:str) -> bool {
+    if id.len()>210 || id=="" { return false }
+    validKey(id.replace(".","-").replace(":","-"))
+}
+fn deviceName(kind:str) -> str {
+    match kind {
+        "ANDROID" => "Android","IOS" => "iPhone или iPad","WEB_DESKTOP" => "Компьютер",
+        "WEB" => "Браузер","SMART_SPEAKER" | "YABOX" => "Колонка",
+        "TV" | "SMART_TV" => "Телевизор",_ => "Яндекс Музыка",
+    }
+}
+fn deviceRows(state:std.json.Cursor,own:str) -> str fails { std.json.Bad } {
+    let list=state.field("devices")?
+    let active=stringField(state,"active_device_id_optional")
+    let out=""
+    if deviceKey(active) { out.push("@active\t$active\n") }
+    loop {
+        let .Some(d)=list.next_elem()? else { break }
+        if d.bool_or("is_offline",false)? || d.bool_or("is_shadow",false)? { continue }
+        let caps=d.field("capabilities") ?? d
+        if !caps.bool_or("can_be_player",true)? { continue }
+        let info=d.field("info") ?? d
+        let key=stringField(info,"device_id")
+        if key==own || key=="$own-ctl" || !deviceKey(key) { continue }
+        let kind=deviceName(stringField(info,"type"))
+        let label=stringField(info,"title")
+        let app=stringField(info,"app_name")
+        let name=if label!="" { label.clone() } else if app!="" { app.clone() } else { kind.clone() }
+        out.push("device\t$key\t$name\t$kind\n")
+    }
+    out
+}
+// Optional shuffle permutations address appearances, not track IDs. Never
+// apply indices to a shortened list of IDs or a partially filtered queue.
+fn validatedOrder(raw:str,count:u64) -> str {
+    if count<2 || count>20000 || raw.is_empty() || raw.len()>120000 { return "" }
+    let parts=raw.split(",")
+    if parts.len()!=count { return "" }
+    let seen=Map.new<str,str>()
+    for part in parts {
+        let i=std.num.parse_u64(part) ?? { return "" }
+        let k=num(i)
+        if i>=count || k!=part || (seen.get(k) ?? "")!="" { return "" }
+        seen.insert(k,"1")
+    }
+    raw.clone()
+}
+fn incomingOrder(queue:std.json.Cursor,count:u64) -> str fails { std.json.Bad } {
+    let source=queue.field("shuffle_optional")?.field("playable_indices")?
+    let order=Vec.new<str>()
+    loop {
+        let .Some(slot)=source.next_elem()? else { break }
+        if order.len()>=count { return "" }
+        order.push(slot.as_str() ?? num(slot.as_u64() ?? count))
+    }
+    validatedOrder(std.text.join(order,","),count)
+}
+fn remoteQueue(state:std.json.Cursor) -> str fails { std.json.Bad } {
+    let player=state.field("player_state")?
+    let queue=player.field("player_queue")?
+    let status=player.field("status")?
+    let list=queue.field("playable_list")?
+    let index=std.num.parse_u64(stringField(queue,"current_playable_index")) ?? 999999
+    let pos=std.num.parse_u64(stringField(status,"progress_ms")) ?? 0
+    let paused:u64=if status.bool_or("paused",true)? { 1 } else { 0 }
+    let options=queue.field("options") ?? queue
+    let repeat=match stringField(options,"repeat_mode") { "ONE"=>"one","ALL"=>"all",_=>"off" }
+    let src=stringField(queue,"entity_id")
+    let seed=if stringField(queue,"entity_type")=="RADIO" && radioSeed(src) { src.clone() } else { "" }
+    let at:u64=0
+    let selected:u64=999999
+    let songs=Vec.new<str>()
+    loop {
+        let .Some(t)=list.next_elem()? else { break }
+        let key=stringField(t,"playable_id")
+        if stringField(t,"playable_type")=="TRACK" && numberId(key) {
+            if at==index { selected=songs.len() }
+            songs.push(key)
+        }
+        at=at+1
+        if at>=20000 { break }
+    }
+    if selected>=songs.len() { return "" }
+    let ids=std.text.join(songs,",")
+    let base="$selected\t$pos\t$paused\t$repeat\t$seed\t$ids"
+    if at!=songs.len() || seed!="" { return base }
+    let order=incomingOrder(queue,at) ?? ""
+    if order.is_empty() { base } else { "$base\t$order" }
+}
+fn devicePlan(s:Map<str,str>) -> str {
+    let op=val(s,"action")
+    if op=="server" { return if deviceServer(val(s,"host")) { "ok" } else { "" } }
+    let me=val(s,"own")
+    if !validKey(me) { return "" }
+    if op=="devices" || op=="resume" {
+        let bytes=std.bytes.of_str(val(s,"json"))
+        let state=std.json.Cursor.new(bytes)
+        if op=="resume" { return remoteQueue(state) ?? "" }
+        return deviceRows(state,me) ?? ""
+    }
+    let id=if yes(s,"player") { me.clone() } else { "$me-ctl" }
+    let ts=if op=="hello" { 0 } else { n(s,"time") }
+    let version="{\"device_id\":\"$id\",\"version\":$ts,\"timestamp_ms\":$ts}"
+    let rid=if op=="hello" { id.clone() } else { "$id-$ts" }
+    let envelope="\"rid\":\"$rid\",\"player_action_timestamp_ms\":$ts,\"activity_interception_type\":\"DO_NOT_INTERCEPT_BY_DEFAULT\""
+    if op=="move" {
+        let dest=val(s,"target")
+        if !deviceKey(dest) || ts==0 { return "" }
+        return "{$envelope,\"update_active_device\":{\"device_id_optional\":\"$dest\"}}"
+    }
+    let active=op!="hello"
+    let len=if active { n(s,"length") } else { 0 }
+    let pos=std.num.min(n(s,"position"),len)
+    let paused=if active && yes(s,"playing") { "false" } else { "true" }
+    let status="{\"duration_ms\":$len,\"paused\":$paused,\"playback_speed\":1,\"progress_ms\":$pos,\"version\":$version}"
+    if op=="status" { return "{$envelope,\"update_playing_status\":{\"playing_status\":$status}}" }
+    let seed=val(s,"station")
+    let radio=yes(s,"wave") && active
+    let entity=if !radio { "" } else if numberId(seed) { "track:$seed" } else if radioSeed(seed) { seed.clone() } else { "user:onyourwave" }
+    let kind=if radio { "RADIO" } else { "VARIOUS" }
+    let repeat=match val(s,"repeat") { "one"=>"ONE","all"=>"ALL",_=>"NONE" }
+    let from=if active { "android-other-other-default" } else { "" }
+    let items=Vec.new<str>()
+    if active {
+        if op!="send" { return "" }
+        for song in val(s,"ids").split(",") {
+            let pair=song.split(":")
+            if pair.len()==0 || pair.len()>2 || !numberId(pair[0]) || items.len()>=2000 { return "" }
+            let key=pair[0]
+            let album=if pair.len()==2 && numberId(pair[1]) { pair[1].clone() } else { "" }
+            items.push("{\"playable_id\":\"$key\",\"album_id_optional\":\"$album\",\"playable_type\":\"TRACK\",\"from\":\"$from\"}")
+        }
+        if n(s,"at")>=items.len() { return "" }
+    }
+    let songs=std.text.join(items,",")
+    let index=if !active { "-1" } else { num(n(s,"at")) }
+    let indices=if active && !radio { validatedOrder(val(s,"order"),items.len()) } else { "" }
+    let shuffle=if indices=="" { "" } else { ",\"shuffle_optional\":{\"playable_indices\":[$indices]}" }
+    let playlist="{\"current_playable_index\":$index$shuffle,\"entity_id\":\"$entity\",\"entity_type\":\"$kind\",\"options\":{\"repeat_mode\":\"$repeat\"},\"playable_list\":[$songs],\"entity_context\":\"BASED_ON_ENTITY_BY_DEFAULT\",\"version\":$version,\"from_optional\":\"$from\"}"
+    let state="{\"player_queue\":$playlist,\"status\":$status}"
+    if active { return "{$envelope,\"update_player_state\":{\"player_state\":$state}}" }
+    let canPlay=if yes(s,"player") { "true" } else { "false" }
+    let shadow=if yes(s,"player") { "false" } else { "true" }
+    let caps="{\"can_be_player\":$canPlay,\"can_be_remote_controller\":true,\"volume_granularity\":0}"
+    let info="{\"device_id\":\"$id\",\"type\":\"ANDROID\",\"title\":\"YandexMusicBLD\",\"app_name\":\"YandexMusicBLD\",\"app_version\":\"0.1.0\"}"
+    let device="{\"info\":$info,\"capabilities\":$caps,\"volume_info\":{\"volume\":1,\"version\":$version},\"is_shadow\":$shadow}"
+    "{$envelope,\"update_full_state\":{\"player_state\":$state,\"device\":$device,\"is_currently_active\":false}}"
+}
+test "device handoff only connects to trusted endpoints" {
+    assert deviceServer("ynison.music.yandex.ru")
+    assert deviceServer("east.ynison.music.yandex.net:443")
+    for host in ["x.yandex.net@other.net","x:443.yandex.ru","yn.yandex.net/blah","other.yandex.net:70000","notyandex.ru","test.yandex.ru:80:90","a..yandex.ru"] {
+        assert !deviceServer(host)
+    }
+    assert dispatch("op\tdevice\naction\tmove\nown\tabc\ntarget\tbad\"\ntime\t2300\n")==""
+    assert dispatch("op\tdevice\naction\thello\nown\tabc\n").contains("\"is_shadow\":true")
+}
+test "device and continuation rows ignore offline and unavailable entries" {
+    let sample=r#"{"devices":[{"info":{"device_id":"mine"}},{"info":{"device_id":"car","title":"Машина","type":"ANDROID"}},{"is_offline":true,"info":{"device_id":"away"}}],"player_state":{"player_queue":{"current_playable_index":2,"playable_list":[{"playable_type":"OTHER"},{"playable_id":"8","playable_type":"TRACK"},{"playable_id":"7","playable_type":"TRACK"}]},"status":{"paused":false,"progress_ms":"25000"}}}"#
+    let req="op\tdevice\nown\tmine\njson\t$sample\n"
+    assert dispatch("$req\naction\tdevices\n")=="device\tcar\tМашина\tAndroid\n"
+    assert dispatch("$req\naction\tresume\n")=="1\t25000\t0\toff\t\t8,7"
+}
+test "device handoff respects valid permutations and rejects malformed ones" {
+    let sample=r#"{"player_state":{"player_queue":{"current_playable_index":1,"shuffle_optional":{"playable_indices":[2,"0",1]},"playable_list":[{"playable_id":"8","playable_type":"TRACK"},{"playable_id":"7","playable_type":"TRACK"},{"playable_id":"7","playable_type":"TRACK"}]},"status":{"paused":false,"progress_ms":"31000"}}}"#
+    let req="op\tdevice\naction\tresume\nown\tmine\njson\t"
+    assert dispatch("$req$sample\n")=="1\t31000\t0\toff\t\t8,7,7\t2,0,1"
+    let broken=sample.replace("[2,","[1,")
+    assert dispatch("$req$broken\n")=="1\t31000\t0\toff\t\t8,7,7"
+    let out="op\tdevice\naction\tsend\nown\tmine\nat\t1\nids\t8,7,7\ntime\t2500\n"
+    assert dispatch("$out\norder\t2,0,1\n").contains("\"playable_indices\":[2,0,1]")
+    for bad in ["2,2,1","2,1","02,1,0","3,2,0","0,1,-1","0,1,2]"] {
+        assert validatedOrder(bad,3)==""
+        assert !dispatch("$out\norder\t$bad\n").contains("shuffle_optional")
+    }
+}

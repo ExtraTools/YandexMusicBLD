@@ -1,0 +1,94 @@
+namespace bld
+
+// Only events caused by actual playback are accepted. Times from the media
+// adapter are milliseconds. A seek changes the position, not listened time.
+fn decimalTime(ms:u64) -> str {
+    let high=ms/1000
+    let low=ms%1000
+    if low==0 { return num(high) }
+    if low<10 { return "$high.00$low" }
+    if low<100 { return "$high.0$low" }
+    "$high.$low"
+}
+fn validStamp(v:str) -> bool {
+    if v.len()<20 || v.len()>32 || !v.ends_with("Z") { return false }
+    for i in 0..v.len() {
+        let c=v.byte(i)
+        if !(c>=48 && c<=57) && c!=45 && c!=46 && c!=58 && c!=84 && c!=90 { return false }
+    }
+    true
+}
+fn listenPlan(s:Map<str,str>) -> str {
+    if yes(s,"private") || yes(s,"offline") || !yes(s,"signed") { return "" }
+    let id=val(s,"id")
+    let album=val(s,"album")
+    let when=val(s,"time")
+    let kind=val(s,"kind")
+    if !numberId(id) || !validStamp(when) { return "" }
+    let played=decimalTime(n(s,"played"))
+    let length=decimalTime(n(s,"length"))
+    let pos=decimalTime(n(s,"pos"))
+    let radio=yes(s,"wave")
+    let station=val(s,"station").split(",")[0]
+    let seed=if numberId(station) { "track:$station" }
+        else if radioSeed(station) { station.clone() }
+        else { "user:onyourwave" }
+    let ctx=if radio { "radio" } else { "other" }
+    let item=if radio { "\"$seed\"" } else { "null" }
+    let tag=if radio { seed.replace(":","-") } else { "other" }
+    let from="android-$ctx-$tag-default"
+    if kind=="progress" {
+        if !yes(s,"episode") || n(s,"length")==0 { return "" }
+        let seconds=n(s,"pos")/1000
+        let entire=n(s,"length")/1000
+        let finished=if n(s,"pos")>=n(s,"length") { "true" } else { "false" }
+        return "JSON\t/streams/progress/sync\t{\"lastSyncTimestamp\":\"$when\",\"trackStreams\":[{\"trackId\":\"$id\",\"positionSec\":$seconds,\"trackLengthSec\":$entire,\"finished\":$finished,\"timestamp\":\"$when\"}]}"
+    }
+    if kind=="play" {
+        let reason=val(s,"reason")
+        let playId=val(s,"playId")
+        let start=val(s,"start")
+        if !validKey(playId) || !validStamp(start) || n(s,"played")==0 { return "" }
+        if reason=="in_progress" && n(s,"played")<30100 { return "" }
+        if reason!="in_progress" && reason!="finish" && reason!="skip" && reason!="stop" && reason!="dislike" { return "" }
+        let cached=if yes(s,"cached") { "true" } else { "false" }
+        let paused=if yes(s,"paused") { "true" } else { "false" }
+        let seek=if yes(s,"seek") { "true" } else { "false" }
+        let extra=if numberId(album) { ",\"albumId\":\"$album\"" } else { "" }
+        let body="{\"playId\":\"$playId\",\"trackId\":\"$id\",\"from\":\"$from\",\"timestamp\":\"$when\",\"startTimestamp\":\"$start\""
+        body.push(",\"context\":\"$ctx\",\"contextItem\":$item,\"fromCache\":$cached,\"seek\":$seek,\"pause\":$paused")
+        body.push(",\"totalPlayedSeconds\":$played,\"endPositionSeconds\":$pos,\"trackLengthSeconds\":$length")
+        body.push(",\"maxPlayerStage\":\"play\",\"changeReason\":\"$reason\"$extra}")
+        return "PLAYS\t/plays\t{\"plays\":[$body]}\t$when"
+    }
+    let session=val(s,"session")
+    if !radio || !validKey(session) { return "" }
+    if kind!="radioStarted" && kind!="trackStarted" && kind!="trackFinished" && kind!="skip" && kind!="dislike" { return "" }
+    let batch=val(s,"batch")
+    let track=if numberId(album) { "$id:$album" } else { id.clone() }
+    let data=if kind=="radioStarted" { ",\"from\":\"$from\"" } else { ",\"trackId\":\"$track\"" }
+    if kind=="trackFinished" || kind=="skip" || kind=="dislike" { data.push(",\"totalPlayedSeconds\":$played") }
+    if kind=="trackFinished" { data.push(",\"trackLengthSeconds\":$length") }
+    let extra=if validKey(batch) && kind!="radioStarted" { ",\"batchId\":\"$batch\"" } else { "" }
+    "JSON\t/rotor/session/$session/feedback/\t{\"event\":{\"type\":\"$kind\",\"timestamp\":\"$when\"$data},\"from\":\"$from\"$extra}"
+}
+test "playback events exclude local files and private listens" {
+    let radio="op\tlisten\nsigned\t1\nid\t23\nalbum\t9\nwave\t1\nbatch\txyz\nsession\tabcd\ntime\t2026-12-01T04:05:00Z\n"
+    let end="$radio\nkind\ttrackFinished\nlength\t213250\nplayed\t39801\n"
+    assert dispatch(end).contains("\"trackId\":\"23:9\"")
+    assert dispatch(end).contains("\"totalPlayedSeconds\":39.801")
+    assert dispatch(end).contains("\"trackLengthSeconds\":213.250")
+    assert dispatch("$end\nprivate\t1\n")==""
+    assert dispatch("$end\noffline\t1\n")==""
+    assert dispatch("$radio\nkind\tradioStarted\n").contains("/feedback/")
+    assert !dispatch("$radio\nkind\tradioStarted\n").contains("trackId")
+    assert dispatch("$radio\nkind\tplays\n")==""
+    assert dispatch("$radio\nkind\ttrackStarted\nsession\t../guest\n")==""
+}
+test "in-progress reports use listened time instead of position" {
+    let req="op\tlisten\nkind\tplay\nsigned\t1\nid\t12\ntime\t2026-12-01T04:05:00Z\nstart\t2026-12-01T04:04:00Z\nplayId\tabc-1\nreason\tin_progress\npos\t90000\n"
+    assert dispatch("$req\nplayed\t7000\n")==""
+    assert dispatch("$req\nplayed\t30101\n").contains("\"totalPlayedSeconds\":30.101")
+    assert decimalTime(123004)=="123.004"
+    assert decimalTime(123056)=="123.056"
+}
