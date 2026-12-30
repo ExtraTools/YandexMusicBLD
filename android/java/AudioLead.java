@@ -19,32 +19,44 @@ final class AudioLead {
     private volatile boolean demanded;
     private volatile boolean cancelled;
     private boolean tried;
-    AudioLead(Track track,String quality,int epoch,int budget){
+    AudioLead(Track track,String quality,int epoch,int budget,int flow){
+        Journal.event("prefix_requested",budget,new TraceLine().n("flow",flow));
         task=new FutureTask<>(()->{
             Net.guard();
             if(on("offline")||!Net.signed()||Transfers.saved(track)||StreamCache.find(track)!=null)return null;
             if(!demanded&&on("wifi")&&Net.transport()!=2)return null;
             long begin=Journal.now();
             Net.Stream stream=Net.source(track,quality);
+            long lookup=Journal.elapsed(begin);
             Net.guard();
             if(demanded||cancelled||on("offline")||Transfers.saved(track))return stream;
             if(on("wifi")&&Net.transport()!=2)return stream;
-            StreamCache data=StreamCache.preview(track,stream,quality,budget);
-            tried=true;
-            if(data!=null){
-                staged.set(data);
-                try{
+            try{
+                StreamCache data=StreamCache.preview(track,stream,quality,budget);
+                tried=true;
+                if(data!=null){
+                    data.flow=flow;
+                    staged.set(data);
                     if(cancelled)throw new InterruptedIOException();
                     int bytes=data.warm(()->demanded||cancelled);
-                    Journal.event("next_prefix",bytes,Journal.span(begin).n("limit",budget));
-                }catch(IOException failure){
-                    discard();
-                    if(failure instanceof Net.Status)throw failure;
-                    // Keep the successful file lookup for a direct, user-driven
-                    // retry. A broken speculative read must not stop playback.
-                    tried=false;
-                    if(!cancelled)Journal.event("prefix_miss",1);
+                    if(!cancelled)Journal.event("next_prefix",bytes,Journal.span(begin).n("limit",budget).n("lookup_ms",lookup).n("flow",flow));
+                }else if(!cancelled){
+                    Journal.event("prefix_miss",0,Journal.span(begin).n("limit",budget).n("lookup_ms",lookup).n("flow",flow));
                 }
+            }catch(IOException failure){
+                discard();
+                if(failure instanceof Net.Status){
+                    if(((Net.Status)failure).code!=416)throw failure;
+                    // Some CDNs reject only the resumed range. Let the
+                    // platform use the resolved URL once, without retrying it.
+                    tried=true;
+                    if(!cancelled)Journal.event("prefix_miss",416,Journal.span(begin).n("flow",flow));
+                    return stream;
+                }
+                // Keep the file lookup when opening or reading a speculative
+                // range failed. Retry on demand without resolving a second URL.
+                tried=false;
+                if(!cancelled)Journal.event("prefix_miss",1,Journal.span(begin).n("flow",flow).error(failure));
             }
             return stream;
         });
@@ -65,6 +77,7 @@ final class AudioLead {
             Net.guard();return null;
         }
     }
+    boolean hasPrefix(){return task.isDone()&&!cancelled&&staged.get()!=null;}
     boolean triedRange(){return tried;}
     StreamCache transfer(){return staged.getAndSet(null);}
     private void discard(){

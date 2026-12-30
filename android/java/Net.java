@@ -456,18 +456,26 @@ final class Net {
         return range(link,position,-1);
     }
     static HttpsURLConnection imageData(String link)throws Exception{
-        return open(link,-1,-1,true);
+        return open(link,-1,-1,true,false);
     }
     static HttpsURLConnection range(String link,long position,long last)throws Exception{
-        return open(link,position,last,false);
+        if(last>=0&&(position<0||last<position||last-position>=RangeFile.PREFIX))throw new IOException("header range");
+        return open(link,position,last,false,false);
     }
-    private static HttpsURLConnection open(String link,long position,long last,boolean image)throws Exception{
-        if(last>=0&&(position<0||last<position||last-position>=8192))throw new IOException("header range");
+    // Audio previews have a separate, fixed budget. A resumed transfer may
+    // only request the remaining suffix, never a new window at that offset.
+    static HttpsURLConnection prefix(String link,long position,int limit)throws Exception{
+        if((limit!=RangeFile.BLOCK&&limit!=2*RangeFile.BLOCK)||position<0||position>=limit)
+            throw new IOException("audio prefix");
+        return open(link,position,limit-1L,false,true);
+    }
+    private static HttpsURLConnection open(String link,long position,long last,boolean image,boolean preview)throws Exception{
         URL u=url(link);
         for(int i=0;i<4;i++){
             HttpsURLConnection c=(HttpsURLConnection)u.openConnection();
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(25000);
-            if(last>=0){c.setConnectTimeout(3500);c.setReadTimeout(3500);}
+            if(preview){c.setConnectTimeout(6500);c.setReadTimeout(8000);}
+            else if(last>=0){c.setConnectTimeout(3500);c.setReadTimeout(3500);}
             else if(image){c.setConnectTimeout(4500);c.setReadTimeout(6500);}
             if(position>=0){
                 c.setRequestProperty("Range","bytes="+position+"-"+(last>=0?Long.toString(last):""));
@@ -481,7 +489,7 @@ final class Net {
                 String next=c.getHeaderField("Location");
                 if(status<300||status>=400||next==null)throw new Status(status,c);
                 u=url(new URL(u,next).toString());
-            }finally{MediaRequest.detach(c);if(!keep)c.disconnect();}
+            }finally{MediaRequest.detach(c);if(!keep)MediaRequest.release(c);}
         }
         throw new IOException();
     }

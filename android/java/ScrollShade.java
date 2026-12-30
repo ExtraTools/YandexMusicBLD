@@ -4,6 +4,7 @@ import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.widget.AbsListView;
+import android.widget.ScrollView;
 
 /** Feather the two moving edges without an offscreen layer. The header of
  * Likes changes colour as it folds. Tint the falloff to match it exactly. */
@@ -35,18 +36,33 @@ final class ScrollShade extends Drawable {
         top.setColorFilter(new PorterDuffColorFilter(color,PorterDuff.Mode.SRC_IN));
         invalidateSelf();
     }
-    private int amount(){
-        int offset=host.getScrollY();
+    private int amount(boolean up){
+        int distance;
         if(host instanceof AbsListView){
             AbsListView rows=(AbsListView)host;
-            if(rows.getFirstVisiblePosition()>0)return alpha;
-            if(rows.getChildCount()>0)offset=rows.getPaddingTop()-rows.getChildAt(0).getTop();
-        }
-        return Math.round(alpha*Math.min(1,Math.max(0,offset*1.6f/depth)));
+            int last=rows.getChildCount()-1;
+            if(last<0)return 0;
+            if(up){
+                if(rows.getFirstVisiblePosition()>0)return alpha;
+                distance=rows.getListPaddingTop()-rows.getChildAt(0).getTop();
+            }else{
+                if(rows.getLastVisiblePosition()<rows.getCount()-1)return alpha;
+                distance=rows.getChildAt(last).getBottom()+rows.getListPaddingBottom()-rows.getHeight();
+            }
+        }else if(up)distance=host.getScrollY();
+        else if(host instanceof ScrollView){
+            ScrollView page=(ScrollView)host;
+            if(page.getChildCount()==0)return 0;
+            distance=page.getChildAt(0).getBottom()+page.getPaddingBottom()-page.getHeight()-page.getScrollY();
+        }else return alpha;
+        // Ease the last few pixels in both directions. Dropping an opaque
+        // shadow on the very last frame makes the bottom row flash.
+        float t=Math.max(0f,Math.min(1f,distance*1.6f/depth));
+        return Math.round(alpha*t*t*(3-2*t));
     }
     @Override public void draw(Canvas canvas){
-        if(top!=null&&host.canScrollVertically(-1))edge(canvas,top,true,amount());
-        if(host.canScrollVertically(1))edge(canvas,bottom,false,alpha);
+        if(top!=null&&host.canScrollVertically(-1))edge(canvas,top,true,amount(true));
+        if(host.canScrollVertically(1))edge(canvas,bottom,false,amount(false));
     }
     private void edge(Canvas canvas,Paint pen,boolean up,int opacity){
         if(opacity==0)return;

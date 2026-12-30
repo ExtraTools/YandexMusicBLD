@@ -360,6 +360,11 @@ public final class Transfers extends Service {
                     label=header.describe(src.label);
                 }
              }catch(Exception error){
+                if(e!=Net.epoch||gen!=generation){
+                    // Pause, removal or a policy change cancelled this work.
+                    if(e==Net.epoch)Journal.event("download_interrupted",Journal.elapsed(began),new TraceLine().n("attempt",attempt+1));
+                    return;
+                }
                 Net.Status reply=error instanceof Net.Status?(Net.Status)error:null;
                 int code=reply==null?0:reply.code;
                 boolean transientIO=error instanceof EOFException||error instanceof java.net.SocketTimeoutException

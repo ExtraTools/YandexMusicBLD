@@ -1,7 +1,10 @@
 package app.local.yandexmusicbld;
 
 import android.graphics.*;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
@@ -13,7 +16,7 @@ import static app.local.yandexmusicbld.Main.W;
 /** The layout of the RS artist, album and playlist headers comes from
  * Blood. The view owns its toolbar and the image request dies with the page. */
 final class RsEntity {
-    private static final int CREAM=0xfffffbe6;
+    private static final int CREAM=0xfffffbe6,HERO_END=0xff16151b,TAIL=32;
     private final Main h;
     private final Browse b;
     private final boolean artist,album;
@@ -76,9 +79,9 @@ final class RsEntity {
     private boolean solid,albumTint;
     private int lastPalette;
     private Art back,search;
-    private GradientDrawable headerFade;
-    private View headerEdge;
-    private int headerLevel=-1;
+    private ColorDrawable headerFill;
+    private GradientDrawable headerEdge;
+    private int headerLevel=-1,paperLevel=-1;
     private final ViewTreeObserver.OnScrollChangedListener trackScroll=this::scroll;
 
     static boolean accepts(Main m){
@@ -116,31 +119,49 @@ final class RsEntity {
         if(bar.isAttachedToWindow())bar.getViewTreeObserver().addOnScrollChangedListener(trackScroll);
     }
     private void scroll(){
-        if(h.entityHero!=this||banner==null||!overlay())return;
+        if(h.entityHero!=this||title==null||!overlay())return;
+        // A restored list can skip measuring an off-screen hero entirely.
+        if(h.list!=null&&h.list.getFirstVisiblePosition()>0){header(255,255);return;}
+        if(title.getHeight()==0)return;
         int offset=h.scroll.getScrollY();
-        if(h.list!=null){
-            if(h.list.getFirstVisiblePosition()!=0)offset=dp(height);
-            else if(h.list.getChildCount()>0)offset=-h.list.getChildAt(0).getTop();
-        }
-        int end=dp(across?infoTop+6:height-65)-h.root.getPaddingTop();
-        float fraction=1f-Math.max(0,Math.min(1,(end-offset)/(float)dp(across?42:65)));
-        header(Math.round(255*fraction));
+        if(h.list!=null&&h.list.getChildCount()>0)offset=-h.list.getChildAt(0).getTop();
+        // Fold as the actual heading passes under the toolbar. Waiting for
+        // the end of the artwork lets the action buttons slide over Back.
+        int edge=offset+h.header.getHeight()-banner.getTop();
+        // The controls still sit on dark art in light mode. Follow the
+        // actual transition to paper below them, rather than flashing a
+        // white strip above the action row as the title folds.
+        header(fadeLevel(edge-title.getTop(),title.getHeight()),
+            light?fadeLevel(edge-banner.getHeight(),dp(TAIL)):0);
     }
-    private void header(int level){
-        if(level==headerLevel)return;
-        headerLevel=level;
-        float progress=level/255f;
-        boolean raised=level>127;
-        if(headerFade!=null){
-            int base=Main.mix(Color.BLACK,INK,progress)&0x00ffffff;
-            headerFade.setColors(new int[]{base|(Math.round(166+89*progress)<<24),base|(level<<24)});
-            headerEdge.setAlpha(progress);
-            if(light){
-                int tint=Main.mix(WHITE,PAPER,progress);
-                back.tint(tint);search.tint(tint);
+    private static int fadeLevel(int pixels,int span){
+        float t=Math.max(0,Math.min(1,pixels/(float)span));
+        return Math.round(255*t*t*(3-2*t));
+    }
+    private void header(int level,int paper){
+        if(level==headerLevel&&paper==paperLevel)return;
+        boolean raised=level>153;
+        if(headerFill!=null){
+            if(light&&paper!=paperLevel){
+                int tone=Main.mix(HERO_END,INK,paper/255f);
+                headerFill.setColor(tone);headerEdge.setTint(tone);
+                boolean darkIcons=paper>112;
+                if(paperLevel<0||darkIcons!=(paperLevel>112)){
+                    int tint=darkIcons?PAPER:WHITE;
+                    back.tint(tint);search.tint(tint);caption.setTextColor(tint);
+                    if(h.entityHero==this&&h.active&&h.root.getPaddingTop()>0)
+                        h.systemBarStyle(false,!darkIcons);
+                }
             }
+            // Share one opacity at the join, including in the light theme.
+            // Mutating alpha also avoids rebuilding shaders while scrolling.
+            headerFill.setAlpha(level);
+            headerEdge.setAlpha(level);
         }
-        caption.setAlpha(Math.max(0,(progress-.45f)/.55f));
+        headerLevel=level;paperLevel=paper;
+        float opacity=Math.max(0,(level-153)/102f);
+        if(title!=null&&overlay())title.setAlpha(Math.max(0,1-2*opacity));
+        caption.setAlpha(opacity);
         caption.setVisibility(raised?View.VISIBLE:View.INVISIBLE);
         if(raised!=solid){
             solid=raised;
@@ -154,15 +175,16 @@ final class RsEntity {
         int ink=raised?PAPER:WHITE;
         if(raised)bar.setBackgroundColor(INK);
         else{
-            bar.setBackground(headerFade=gradient(0xa6000000,0x00000000));
+            headerFill=new ColorDrawable(INK);
+            bar.setBackground(new LayerDrawable(new Drawable[]{gradient(0xa6000000,0),headerFill}));
             // The hero passes under a floating toolbar. Extend its bottom
             // colour gently over the list once the title has folded.
             FrameLayout host=(FrameLayout)bar.getParent();
-            headerEdge=h.layer(host,new View(h),F,23,Gravity.TOP,0,0);
-            ((FrameLayout.LayoutParams)headerEdge.getLayoutParams()).topMargin=bar.getLayoutParams().height;
+            View edge=h.layer(host,new View(h),F,23,Gravity.TOP,0,0);
+            ((FrameLayout.LayoutParams)edge.getLayoutParams()).topMargin=bar.getLayoutParams().height;
             int rgb=INK&0xffffff;
-            headerEdge.setBackground(gradient(INK,0xc5000000|rgb,0x45000000|rgb,rgb));
-            headerEdge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            edge.setBackground(headerEdge=gradient(INK,0xc5000000|rgb,0x45000000|rgb,rgb));
+            edge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
         back=h.add(bar,h.icon("back","back","Назад",ink,22),48,48);
         h.spacer(bar,4);
@@ -183,7 +205,7 @@ final class RsEntity {
         caption.setContentDescription(b.title+". Действия");
         caption.setOnLongClickListener(v->{h.act("entityDetails");return true;});
         caption.setOnClickListener(v->h.act("entityDetails"));
-        header(raised?255:0);
+        header(raised?255:0,0);
     }
     private static GradientDrawable gradient(int... colors){
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,colors);
@@ -198,7 +220,7 @@ final class RsEntity {
             int sky=Main.mix(0xff101016,rgb,strength*.62f);
             int glow=Main.mix(0xff0f0f15,rgb,strength);
             int base=Main.mix(0xff09090c,rgb,strength*.22f);
-            int end=light?0xff16151b:INK;
+            int end=light?HERO_END:INK;
             int[] stops={sky,glow,base,end};
             android.graphics.drawable.ShapeDrawable background=fade(dp(height),stops,new float[]{0f,.31f,.70f,1f});
             backdrop(banner,background,false);
@@ -217,7 +239,7 @@ final class RsEntity {
             backdrop(banner,field,false);
             if(shade!=null){
                 int pixels=dp(Math.max(1,across?height:height*62/100));
-                int end=light?0xff16151b:INK;
+                int end=light?HERO_END:INK;
                 int tint=color&0x00ffffff;
                 // Keep the face bright, darken behind the text, then carry
                 // the cover's hue all the way into the page background.
@@ -276,8 +298,8 @@ final class RsEntity {
         if(overlay()&&light){
             // Preserve a dark background under the white action labels in
             // light mode. End the fade *below* them on the light surface.
-            View tail=h.add(h.body,new View(h),F,32);
-            tail.setBackground(gradient(0xff16151b,Main.mix(INK,0xff16151b,.50f),INK));
+            View tail=h.add(h.body,new View(h),F,TAIL);
+            tail.setBackground(gradient(HERO_END,Main.mix(INK,HERO_END,.50f),INK));
         }
         if(album&&b.record!=null&&b.record.spoken())spokenSections(b.record);
     }

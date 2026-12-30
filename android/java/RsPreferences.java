@@ -106,18 +106,30 @@ final class RsPreferences {
     }
     private int logTicket;
     private Meter logMeter;
-    private TextView logData;
+    private TextView logData,crashDetail;
+    private LinearLayout crashBox;
+    private boolean timingsOnly;
     void journal(){
         m.spacer(m.body,12);
-        item("toggle:diagnostics","Записывать события","Запуск, экраны, плеер, сеть, загрузки, кэш, обновления и ошибки","queue");
+        crashBox=block(m.col(),W,0,12);
+        crashBox.setBackground(rounded(surface,dp(18)));
+        crashBox.setPadding(dp(16),dp(14),dp(16),dp(14));
+        m.add(crashBox,m.txt("Последний сбой",18,800,MARK),F,W);
+        m.spacer(crashBox,6);
+        crashDetail=m.add(crashBox,m.txt("",14,550,STRONG),F,W);
+        crashDetail.setLineSpacing(dp(2),1);
+        crashDetail.setTextIsSelectable(true);
+        crashDetail.setTag("rs-journal-crash");
+        bindCrash();
+        item("toggle:diagnostics","Записывать события","Задержки плеера, сеть, экраны, загрузки и ошибки","queue");
         logMeter=new Meter();logMeter.amount.setText("Лимит 100 МБ");
         reset();
-        TextView help=block(m.txt("Старые записи заменяются новыми. Журнал хранится на устройстве. Токены, названия треков и поисковые запросы не записываются.",14,500,DIM),W,12,12);
+        TextView help=block(m.txt("Журнал хранится на устройстве. В TXT есть замеры и сводка. Токены, треки и поисковые запросы не записываются.",14,500,DIM),W,12,12);
         help.setLineSpacing(dp(1),1);
         LinearLayout actions=block(m.col(),W,0,12);
         journalFiles(actions,false);
         section("Последние события");
-        block(m.txt("До 100 записей · время UTC",14,500,DIM),W,0,12);
+        block(m.txt("До 100 записей · время МСК",14,500,DIM),W,0,12);
         LinearLayout filters=block(m.row(),52,0,12);
         LinearLayout reload=block(m.row(),52,0,12);
         logData=block(m.txt("Читаем журнал…",14,500,STRONG),W,0,12);
@@ -126,9 +138,15 @@ final class RsPreferences {
         journalButtons(filters);
         journalButton(reload,"Обновить список",false,this::journalRead);
     }
+    private void bindCrash(){
+        String row=Journal.latest();
+        String description=LogEvent.describe(row);
+        crashBox.setVisibility(description.isEmpty()?View.GONE:View.VISIBLE);
+        if(!description.contentEquals(crashDetail.getText()))crashDetail.setText(description);
+    }
     private void journalRead(){
         int request=++logTicket;
-        Journal.preview(m.issuesOnly,true,(size,rows)->{
+        Journal.preview(m.issuesOnly,timingsOnly,true,(size,rows)->{
             if(request==logTicket)bindLog(size,rows);
         });
     }
@@ -137,16 +155,17 @@ final class RsPreferences {
         logTicket++;
         String units=size<1_000_000L?(size==0?"0":Long.toString(Math.max(1,size/1000)))+" КБ":m.mb(size);
         logMeter.bind(units+" из 100 МБ",size,100);
-        logData.setText(rows);
+        bindCrash();logData.setText(rows);
     }
     private void journalButtons(LinearLayout filters){
         filters.removeAllViews();
-        for(int i=0;i<2;i++){
-            boolean problems=i==1;
-            TextView option=journalButton(filters,problems?"Проблемы":"Все события",problems==m.issuesOnly,()->{
-                if(m.issuesOnly!=problems){m.issuesOnly=problems;journalButtons(filters);}
+        for(int i=0;i<3;i++){
+            boolean problems=i==2,timings=i==1;
+            boolean selected=problems==m.issuesOnly&&timingsOnly==timings;
+            TextView option=journalButton(filters,problems?"Проблемы":timings?"Замеры":"Все события",selected,()->{
+                if(!selected){m.issuesOnly=problems;timingsOnly=timings;journalButtons(filters);}
             });
-            option.setSelected(problems==m.issuesOnly);
+            option.setSelected(selected);
         }
         journalRead();
     }

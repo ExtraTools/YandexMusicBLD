@@ -1,0 +1,117 @@
+package app.local.yandexmusicbld;
+
+import android.os.Handler;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** One measurement per user command or automatic handoff, on the service
+ * looper. A flow identifies one decoder, never a track or an account.
+ * MEDIA_PREPARED, start() and movement of the media clock are distinct. */
+final class PlayTiming implements Runnable {
+    private static final AtomicInteger flows=new AtomicInteger();
+    static int flow(){return flows.incrementAndGet();}
+    private final Handler h;
+    private long begin=-1,command,started,lastAt,stallAt;
+    private int attempt,anchor,lastPosition;
+    private Deck deck;
+    private String kind;
+    private boolean warm;
+    private final Runnable watchdog=new Runnable(){
+        public void run(){
+            if(!pending())return;
+            if(!Journal.enabled()||!Playback.playing()){stop();return;}
+            long waiting=Journal.elapsed(begin);
+            Journal.operation("play_stalled",kind,waiting,details().n("start",started>0?1:0)
+                .n("ready",deck!=null&&deck.ready?1:0));
+            if(waiting<30000)h.postDelayed(this,waiting<10000?7500:20000);
+        }
+    };
+    PlayTiming(Handler handler){h=handler;}
+    boolean pending(){return begin>=0;}
+    void request(String cause,long issued){
+        stop();
+        if(!Journal.enabled())return;
+        kind=cause;attempt++;
+        command=Journal.now();
+        begin=issued>0&&issued<=command?issued:command;
+        Journal.operation("play_request",kind,attempt,new TraceLine().n("dispatch_ms",command-begin));
+        h.postDelayed(watchdog,3500);
+    }
+    void stop(){
+        h.removeCallbacks(this);h.removeCallbacks(watchdog);
+        if(pending())Journal.operation("play_interrupted",kind,Journal.elapsed(begin),details());
+        if(stallAt!=0)Journal.event("stall_interrupted",Journal.elapsed(stallAt),details());
+        begin=-1;deck=null;stallAt=0;started=0;warm=false;
+    }
+    private TraceLine details(){
+        return new TraceLine().n("attempt",attempt).n("flow",deck==null?0:deck.flow)
+            .n("warm",warm?1:0).n("local",deck!=null&&deck.local?1:0)
+            .n("prefix",deck!=null&&deck.reusedPrefix?1:0);
+    }
+    void retry(Deck d){
+        if(!pending())request("retry",Journal.now());
+        h.removeCallbacks(this);started=0;
+        attach(d);
+    }
+    void attach(Deck d){
+        if(!pending())return;
+        deck=d;warm=d.ready;
+        Journal.operation("play_source",kind,Journal.elapsed(begin),details());
+    }
+    void started(Deck d,int position){
+        if(!pending())return;
+        if(!Journal.enabled()){stop();return;}
+        if(deck!=d)attach(d);
+        started=Journal.now();anchor=position;
+        Journal.operation("play_start_ms",kind,started-begin,details().n("dispatch_ms",command-begin).n("position",anchor));
+        h.removeCallbacks(this);
+        h.postDelayed(this,32);
+    }
+    void seeked(Deck d){
+        if(deck!=d)return;
+        anchor=lastPosition=d.position();
+        lastAt=Journal.now();stallAt=0;
+    }
+    @Override public void run(){
+        if(deck==null||!deck.ready||!Playback.playing()||!Journal.enabled()){stop();return;}
+        // Reading the platform clock can itself block on the media service.
+        // Count that time as part of the observed latency, and expose its cost.
+        boolean waiting=Playback.waiting();
+        long read=Journal.now();
+        int pos=waiting?lastPosition:deck.position();
+        long now=Journal.now();
+        if(pending()){
+            if(!waiting){
+                if(pos>anchor+1){
+                    long delay=now-begin;
+                    TraceLine info=details().n("start_ms",started-begin).n("after_start_ms",now-started)
+                        .n("dispatch_ms",command-begin).n("position",pos).n("position_read_ms",now-read);
+                    Journal.operation("play_move_ms",kind,delay,info);
+                    if(delay>=1200||delay>=500&&warm)Journal.operation("play_slow",kind,delay,info);
+                    h.removeCallbacks(watchdog);
+                    begin=-1;lastAt=now;lastPosition=pos;
+                }
+            }
+            if(pending()){
+                long t=now-started;
+                h.postDelayed(this,t<240?32:t<1200?96:t<20000?360:2500);return;
+            }
+        }else if(!waiting){
+            if(stallAt!=0){
+                if(pos>lastPosition){
+                    Journal.event("clock_resumed",now-stallAt,details().n("position",pos).n("position_read_ms",now-read));
+                    stallAt=0;
+                }
+            }else if(pos>=lastPosition&&pos-lastPosition<100&&now-lastAt>=1900){
+                stallAt=lastAt;
+                Journal.event("clock_stalled",now-lastAt,details().n("position",pos).n("position_read_ms",now-read));
+            }
+            lastAt=now;lastPosition=pos;
+        }else if(stallAt==0){
+            // BUFFERING_START has its own measurement. Don't charge it twice.
+            lastAt=now;
+        }
+        // No wake lock or per-frame polling. While playing, detect rare
+        // pauses not accompanied by Android's BUFFERING_START callback.
+        h.postDelayed(this,2500);
+    }
+}

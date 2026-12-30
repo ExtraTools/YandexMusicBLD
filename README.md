@@ -1,8 +1,8 @@
-# Яндекс Музыка BLD · CBT4
+# Яндекс Музыка BLD · CBT6
 
-[Изменения и APK](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt4-build6) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases) · [Лицензия](LICENSE)
+[Изменения и APK](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt6-build8) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases) · [Лицензия](LICENSE)
 
-Исходный код 0.1.1cbt4 для Android 8 и новее, ARM64. Код сборки 6. Это архивная предварительная версия. Исправления в последующих выпусках можно посмотреть в [истории версий](https://github.com/ExtraTools/YandexMusicBLD/blob/main/CHANGELOG.md).
+Исходный код 0.1.1cbt6 для Android 8 и новее, ARM64. Код сборки 8. Это архивная предварительная версия. Исправления в последующих выпусках можно посмотреть в [истории версий](https://github.com/ExtraTools/YandexMusicBLD/blob/main/CHANGELOG.md).
 
 ## Сборка
 
@@ -13,7 +13,5 @@
 ```bash
 bash build.sh phone
 ```
-
-В тестах эмулятора используется имя 0.1.1. При сборке для телефона скрипт автоматически добавляет к имени версии суффикс CBT.
 
 Для локальной проверки без доступа приложения к сети используйте `bash build.sh qa`. Этот вариант предназначен для эмулятора x86_64 и требует FFmpeg. Параметры сетевого клиента ему не нужны.

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.util.TypedValue;
@@ -331,6 +332,7 @@ final class RsLibrary {
             m.spacer(box,compact?9:17);
             controls=m.add(box,m.row(),W,W);
         }
+        title.setTag("liked-hero-title");
         title.setLetterSpacing(-.025f);
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
         stat.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,TypedValue.COMPLEX_UNIT_DIP);
@@ -394,21 +396,30 @@ final class RsLibrary {
         View label=m.header.findViewWithTag("liked-title");
         if(label==null)return;
         LinearLayout header=m.header,body=m.body;
+        View title=body.findViewWithTag("liked-hero-title");
         int folded=light?0xff532427:INK;
         ScrollShade edge=new ScrollShade(rows,INK,0xff740e10);
         rows.setForeground(edge);
         rows.setOnScrollListener(new AbsListView.OnScrollListener(){
             private int previous=-1;
+            private final Rect heading=new Rect();
             @Override public void onScrollStateChanged(AbsListView v,int state){((Gestures.Songs)v).scrolling(state);}
             @Override public void onScroll(AbsListView v,int start,int count,int total){
                 if(rows!=m.list)return;
+                // Tie the toolbar copy to the title, not to the total height
+                // of a hero that may also include a download or filter row.
+                if(start==0&&title!=null){
+                    title.getDrawingRect(heading);
+                    body.offsetDescendantRectToMyCoords(title,heading);
+                    float t=Math.max(0,Math.min(1,(dp(28)-body.getTop()-heading.bottom)/(float)dp(28)));
+                    label.setAlpha(count>0?t*t*(3-2*t):0);
+                }else label.setAlpha(1f);
                 float r=rows.getFirstVisiblePosition()>0?1:Math.min(1,-body.getTop()/(float)Math.max(dp(48),body.getHeight()-dp(115)));
                 r=Math.max(0,r);
                 r=r*r*(3-2*r);
                 int step=Math.round(r*255);
                 if(step==previous)return;
                 previous=step;
-                label.setAlpha(Math.max(0,2*r-1));
                 int color=Main.mix(0xff740e10,folded,step/255f);
                 header.setBackgroundColor(color);edge.tint(color);
             }

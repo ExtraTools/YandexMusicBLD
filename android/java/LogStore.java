@@ -1,8 +1,6 @@
 package app.local.yandexmusicbld;
 
 import java.io.*;
-import java.util.ArrayList;
-import java.util.List;
 import java.nio.charset.StandardCharsets;
 
 // Single app-private ring. The budget is decimal MB and includes every line
@@ -13,8 +11,13 @@ final class LogStore {
     private final File path;
     private final long limit;
     private boolean checked;
+    private final File lastFailure,staging;
     LogStore(File folder){this(folder,PART_BYTES);}
-    LogStore(File folder,long limit){this.path=folder;this.limit=limit;}
+    LogStore(File folder,long limit){
+        this.path=folder;this.limit=limit;
+        lastFailure=new File(folder,"failure.last");
+        staging=new File(folder,"failure.new");
+    }
     File part(int i){return new File(path,"events-"+i+".log");}
     private void recover(File f)throws IOException{
         if(!f.isFile()||f.length()==0)return;
@@ -33,7 +36,7 @@ final class LogStore {
         File f=part(0);
         if(!checked){recover(f);checked=true;}
         byte[] raw=line.getBytes(StandardCharsets.US_ASCII);
-        if(f.length()+raw.length>limit){
+        if(f.length()+raw.length>limit-lastFailure.length()){
             File last=part(PARTS-1);
             if(last.exists()&&!last.delete())throw new IOException();
             for(int i=PARTS-2;i>=0;i--){
@@ -44,8 +47,83 @@ final class LogStore {
         try(FileOutputStream out=new FileOutputStream(f,true)){out.write(raw);}
         catch(IOException failure){checked=false;throw failure;}
     }
+    // One fsynced record survives queue overload, a torn last line or a
+    // rotation. Never hold this lock while exporting to another process.
+    synchronized void pin(String line)throws IOException{
+        if(!LogEvent.failure(line)||line.length()>Math.min(limit,MAX_ROW))throw new IOException();
+        try(FileOutputStream out=new FileOutputStream(staging)){
+            out.write(line.getBytes(StandardCharsets.US_ASCII));
+            out.getFD().sync();
+        }catch(IOException problem){staging.delete();throw problem;}
+        if(!staging.renameTo(lastFailure)){staging.delete();throw new IOException();}
+        if(part(0).length()+lastFailure.length()>limit){
+            File old=part(PARTS-1);
+            if(old.exists()&&size()>limit*PARTS)old.delete();
+        }
+    }
+    synchronized String pinned(){
+        for(File f:new File[]{staging,lastFailure}){
+            int len=(int)Math.min(MAX_ROW+1,f.length());
+            if(len==0||len>MAX_ROW)continue;
+            try(DataInputStream in=new DataInputStream(new FileInputStream(f))){
+                byte[] data=new byte[len];in.readFully(data);
+                String line=new String(data,StandardCharsets.US_ASCII);
+                if(LogEvent.failure(line))return line;
+            }catch(IOException ignored){}
+        }
+        return "";
+    }
+    // One-time migration on the worker. Search newest first, with one extra
+    // row of overlap so a chunk boundary cannot hide a crash. Never hold the
+    // writer lock during the scan or allocate a String for every event.
+    String recoverFailure()throws IOException{
+        String saved=pinned();
+        if(!saved.isEmpty())return saved;
+        String line=findFailure();
+        synchronized(this){
+            // A synchronous crash may have arrived while we scanned.
+            saved=pinned();
+            if(!saved.isEmpty())return saved;
+            if(!line.isEmpty())pin(line);
+            return line;
+        }
+    }
+    private String findFailure()throws IOException{
+        final int chunk=64*1024;
+        byte[] data=new byte[chunk+MAX_ROW];
+        String exit="";
+        for(int i=0;i<PARTS;i++){
+            File file=part(i);
+            if(!file.isFile())continue;
+            try(RandomAccessFile r=new RandomAccessFile(file,"r")){
+                for(long end=Math.min(limit,r.length());end>0;end-=chunk){
+                    long offset=Math.max(0,end-data.length);
+                    int len=(int)(end-offset);
+                    r.seek(offset);r.readFully(data,0,len);
+                    for(int j=len-1;j>=Math.max(0,len-chunk);j--){
+                        if(data[j]!='\n')continue;
+                        int before=j-1;
+                        while(before>=0&&data[before]!='\n')before--;
+                        int start=before+1,size=j-before;
+                        j=start;
+                        if(size<22||size>MAX_ROW||before<0&&offset>0)continue;
+                        if(data[start+15]!='r'||data[start+14]!='c'&&data[start+14]!='p')continue;
+                        String row=new String(data,start,size,StandardCharsets.US_ASCII);
+                        if(!LogEvent.failure(row))continue;
+                        // Older builds recorded Android's generic Java exit
+                        // at restart, after the more useful exception itself.
+                        if(exit.isEmpty()){
+                            if(!row.startsWith(" process_exit_error 4 ",13))return row;
+                            exit=row;
+                        }else if(LogEvent.javaMatch(row,LogEvent.failureTime(exit),4))return row;
+                    }
+                }
+            }
+        }
+        return exit;
+    }
     synchronized long size(){
-        long bytes=0;
+        long bytes=lastFailure.length();
         for(int i=0;i<PARTS;i++)bytes+=part(i).length();
         return bytes;
     }
@@ -60,39 +138,56 @@ final class LogStore {
             return new String(data,offset,len-offset,StandardCharsets.US_ASCII);
         }
     }
-    // Snapshot file descriptors and sizes before touching the destination.
-    // A slow document provider must not block synchronous crash reporting.
-    void export(OutputStream dest)throws IOException{
-        List<FileInputStream> streams=new ArrayList<>(PARTS);
-        long[] sizes=new long[PARTS];
+    // Capture on the journal worker before handing off to the export thread.
+    // Open descriptors survive a rotation or unlink, and the saved lengths
+    // exclude later appends. No provider work or bulk reads under this lock.
+    synchronized Snapshot snapshot()throws IOException{
+        Snapshot data=new Snapshot(pinned());
+        boolean complete=false;
         try{
-            synchronized(this){
-                for(int i=PARTS-1;i>=0;i--){
-                    File f=part(i);
-                    if(!f.isFile())continue;
-                    sizes[streams.size()]=Math.min(f.length(),limit);
-                    streams.add(new FileInputStream(f));
-                }
+            for(int i=PARTS-1;i>=0;i--){
+                File f=part(i);
+                if(!f.isFile())continue;
+                data.sizes[data.count]=Math.min(f.length(),limit);
+                data.streams[data.count]=new FileInputStream(f);
+                data.count++;
             }
+            complete=true;
+            return data;
+        }finally{if(!complete)data.close();}
+    }
+    static final class Snapshot implements Closeable {
+        final String pinned;
+        private final FileInputStream[] streams=new FileInputStream[PARTS];
+        private final long[] sizes=new long[PARTS];
+        private int count;
+        private Snapshot(String pinned){this.pinned=pinned;}
+        void export(OutputStream dest)throws IOException{
             byte[] b=new byte[32768];
-            for(int i=0;i<streams.size();i++){
+            for(int i=0;i<count;i++){
                 long left=sizes[i];
                 while(left>0){
-                    int n=streams.get(i).read(b,0,(int)Math.min(left,b.length));
+                    int n=streams[i].read(b,0,(int)Math.min(left,b.length));
                     if(n<=0)throw new EOFException();
                     dest.write(b,0,n);left-=n;
                 }
             }
             dest.flush();
-        }finally{
-            for(FileInputStream in:streams)try{in.close();}catch(IOException ignored){}
         }
+        @Override public void close(){
+            for(int i=0;i<count;i++)try{streams[i].close();}catch(IOException ignored){}
+            count=0;
+        }
+    }
+    void export(OutputStream dest)throws IOException{
+        try(Snapshot view=snapshot()){view.export(dest);}
     }
     synchronized boolean clear(){
         boolean ok=true;
         for(int i=0;i<PARTS;i++){
             File f=part(i);if(f.exists()&&!f.delete())ok=false;
         }
+        for(File f:new File[]{lastFailure,staging})if(f.exists()&&!f.delete())ok=false;
         checked=false;return ok;
     }
 }

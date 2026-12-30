@@ -223,7 +223,7 @@ final class Core {
         prefs=app.getSharedPreferences("bld",0);
         // A retired palette must not select a different screen layout after an upgrade.
         if("blood".equals(get("theme")))put("theme",on("amoled")?"amoled":"dark");
-        Journal.install();
+        Journal.install(app);
         SharedPreferences.Editor defaults=null;
         for(String k:new String[]{"motion","transitions","covers","autonext","autowave","resume","diagnostics","seamless","preload"}){
             if(prefs.contains(k))continue;
@@ -306,6 +306,9 @@ final class Core {
         selectQueue(items,pos,radio,seek,source,ordered,true);
     }
     static void selectQueue(List<Track> items,int pos,boolean radio,int seek,String source,boolean ordered,boolean autoplay){
+        selectQueue(items,pos,radio,seek,source,ordered,autoplay,Journal.now());
+    }
+    static void selectQueue(List<Track> items,int pos,boolean radio,int seek,String source,boolean ordered,boolean autoplay,long issued){
         if(pos<0||pos>=items.size())return;
         boolean shuffle=!ordered&&!radio&&!source.equals("keep")&&on("shuffle")&&items.size()>1;
         List<Track> snapshot=shuffle?QueueOrder.permute(items,pos):new ArrayList<>(items);
@@ -317,7 +320,7 @@ final class Core {
         SharedPreferences.Editor state=prefs.edit();
         if(!"keep".equals(source))state.putString("origin",source);
         state.putString("index",String.valueOf(pos)).putString("elapsed",Integer.toString(Math.max(0,seek))).putString("wave",radio?"1":"0").apply();
-        if(autoplay)send("start");
+        if(autoplay)send("start",issued);
     }
     // Do not reshuffle, rebuild the queue or replace the source when tapping
     // a specific occurrence of a song (there may be duplicate IDs).
@@ -332,17 +335,24 @@ final class Core {
         prefs.edit().putString("index",Integer.toString(index)).putString("elapsed","0").apply();
         send("start");
     }
-    static void send(String action){
-        Intent i=new Intent(app,Playback.class).setAction(action);
+    static void send(String action){send(action,Journal.now());}
+    static void send(String action,long issued){
+        Intent i=new Intent(app,Playback.class).setAction(action).putExtra(Playback.ISSUED,issued)
+            .putExtra(Playback.SELECTION,playRevision);
         if(current()==null)return;
         if("start".equals(action)){
             FirstWave.selected(current());
-            i.putExtra(Playback.SELECTION,playRevision);
         }
         // A skip at the end of a dormant queue can be a no-op. It is
         // initiated by a visible activity and must not promise a new FGS.
         boolean skip="next".equals(action)||"prev".equals(action)||"dislike".equals(action);
-        if(Playback.self!=null||skip)app.startService(i);else app.startForegroundService(i);
+        try{
+            if(Playback.self!=null||skip)app.startService(i);else app.startForegroundService(i);
+        }catch(IllegalStateException|SecurityException denied){
+            Journal.error("service_start_failed",denied);
+            Playback.error="Android ограничил запуск плеера. Нажми «Играть» в приложении";
+            update();
+        }
     }
     // Independent signals can arrive in the same frame during startup.
     // Keep them all. A full invalidation always wins over selective binding.

@@ -1,8 +1,10 @@
 package app.local.yandexmusicbld;
 
 import java.io.*;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 // The extractor may seek to a trailing index before playing from the start.
 // The disk mode promotes only complete responses. The streaming mode keeps
@@ -15,7 +17,10 @@ final class RangeFile implements Closeable {
     // Many extractors only need the signature to pick a decoder. Don't
     // wait for 64 KiB on a slow link or start a second request to probe it.
     static final int PREFIX=8192;
+    // At most one unfinished disk block, from an initial probe or a
+    // speculative read interrupted by Play. It can be the second block.
     private byte[] head;
+    private int headPage;
     final File inProgress,complete;
     final long length;
     volatile AudioHeader audio;
@@ -57,11 +62,47 @@ final class RangeFile implements Closeable {
     }
     private void stopStream(){
         InputStream s=stream.getAndSet(null);
-        if(s!=null)try{s.close();}catch(IOException ignored){}
+        // The socket may have been disconnected to interrupt a blocked
+        // decoder. Android can signal an already closed response as a
+        // state exception even when ownership was taken exactly once.
+        if(s!=null)try{s.close();}catch(IOException|RuntimeException ignored){}
     }
     // Finish a bounded speculative HTTP response. Keep its verified blocks
     // and resume at the next missing byte when a decoder actually asks.
     synchronized void park(){stopStream();position=-1;}
+    // Called once, before the decoder owns this source. readAt() normally
+    // fills a whole disk block even for a small request. During prefetch
+    // check for a handoff after each 8 KiB, including inside the second
+    // block. Only a partial handoff needs to retain extra memory.
+    synchronized int warm(int limit,BooleanSupplier demanded)throws IOException{
+        if(cancelled||closed)throw new InterruptedIOException();
+        if(limit!=BLOCK&&limit!=2*BLOCK)throw new IllegalArgumentException("prefix");
+        if(head!=null||filled!=0||window!=null&&window.headerMask!=0)throw new IOException("already read");
+        int until=(int)Math.min(length,limit),at=0;
+        try{
+            do{
+                int n=Math.min(PREFIX,until-at);
+                if(window!=null)window.load(at/PREFIX);
+                else{
+                    int within=at%BLOCK;
+                    resident=-1;
+                    receive(at,scratch,within,n);
+                    if(within+n==BLOCK||at+n==length){
+                        storeBlock(at/BLOCK,within+n);
+                        resident=at/BLOCK;
+                    }
+                }
+                at+=n;
+            }while(at<until&&!demanded.getAsBoolean());
+            if(cancelled)throw new InterruptedIOException();
+            if(window==null&&at<length&&at%BLOCK!=0){
+                headPage=at/BLOCK;
+                head=Arrays.copyOf(scratch,at%BLOCK);
+                if(headPage==0)inspect(head,head.length);
+            }
+            return at;
+        }finally{park();}
+    }
     void signalCancel(){cancelled=true;}
     void cancel(){signalCancel();stopStream();}
     synchronized int readAt(long at,byte[] buffer,int offset,int size)throws IOException{
@@ -73,13 +114,13 @@ final class RangeFile implements Closeable {
         int within=(int)(at%BLOCK);
         int n=(int)Math.min(Math.min((long)size,length-at),BLOCK-within);
         if(window!=null)return window.read((int)at,buffer,offset,n);
-        if(idx==0&&within+n<=PREFIX&&length>PREFIX&&!ready.get(0)){
-            if(head==null){
-                byte[] prefix=new byte[PREFIX];
-                receive(0,prefix,0,PREFIX);
-                head=prefix;
-                try{audio=AudioHeader.read(prefix,PREFIX);}catch(IOException ignored){}
-            }
+        if(idx==0&&head==null&&within+n<=PREFIX&&length>PREFIX&&!ready.get(0)){
+            byte[] prefix=new byte[PREFIX];
+            receive(0,prefix,0,PREFIX);
+            head=prefix;headPage=0;
+            inspect(prefix,PREFIX);
+        }
+        if(head!=null&&idx==headPage&&within+n<=head.length){
             System.arraycopy(head,within,buffer,offset,n);
             return n;
         }
@@ -120,8 +161,8 @@ final class RangeFile implements Closeable {
         if(window!=null)return window.peek((int)at,buffer,offset,n);
         int page=(int)(at/BLOCK),within=(int)(at%BLOCK);
         if(!ready.get(page)){
-            if(page!=0||head==null||within>=PREFIX)return -1;
-            n=Math.min(n,PREFIX-within);
+            if(head==null||page!=headPage||within>=head.length)return -1;
+            n=Math.min(n,head.length-within);
             System.arraycopy(head,within,buffer,offset,n);
         }else if(page==resident)System.arraycopy(scratch,within,buffer,offset,n);
         else{
@@ -174,6 +215,17 @@ final class RangeFile implements Closeable {
             return page%slots;
         }
         private int headerMask;
+        // The last pages may have been read as an index before playback.
+        // Once the response reaches that cached suffix it has no more
+        // missing bytes to deliver, even though position is short of EOF.
+        private void finishTail(){
+            if(length-position>BLOCK)return;
+            for(long pos=position;pos<length;pos+=PREFIX){
+                int page=(int)(pos/PREFIX);
+                if(page<HEADER?(headerMask&(1<<page))==0:tags[slot(page)]!=page)return;
+            }
+            stopStream();
+        }
         int peek(int at,byte[] buffer,int offset,int size){
             int copied=0;
             while(copied<size){
@@ -191,40 +243,40 @@ final class RangeFile implements Closeable {
             }
             return copied==0?-1:copied;
         }
+        byte[] load(int page)throws IOException{
+            int begin=page*PREFIX;
+            int valid=(int)Math.min(PREFIX,length-begin);
+            if(page<HEADER){
+                int bit=1<<page;
+                if((headerMask&bit)==0){
+                    receive(begin,scratch,begin,valid);
+                    headerMask|=bit;
+                    finishTail();
+                    int headerBytes=(int)Math.min(BLOCK,length);
+                    int all=(1<<((headerBytes+PREFIX-1)/PREFIX))-1;
+                    if(page==0||headerMask==all)inspect(scratch,headerMask==all?headerBytes:valid);
+                }
+                return scratch;
+            }
+            int slot=slot(page);
+            if(tags[slot]!=page){
+                if(pages[slot]==null)pages[slot]=new byte[PREFIX];
+                // A failed partial transfer invalidates the old page.
+                tags[slot]=0;
+                receive(begin,pages[slot],0,valid);
+                tags[slot]=page;
+                finishTail();
+            }
+            return pages[slot];
+        }
         int read(int at,byte[] buffer,int offset,int size)throws IOException{
             int copied=0;
             while(copied<size){
                 int pos=at+copied,page=pos/PREFIX,within=pos%PREFIX;
-                int begin=page*PREFIX;
-                int valid=(int)Math.min(PREFIX,length-begin);
-                int take=Math.min(size-copied,valid-within);
-                if(page<HEADER){
-                    int bit=1<<page;
-                    if((headerMask&bit)==0){
-                        receive(begin,scratch,begin,valid);
-                        headerMask|=bit;
-                        int headerBytes=(int)Math.min(BLOCK,length);
-                        int all=(1<<((headerBytes+PREFIX-1)/PREFIX))-1;
-                        if(page==0||headerMask==all){
-                            try{audio=AudioHeader.read(scratch,headerMask==all?headerBytes:valid);}
-                            catch(IOException ignored){}
-                        }
-                    }
-                    System.arraycopy(scratch,pos,buffer,offset+copied,take);
-                }else{
-                    int slot=slot(page);
-                    if(tags[slot]!=page){
-                        if(pages[slot]==null)pages[slot]=new byte[PREFIX];
-                        // A failed partial transfer invalidates the old page.
-                        tags[slot]=0;
-                        receive(begin,pages[slot],0,valid);
-                        tags[slot]=page;
-                    }
-                    System.arraycopy(pages[slot],within,buffer,offset+copied,take);
-                }
+                int take=Math.min(size-copied,PREFIX-within);
+                System.arraycopy(load(page),page<HEADER?pos:within,buffer,offset+copied,take);
                 copied+=take;
             }
-            if(position==length)stopStream();
             return copied;
         }
     }
@@ -259,14 +311,18 @@ final class RangeFile implements Closeable {
     private void fill(int idx)throws IOException{
         long start=(long)idx*BLOCK;
         int wanted=(int)Math.min(BLOCK,length-start);
-        int already=idx==0&&head!=null?PREFIX:0;
+        int already=idx==headPage&&head!=null?head.length:0;
         if(already!=0)System.arraycopy(head,0,scratch,0,already);
         receive(start+already,scratch,already,wanted-already);
-        if(idx==0){
-            head=null;
-            try{audio=AudioHeader.read(scratch,wanted);}catch(IOException ignored){}
-        }
-        storage.seek(start);storage.write(scratch,0,wanted);ready.set(idx);
+        storeBlock(idx,wanted);
+        if(already!=0)head=null;
+    }
+    private void inspect(byte[] bytes,int size){
+        try{audio=AudioHeader.read(bytes,size);}catch(IOException ignored){}
+    }
+    private void storeBlock(int idx,int wanted)throws IOException{
+        if(idx==0)inspect(scratch,wanted);
+        storage.seek((long)idx*BLOCK);storage.write(scratch,0,wanted);ready.set(idx);
         if(++filled==count){
             stopStream();
             if(!cancelled)completed.accept(this);

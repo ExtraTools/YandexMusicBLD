@@ -18,6 +18,9 @@ final class Artwork {
     // Only the main looper reads the subscriptions. Workers receive one
     // concrete decode at a time, never an unbounded queue of old ListView rows.
     private static final class Job {
+        final long created=Journal.now();
+        long downloadMs;
+        int received;
         final String key,source;
         final Track track;
         final int edge,token;
@@ -162,7 +165,9 @@ final class Artwork {
         }
         if(found!=null||job.abandoned||job.token!=epoch||on("offline"))return found;
         if(t.cover.equals(deferredCover)){job.deferred=true;return null;}
+        long transfer=Journal.now();
         byte[] bytes=job.fetch.open(()->download(job));
+        job.downloadMs=Journal.elapsed(transfer);job.received=bytes==null?0:bytes.length;
         if(job.abandoned||job.token!=epoch)return null;
         Bitmap bitmap=unpack(bytes,job.edge);
         if(bitmap!=null){
@@ -330,6 +335,7 @@ final class Artwork {
         return BitmapFactory.decodeByteArray(data,0,data.length,opts);
     }
     private static void decode(Job job){
+        long began=Journal.now();
         Bitmap bitmap=null;
         try{
             if(job.token!=epoch||job.abandoned)return;
@@ -339,6 +345,7 @@ final class Artwork {
         catch(OutOfMemoryError insufficient){trim(true);Journal.event("cover_error",3);}
         finally{
             Bitmap done=bitmap;
+            long decoded=Journal.now();
             Net.ui.post(()->{
                 reading.remove(job.source,job);
                 if(job.deferred&&job.token==epoch&&!job.abandoned){
@@ -354,7 +361,14 @@ final class Artwork {
                     }else{
                         images.put(job.key,done);
                         if(!job.track.cover.isEmpty())previews.put(epoch+":"+ArtKey.family(job.track.cover),job.key);
-                        if(job.live())job.deliver(done);
+                        if(job.live()){
+                            long cost=Journal.elapsed(job.created);
+                            if(cost>=300||job.priority()>=2)
+                                Journal.event("art_ready_ms",cost,new TraceLine().n("queue_ms",began-job.created)
+                                    .n("worker_ms",decoded-began).n("net_ms",job.downloadMs).n("bytes",job.received)
+                                    .n("dispatch_ms",Journal.elapsed(decoded)).n("edge",job.edge).n("priority",job.priority()));
+                            job.deliver(done);
+                        }
                     }
                 }
                 pump(done==null?null:job);

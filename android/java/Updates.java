@@ -37,7 +37,6 @@ final class Updates {
     private static String installing="";
     static volatile int percent;
     static boolean checked,failed;
-    static long spinEnd;
     // The pinned release header already announces successful checks, transfers
     // and installs. Preserve every other detail, even with an update available.
     static boolean showDetail(){
@@ -237,22 +236,21 @@ final class Updates {
                     if(raw.length()<=300000)put("releaseRows",raw);
                     message=next!=null?"Доступна версия "+next.version:list.isEmpty()?"В канале Alpha пока нет сборок":"Установлена последняя версия";
 
-                    finishCheck(automatic,after);
+                    finishCheck(after);
                 });
             }catch(Exception e){
                 Journal.error("update_error","check",e,began);
                 String hint=e instanceof Net.Status&&((Net.Status)e).code==404?
                     "Канал Alpha ещё не опубликован. Можно обновить из файла.":Net.explain(e);
-                Net.ui.post(()->{failed=true;message=hint;finishCheck(automatic,after);});
+                Net.ui.post(()->{failed=true;message=hint;finishCheck(after);});
             }
         });
     }
-    private static void finishCheck(boolean automatic,Runnable after){
-        Runnable done=()->{checking=false;if(!automatic)spinEnd=SystemClock.uptimeMillis();updatePart(UI_RELEASES);if(after!=null)after.run();};
-        if(!automatic&&RsStrip.animationsAllowed()){
-            long elapsed=SystemClock.uptimeMillis()-lastSpin;
-            Net.ui.postDelayed(done,Math.max(0,930-elapsed));
-        }else done.run();
+    private static void finishCheck(Runnable after){
+        // The highlight can finish over the result. Never hold a completed
+        // network request or the next action behind a presentation timer.
+        checking=false;updatePart(UI_RELEASES);
+        if(after!=null)after.run();
     }
     static long lastSpin;
     static boolean unmeteredWifi(){
@@ -297,21 +295,18 @@ final class Updates {
     }
     static void action(Main main,String command,String title){
         if(main.releases!=null)title=main.releases.dock(command,title);
-        int page=Math.min(main.contentWidth(),600),space=page-32;
-        int span=space;
-        if("check".equals(command))title=failed?"Повторить проверку":checked?"Проверить ещё раз":"Проверить обновления";
-        LinearLayout wrap=main.add(main.dock,main.row(),page,W);
-        ((LinearLayout.LayoutParams)wrap.getLayoutParams()).gravity=Gravity.CENTER_HORIZONTAL;
-        wrap.setPadding(dp(16),dp(10),dp(16),dp(6));
+        if("check".equals(command))title=failed?"Повторить проверку":"Проверить обновления";
+        LinearLayout wrap=main.releases!=null?main.releases.actionRow():main.add(main.dock,main.row(),F,W);
+        int height=main.releases==null?52:main.releases.actionHeight();
         boolean quiet=("busy".equals(command)||"cancelUpdate".equals(command));
-        LinearLayout button=main.add(wrap,main.row(),0,52,1);
-        button.setBackground(quiet?rounded(light?0xfff0f0f4:0xff17171b,dp(26)):primaryFill(dp(30)));button.setGravity(Gravity.CENTER);
+        LinearLayout button=main.add(wrap,main.row(),0,height,1);
+        button.setBackground(quiet?rounded(light?0xfff0f0f4:0xff17171b,dp(height*.5f)):primaryFill(dp(height*.5f)));
+        button.setGravity(Gravity.CENTER);
         if(!"busy".equals(command))main.hit(button,command,title);
-
-        TextView label=main.add(button,main.one(title,16,800,quiet?("busy".equals(command)?DIM:PAPER):ON_ACCENT),W,F);
-        label.setGravity(Gravity.CENTER);
-        label.setMaxWidth(dp(Math.max(64,span-18)));
-        label.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
+        int font=quiet?16:19;
+        TextView label=main.add(button,main.one(title,font,800,quiet?("busy".equals(command)?DIM:PAPER):ON_ACCENT),F,F);
+        main.inset(label,10,0);label.setGravity(Gravity.CENTER);
+        label.setAutoSizeTextTypeUniformWithConfiguration(11,font,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
     }
     private static void fetch(String url,int len,String sha,File file)throws Exception{
         guard();percent=0;

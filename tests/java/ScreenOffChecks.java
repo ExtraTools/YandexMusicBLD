@@ -35,6 +35,9 @@ final class ScreenOffChecks {
         }while(SystemClock.elapsedRealtime()<deadline);
         throw new AssertionError("Timeout "+label);
     }
+    private boolean positionReady(Playback service){
+        return Playback.playing()&&!Playback.waiting()&&Playback.error.isEmpty()&&Playback.self==service;
+    }
     private int position(){
         AtomicInteger p=new AtomicInteger(-1);
         test.runOnMainSync(()->{
@@ -63,6 +66,15 @@ final class ScreenOffChecks {
         try{
             command("input keyevent KEYCODE_SLEEP");
             until("screen off",()->!power.isInteractive()&&!host.active);
+            test.runOnMainSync(()->{
+                service.focusChanged(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+                service.focusChanged(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+                require(!Playback.playing(),"lost focus but still playing");
+                if(Build.VERSION.SDK_INT>=29)require(service.getForegroundServiceType()!=0,"lost foreground while interrupted");
+                service.focusChanged(android.media.AudioManager.AUDIOFOCUS_GAIN);
+            });
+            until("background audio focus",()->positionReady(service));
+            result.accept("background-transient-focus-resume");
             int begin=position();
             long start=SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
             SystemClock.sleep(15000);
@@ -76,7 +88,13 @@ final class ScreenOffChecks {
         }
         until("screen restored",()->power.isInteractive()&&host.active&&host.root.isShown());
         require(Playback.self==service&&current()==song&&position()>0,"lost track on resume");
-        test.runOnMainSync(()->Playback.self.pause());
+        test.runOnMainSync(()->{
+            service.focusChanged(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+            service.pause();
+            service.focusChanged(android.media.AudioManager.AUDIOFOCUS_GAIN);
+            require(!Playback.playing(),"focus overrode explicit pause");
+            if(Build.VERSION.SDK_INT>=29)require(service.getForegroundServiceType()==0,"foreground after explicit pause");
+        });
         result.accept("background-resume");
     }
 }

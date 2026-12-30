@@ -62,8 +62,11 @@ final class MediaRequest {
         disconnect(previous);
     }
     static void disconnect(HttpURLConnection previous){
-        if(previous!=null)cleanup.execute(()->{
-            try{previous.disconnect();}catch(RuntimeException ignored){}
-        });
+        if(previous!=null)cleanup.execute(()->release(previous));
+    }
+    static void release(HttpURLConnection previous){
+        // Android's HTTP implementation may already have torn down the
+        // response following a concurrent cancellation on the decoder.
+        try{previous.disconnect();}catch(RuntimeException ignored){}
     }
 }

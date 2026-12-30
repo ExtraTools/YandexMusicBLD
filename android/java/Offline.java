@@ -14,7 +14,7 @@ final class Offline {
     private static final class Snapshot {
         String owner="";
         long audio,stream,art;
-        final Set<String> cached=new HashSet<>();
+        final Set<String> cached=new HashSet<>(),formats=new HashSet<>();
         final Map<String,Long> saved=new HashMap<>();
         final Map<String,String> exports=new HashMap<>();
         void put(String id,long bytes){
@@ -45,14 +45,14 @@ final class Offline {
                 long bytes=f.length();
                 if(!Store.trackKey(id)||bytes<=0||!permanent&&!CacheFiles.fresh(f,now))continue;
                 if(permanent)put(id,bytes);
-                else{cached.add(id);stream+=bytes;}
+                else{cached.add(id);formats.add(name);stream+=bytes;}
             }
         }
         boolean sameLibrary(Snapshot other){
             return owner.equals(other.owner)&&audio==other.audio&&saved.equals(other.saved)&&exports.equals(other.exports);
         }
         boolean sameStreams(Snapshot other){
-            return stream==other.stream&&cached.equals(other.cached);
+            return stream==other.stream&&cached.equals(other.cached)&&formats.equals(other.formats);
         }
     }
     private static volatile Snapshot latest=new Snapshot();
@@ -88,6 +88,7 @@ final class Offline {
                 if(ticket!=streamGeneration.get()||!user.equals(Net.uid())||!user.equals(latest.owner))return;
                 if(latest.sameStreams(next))return;
                 latest.cached.clear();latest.cached.addAll(next.cached);latest.stream=next.stream;
+                latest.formats.clear();latest.formats.addAll(next.formats);
                 updateSizes();
             });
         });
@@ -172,6 +173,18 @@ final class Offline {
         return totals;
     }
     static boolean playable(Track t){return t.local()||saved(t)||(on("musicCache")&&latest.cached.contains(t.id));}
+    // Offline can fall back to any complete format. A speculative decoder
+    // while online must not silently switch a local plan to the network.
+    static boolean localSource(Track t){
+        if(t.local())return true;
+        if(!latest.owner.equals(Net.uid()))return false;
+        if(saved(t))return true;
+        if(!on("musicCache")||!latest.cached.contains(t.id))return false;
+        if(on("offline"))return true;
+        String quality=get("quality");
+        if(!"lossless".equals(quality)&&!"normal".equals(quality)&&!"high".equals(quality)&&!"low".equals(quality))quality="normal";
+        return latest.formats.contains(t.id+"-"+quality+".audio");
+    }
     static long bytes(Track t){return t.local()?0:latest.saved.getOrDefault(t.id,0L);}
     // The disk operation has succeeded. Publish the exact change before
     // starting the reconciliation scan, so ticks disappear immediately.

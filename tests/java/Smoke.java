@@ -577,7 +577,7 @@ public final class Smoke extends Instrumentation {
             await("rs-update",()->main.alpha instanceof RsUpdateHero&&main.alpha.loaded()&&described(main.body,"Версия "+Updates.name())!=null);
             ui(()->expect(Updates.entries.stream().filter(r->r.version.equals(Updates.version)).count()==1&&
                 Updates.entries.stream().anyMatch(r->r.version.equals("0.1.0")&&r.code==2)&&
-                includes(main.body,"Переходы.")&&!includes(main.body,"тема Blood")&&Updates.next==null,"bundled release"));
+                includes(main.body,"Исправлен вылет при возврате к лайкам")&&!includes(main.body,"тема Blood")&&Updates.next==null,"bundled release"));
             note("offline-version-history");
             shot("updates-dark");
             ui(()->{described(main.body,"Версия "+Updates.name()).performClick();});
@@ -1099,6 +1099,7 @@ public final class Smoke extends Instrumentation {
         if(removeCheck){removeDownloads();return;}
         if(smartCheck){smartPreload();return;}
         if(transportCheck){transportChecks();return;}
+        if(likesReturn){new MotionChecks(this,main,this::note,this::shot).likesReturn();return;}
         if(motionCheck){new MotionChecks(this,main,this::note,this::shot).run();return;}
         if(largeSearch){largeLibrary();return;}
         if(longWave){new WaveRun(this,main).run(preloadWave);return;}
@@ -2035,6 +2036,20 @@ public final class Smoke extends Instrumentation {
         }
     }
     private void smartPreload()throws Exception{
+        String testUrl="https://audio.invalid/test.flac";
+        try{Net.range(testUrl,0,8192);throw new AssertionError("over-budget metadata");}
+        catch(IOException expected){expect("header range".equals(expected.getMessage()),"wrong metadata limit");}
+        for(int[] probe:new int[][]{{0,131073},{-1,65536},{65536,65536},{9000,9800}}){
+            try{Net.prefix(testUrl,probe[0],probe[1]);throw new AssertionError("unbounded preview");}
+            catch(IOException expected){expect("audio prefix".equals(expected.getMessage()),"wrong preview limit");}
+        }
+        javax.net.ssl.HttpsURLConnection resumed=Net.prefix(testUrl,8192,65536);
+        try{
+            expect("bytes=8192-65535".equals(resumed.getRequestProperty("Range"))&&
+                "identity".equals(resumed.getRequestProperty("Accept-Encoding"))&&
+                resumed.getHeaderField("Content-Range").startsWith("bytes 8192-65535/"),"resumed prefix");
+        }finally{resumed.disconnect();}
+        note("wire-header-and-resumed-prefix-bounds");
         java.lang.reflect.Field next=Playback.class.getDeclaredField("next");
         java.lang.reflect.Field front=Playback.class.getDeclaredField("front");
         next.setAccessible(true);front.setAccessible(true);
@@ -2073,6 +2088,20 @@ public final class Smoke extends Instrumentation {
                 long start=SystemClock.elapsedRealtime();
                 ui(()->{
                     expect(deck(next)==lead.get(),"seek discarded the pending track");
+                    Playback service=Playback.self;
+                    Deck before=deck(front);
+                    service.focusChanged(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+                    service.focusChanged(android.media.AudioManager.AUDIOFOCUS_GAIN);
+                    expect(deck(next)==lead.get()&&deck(front)==before&&Playback.playing(),"lost stream after focus gain");
+                    service.pause();
+                    service.focusDenied();
+                    expect(deck(front)==before&&!Playback.playing()&&before.ready,"focus denial dropped decoder");
+                    service.resume();
+                    expect(deck(next)==lead.get()&&deck(front)==before&&Playback.playing()&&Playback.error.isEmpty(),"cold retry after focus");
+                });
+                note(kind+"-pause-preserved-both-sources");
+                start=SystemClock.elapsedRealtime();
+                ui(()->{
                     Playback.self.step("next");
                     expect(deck(front)==lead.get()&&current()==remote,"prefix lost on skip");
                 });
@@ -2675,6 +2704,8 @@ public final class Smoke extends Instrumentation {
         Journal.event("library_rows",491,new TraceLine().n("removed",1));
         Journal.operation("api_error","tracks",429,new TraceLine().n("retry_ms",2000));
         Journal.resources("player_start",1);
+        Journal.operation("play_move_ms","next",509,new TraceLine().n("attempt",4).n("flow",2));
+        Journal.operation("frames_slow","player",3,new TraceLine().n("over_100ms",1).n("peak_ms",131));
         Journal.recent(text::set);await("logs-events",()->text.get()!=null);
         String recent=text.get();
         expect(recent.contains("ms=")&&recent.contains("cause=dns")&&recent.contains("at=Smoke.diagnostics:")&&
@@ -2693,7 +2724,7 @@ public final class Smoke extends Instrumentation {
         ui(()->{
             View back=described(main.root,"Назад");
             expect(back instanceof Art&&((Art)back).shape!=null,"missing back icon");
-            for(String label:new String[]{"Сохранить TXT","Очистить","Все события","Проблемы","Обновить список"}){
+            for(String label:new String[]{"Сохранить TXT","Очистить","Все события","Замеры","Проблемы","Обновить список"}){
                 android.widget.TextView button=(android.widget.TextView)described(main.root,label);
                 expect(button!=null&&button.getLayout()!=null&&button.getLayout().getEllipsisCount(0)==0,
                     "clipped journal button "+label);
@@ -2707,6 +2738,25 @@ public final class Smoke extends Instrumentation {
                 &&!recentRows.getText().toString().contains("Прочитано 491");
         });
         shot("journal-issues");
+        ui(()->described(main.root,"Замеры").performClick());
+        await("logs-metrics",()->{
+            android.widget.TextView rows=main.root.findViewWithTag("rs-journal-preview");
+            String events=rows.getText().toString();
+            return events.contains("509 мс")&&events.contains("131 мс")&&!events.contains("HTTP 429");
+        });
+        ClassCastException crash=new ClassCastException("https://example.invalid/"+canary);
+        crash.setStackTrace(new StackTraceElement[]{
+            new StackTraceElement("android.widget.ListView","removeUnusedFixedViews",canary,2001),
+            new StackTraceElement("app.local.yandexmusicbld.RsMotion$Page","onLayout",canary,105)});
+        Journal.crash(Thread.currentThread(),crash);
+        for(int i=0;i<142;i++)Journal.event("test_burst",i);
+        ui(()->described(main.root,"Обновить список").performClick());
+        await("logs-failure-pinned",()->{
+            android.widget.TextView card=main.root.findViewWithTag("rs-journal-crash");
+            return card!=null&&card.isShown()&&card.getText().toString().contains("ClassCastException")&&
+                card.getText().toString().contains("МСК")&&card.getText().toString().contains("ListView.removeUnusedFixedViews");
+        });
+        shot("journal-crash");
         ui(()->{described(main.root,"Очистить").performClick();
             expect(described(main.root,"Удалить")!=null,"missing clearing confirmation");
             described(main.root,"Отмена").performClick();
@@ -2717,13 +2767,16 @@ public final class Smoke extends Instrumentation {
         await("logs-export",()->ok.get()!=null);expect(ok.get(),"SAF export failed");
         try(FileInputStream in=app.openFileInput("qa-journal.txt")){
             String raw=Net.read(in,131072);
-            expect(raw.contains("utc=")&&raw.contains("thread=")&&raw.contains("dt_ms=")&&raw.contains("cause=dns")
+            expect(raw.contains("msk=")&&raw.contains("+03:00")&&raw.contains("type=ClassCastException")
+                &&raw.contains("os=ListView.removeUnusedFixedViews")&&raw.contains("Смена трека · 1 изм.")
+                &&raw.contains("thread=")&&raw.contains("dt_ms=")&&raw.contains("cause=dns")
                 &&!raw.contains(canary)&&!raw.contains("test_hidden")&&!raw.contains("https://"),"export privacy");
         }
         app.deleteFile("qa-journal.txt");ok.set(null);
         Journal.clear(ok::set);await("logs-clear",()->ok.get()!=null);expect(ok.get(),"clear journal");
         text.set(null);Journal.recent(text::set);await("logs-final",()->text.get()!=null);
-        expect(!text.get().contains("library_rows 491"),"previous events visible");
+        expect(!text.get().contains("library_rows 491")&&Journal.latest().isEmpty()&&
+            new LogStore(app.getFilesDir()).pinned().isEmpty(),"previous events visible");
     }
     private boolean uiCheck;
     private boolean parity,focus,deviceCheck,newsCheck,catalogCheck,sections,actionCheck,waveCheck;
@@ -2882,7 +2935,7 @@ public final class Smoke extends Instrumentation {
             expect(station.equals(NowPlaying.origin()[3]),"station belongs to the queue");
         });
         if(homeUi){
-            SignalProbe stream=new SignalProbe("https://audio.invalid/test.flac",()->true);
+            SignalProbe stream=new SignalProbe("https://audio.invalid/test.flac",null,()->true);
             AudioHeader info=stream.read();
             expect(info.hz>0&&info.channels>0&&info.bits>0&&info.codec.equals("FLAC")&&stream.size>4096,"direct FLAC header");
             note("direct-stream-metadata");
@@ -2945,7 +2998,12 @@ public final class Smoke extends Instrumentation {
         VisualParity probe=new VisualParity(main);
         // Capture the settled update header here. The regular update suite
         // also exercises the cold path before any art is available.
-        ui(()->{PulseChrome.request(null);ReleaseImages.request(probe,true);probe.prepare();});
+        ui(()->{
+            PulseChrome.request(null);
+            ReleaseImages.request(probe,false); // News cover, ahead of the title on the same worker.
+            ReleaseImages.request(probe,true);
+            probe.prepare();
+        });
         await("profile-art-loaded",()->PulseChrome.current()!=null);
         await("release-art-loaded",probe::hasReleaseArt);
         note(RsResources.hasFonts()?"installed-fonts":RsFonts.type(500,false)==null?"offline-fonts":"web-fonts");
@@ -3150,7 +3208,7 @@ public final class Smoke extends Instrumentation {
         await("cold-service-stop",()->Playback.self==null);
         ui(()->{queue.clear();index=-1;saveQueue();put("private","0");});
     }
-    private boolean waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, hardware, uiAudit;
+    private boolean likesReturn,waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, hardware, uiAudit;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         String mode=b==null?"smoke":b.getString("mode","smoke");
@@ -3159,6 +3217,7 @@ public final class Smoke extends Instrumentation {
         largeSearch="search-big".equals(mode);
         measure="performance".equals(mode);preloadWave="wave-preload".equals(mode);
         longWave=preloadWave||"wave-perf".equals(mode);
+        likesReturn="likes-return".equals(mode);
         motionCheck="motion".equals(mode);transportCheck="transport".equals(mode);
         waveControls="wave-controls".equals(mode);
         pulseStream="pulse-stream".equals(mode);
@@ -3178,7 +3237,7 @@ public final class Smoke extends Instrumentation {
         parity="parity".equals(mode)||matrixWidth!=0;focus="focus".equals(mode);deviceCheck="device".equals(mode);
         libraryCheck="library".equals(mode);
         newsCheck="news".equals(mode);catalogCheck="catalog".equals(mode);actionCheck="actions".equals(mode);
-        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=waveControls||pulseCheck||removeCheck||smartCheck||largeSearch||uiAudit||hardware||screenOffCheck||transportCheck||motionCheck||longWave||measure||uiCheck||waveCheck||actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
+        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=likesReturn||waveControls||pulseCheck||removeCheck||smartCheck||largeSearch||uiAudit||hardware||screenOffCheck||transportCheck||motionCheck||longWave||measure||uiCheck||waveCheck||actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
         start();
     }
     @Override public void onStart(){

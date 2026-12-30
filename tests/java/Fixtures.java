@@ -386,6 +386,7 @@ final class Fixtures {
             Data audio=(Data)result;
             if(last>=0){
                 audio.end=(int)Math.min(audio.body.length,last+1);
+                audio.requestedEnd=last;
                 audio.preview=tracePrefix;
             }
             if(tracePrefix)previewRanges.add(at+"-"+last);
@@ -441,6 +442,7 @@ final class Fixtures {
         final byte[] body;final int at;final boolean range;
         int end;
         boolean preview;
+        long requestedEnd=-1;
         Data(URL url,byte[] content,long pos){super(url);body=content;at=(int)Math.max(0,pos);range=pos>=0;end=body.length;}
         private void stall()throws IOException{
             java.util.concurrent.CountDownLatch begun=audioStall,closed=disconnected;
@@ -482,7 +484,12 @@ final class Fixtures {
                 }
             };
         }
-        public int getResponseCode(){return range?206:200;}
+        public int getResponseCode(){
+            if(preview&&(!("bytes="+at+"-"+requestedEnd).equals(getRequestProperty("Range"))||
+                    !"identity".equals(getRequestProperty("Accept-Encoding"))))
+                throw new AssertionError("incorrect HTTP preview headers");
+            return range?206:200;
+        }
         public String getContentType(){return "audio/flac";}
         public long getContentLengthLong(){return end-at;}
         public String getHeaderField(String name){

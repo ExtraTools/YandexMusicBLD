@@ -12,6 +12,9 @@ final class Deck {
     private static final ExecutorService opening=Workers.pool("open",2);
     private static final ExecutorService closing=Workers.pool("close",1);
     final Track track;
+    final int flow=PlayTiming.flow();
+    boolean reusedPrefix;
+    long seekAt;
     final int epoch=Net.epoch;
     final String quality=get("quality");
     final Playback service;
@@ -21,10 +24,29 @@ final class Deck {
     private FirstWave.Link link;
     private AudioLead lead;
     private boolean prefixOnly;
+    private volatile boolean localOnly;
+    void prime(boolean saved){
+        localOnly=saved;
+        open(null);
+    }
+    void claim(){
+        localOnly=false;
+        promote();
+    }
+    private void lostLocalSource(){
+        Net.ui.post(()->{
+            if(closed)return;
+            // A skip may have claimed this decoder while the disk was
+            // checked. Only an explicit demand can now turn into a stream.
+            if(!localOnly)open(null);
+            else service.deckError(this,"Файл уже недоступен");
+        });
+    }
     boolean prefixOnly(){return prefixOnly;}
+    boolean hasPrefix(){return prefixOnly&&lead!=null&&lead.hasPrefix();}
     void prefetch(int budget){
         prefixOnly=true;
-        lead=new AudioLead(track,quality,epoch,budget);
+        lead=new AudioLead(track,quality,epoch,budget,flow);
     }
     void promote(){
         if(!prefixOnly||closed)return;
@@ -77,13 +99,14 @@ final class Deck {
                     String cmd=call("source","local",track.local()?1:0,"signed",Net.signed()?1:0,
                         "offline",get("offline"),"saved",downloaded?1:0,"cached",file!=null?1:0);
                     medium=cmd;
+                    if(localOnly&&"stream".equals(cmd)){lostLocalSource();return;}
                     if(lead!=null&&!"stream".equals(cmd))lead.cancel();
-                    Journal.operation("audio_source",cmd,startAt);
+                    Journal.operation("audio_source",cmd,startAt,new TraceLine().n("flow",flow).n("ms",Journal.elapsed(begin)));
                     switch(cmd){
                         case "document":source=track.source;saved=true;break;
                         case "offline":
                             source=Uri.fromFile(Transfers.file(track)).toString();
-                            fmt=DownloadStore.label(Net.uid(),track.id);saved=true;break;
+                            fmt="";saved=true;break;
                         case "cache":
                             if(file==null)throw new IOException();
                             file.setLastModified(System.currentTimeMillis());
@@ -94,21 +117,33 @@ final class Deck {
                             Net.Stream src=lead==null?null:lead.take();
                             boolean reused=src!=null;
                             if(!reused)src=link==null?Net.source(track,quality):link.get();
-                            Journal.event("stream_resolved_ms",Journal.elapsed(began));
+                            Journal.event("stream_resolved_ms",Journal.elapsed(began),new TraceLine().n("flow",flow).n("lead",reused?1:0));
                             source=src.url;fmt=src.label;
                             if(closed||epoch!=Net.epoch||on("offline"))throw new InterruptedIOException();
                             url=source;label=fmt;
                             long openingCache=Journal.now();
                             if(reused)data=lead.transfer();
-                            if(data!=null)Journal.event("prefix_reused",1);
+                            if(data!=null){
+                                reusedPrefix=true;
+                                Journal.event("prefix_reused",1,new TraceLine().n("flow",flow));
+                            }
                             else if(!reused||!lead.triedRange())data=StreamCache.playback(track,src,quality);
                             openingStream=data;
-                            if(data!=null)Journal.event("stream_open_ms",Journal.elapsed(openingCache));
+                            if(data!=null){
+                                data.flow=flow;
+                                Journal.event("stream_open_ms",Journal.elapsed(openingCache),new TraceLine().n("flow",flow)
+                                    .n("length",data.getSize()).n("prefix",reusedPrefix?1:0));
+                            }else{
+                                Journal.event("stream_direct",Journal.elapsed(openingCache),new TraceLine().n("flow",flow).n("retry",0));
+                            }
                             break;
                         case "login":throw new Net.Status(401);
                         default:reject("Трек не скачан. Проверь офлайн-режим");return;
                     }
-                }else{fmt=label;medium="stream";}
+                }else{
+                    fmt=label;medium="stream";reusedPrefix=false;
+                    Journal.event("stream_direct",Journal.elapsed(begin),new TraceLine().n("flow",flow).n("retry",1));
+                }
                 if(closed||!track.local()&&(epoch!=Net.epoch||!saved&&on("offline")))throw new InterruptedIOException();
                 sourceMs=Journal.elapsed(begin);
                 long bindStart=Journal.now();
@@ -123,12 +158,14 @@ final class Deck {
                     String path=Uri.parse(source).getPath();
                     sizeBytes=new File(path).length();
                     try{metadata=AudioHeader.inspect(new File(path));}catch(IOException ignored){}
+                    if("offline".equals(medium)&&metadata==null)fmt=DownloadStore.label(Net.uid(),track.id);
                     p.setDataSource(path);
                 }
                 else if(data!=null){sizeBytes=data.getSize();p.setDataSource(data);}
                 else p.setDataSource(Net.url(source).toString());
                 MediaPlayer handle=p;StreamCache stream=data;String result=fmt,path=source;boolean fileSource=saved;
                 bindMs=Journal.elapsed(bindStart);
+                if(!saved&&data==null)Journal.event("stream_open_ms",bindMs,new TraceLine().n("flow",flow).n("direct",1).n("prefix",0));
                 if(closed||!track.local()&&(epoch!=Net.epoch||!saved&&on("offline")))throw new InterruptedIOException();
                 // Decoding may begin while the notification, queue and
                 // cover are being published. Playback still starts on the
@@ -139,7 +176,7 @@ final class Deck {
                 Net.ui.post(()->bind(handle,stream,result,path,fileSource,events));
                 p=null;data=null;
             }catch(Exception e){
-                if(!closed)Journal.error("audio_open_error",medium,data!=null&&data.refusal()!=null?data.refusal():e,openedAt);
+                if(!closed)Journal.error("audio_open_error",medium,data!=null&&data.refusal()!=null?data.refusal():e,openedAt,flow);
                 if(data!=null&&data.refusal()!=null){reject(data.refusal().hint);return;}
                 if(data!=null&&retry==null&&!closed&&!on("offline")){
                     String again=url;
@@ -167,7 +204,7 @@ final class Deck {
             events.deliver(()->{
                 if(closed||p!=media)return;
                 ready=false;
-                Journal.event("media_error",extra,Journal.span(openedAt).n("what",what).n("position",lastPosition));
+                Journal.event("media_error",extra,Journal.span(openedAt).n("flow",flow).n("what",what).n("position",lastPosition));
                 service.decoderError(this,what,extra);
             });
             return true;
@@ -177,8 +214,13 @@ final class Deck {
                 events.deliver(()->{
                     if(closed||p!=media)return;
                     buffering=what==MediaPlayer.MEDIA_INFO_BUFFERING_START;
-                    if(buffering){bufferAt=Journal.now();Journal.event("buffer_start",lastPosition);}
-                    else if(bufferAt>0){Journal.event("buffer_end",lastPosition,Journal.span(bufferAt));bufferAt=0;}
+                    if(buffering){bufferAt=Journal.now();Journal.event("buffer_start",lastPosition,new TraceLine().n("flow",flow));}
+                    else if(bufferAt>0){
+                        TraceLine info=Journal.span(bufferAt).n("flow",flow);
+                        Journal.event("buffer_end",lastPosition,info);
+                        if(Journal.elapsed(bufferAt)>750)Journal.event("buffer_slow",Journal.elapsed(bufferAt),info);
+                        bufferAt=0;
+                    }
                     service.buffered(this);
                 });
             }
@@ -208,7 +250,7 @@ final class Deck {
         try{knownDuration=p.getDuration();}catch(IllegalStateException ignored){}
         identify();
         averageBitrate();
-        Journal.operation("audio_ready",medium,knownDuration,Journal.span(openedAt)
+        Journal.operation("audio_ready",medium,knownDuration,Journal.span(openedAt).n("flow",flow)
             .n("queue_ms",queuedMs).n("source_ms",sourceMs).n("bind_ms",bindMs)
             .n("dispatch_ms",publishMs).n("prepare_ms",prepareMs)
             .n("hz",metadata==null?0:metadata.hz).n("channels",channels).n("bits",bits)
@@ -239,16 +281,18 @@ final class Deck {
         // The player has already started. Do not query speculative next tracks.
         signalRequest=new MediaRequest();
         final String link=url;
+        final StreamCache buffered=cache;
         Net.async(epoch,signalRequest,()->{
             try{
-                SignalProbe probe=new SignalProbe(link,()->!closed&&Net.epoch==epoch);
+                SignalProbe probe=new SignalProbe(link,buffered,()->!closed&&Net.epoch==epoch);
                 AudioHeader data=probe.read();
                 Net.ui.post(()->{
                     if(closed||!ready||epoch!=Net.epoch||on("offline")||!service.ownsSignal(this))return;
                     if(data.hz>0||data.bits>0||data.channels>0)applyHeader(data);
                     if(sizeBytes<=0)sizeBytes=probe.size;
                     averageBitrate();
-                    Journal.operation("audio_header",medium,data.hz,new TraceLine().n("bits",bits).n("channels",channels));
+                    Journal.operation("audio_header",medium,data.hz,new TraceLine().n("bits",bits).n("channels",channels)
+                        .n("flow",flow).n("buffered",buffered!=null?1:0));
                     service.signalChanged(this);
                 });
             }catch(Exception unavailable){
@@ -344,6 +388,7 @@ final class Deck {
     void close(){
         if(closed)return;
         closed=true;
+        if(bufferAt>0)Journal.event("buffer_interrupted",Journal.elapsed(bufferAt),new TraceLine().n("flow",flow));
         Artwork.audioOpened(this);
         openingRequest.cancel();
         StreamCache pending=openingStream;

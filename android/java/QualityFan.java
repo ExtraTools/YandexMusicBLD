@@ -25,7 +25,10 @@ final class QualityFan extends FrameLayout {
     private final TextView[] chips=new TextView[4];
     private final Path[] branches={new Path(),new Path(),new Path(),new Path()};
     private final Rect button=new Rect();
-    private final Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG),shade=new Paint();
+    private final Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG),shade=new Paint(Paint.DITHER_FLAG);
+    private final Rect content=new Rect();
+    private final ViewGroup page;
+    private final View insetShade;
     private final int[] importance;
     private int chosen;
     private float cx,cy,amount;
@@ -41,7 +44,22 @@ final class QualityFan extends FrameLayout {
         fan.move(1);
     }
     private QualityFan(Main m,FrameLayout parent,View source){
-        super(m);host=m;layer=parent;anchor=source;
+        super(m);host=m;layer=parent;anchor=source;page=m.root;
+        // The player controls stay within the safe area. Continue the same
+        // dimming gradient through the status bar and gesture insets only.
+        if(page.getPaddingTop()+page.getPaddingBottom()+page.getPaddingLeft()+page.getPaddingRight()>0){
+            insetShade=new View(m){
+                @Override protected void onDraw(Canvas canvas){
+                    if(amount<=0||content.isEmpty())return;
+                    int saved=canvas.save();
+                    canvas.clipOutRect(content);
+                    canvas.translate(content.left,content.top);
+                    dim(canvas);
+                    canvas.restoreToCount(saved);
+                }
+            };
+            page.getOverlay().add(insetShade);
+        }else insetShade=null;
         setWillNotDraw(false);
         setOnClickListener(v->dismiss(true));
         setContentDescription("Закрыть выбор качества");
@@ -110,19 +128,29 @@ final class QualityFan extends FrameLayout {
         int x=button.centerX(),y=button.centerY();
         // Keep the arc inside the viewport if the tools were scrolled all
         // the way up. Never scroll the user's queue to fit a popup.
-        float scale=Math.min(1f,Math.min(w/(float)dp(305),(h-dp(53))/(float)dp(178)));
+        // Pill widths and touch heights remain fixed. On narrow windows
+        // shrinking the entire arc made adjacent touch rectangles overlap.
+        // Let branch() clamp the outer ends to the available width instead.
+        float spread=Math.max(.86f,Math.min(1f,w/(float)dp(305)));
+        float scale=Math.min(spread,(h-dp(53))/(float)dp(178));
         scale=Math.max(.68f,scale);
         cx=Math.max(dp(30),Math.min(w-dp(30),x));
         cy=Math.min(h-dp(25),Math.max(dp(25)+dp(178)*scale,y));
         place(hub,cx,cy);
-        branch(0,0,178,scale);
-        branch(1,-155,59,scale);
-        branch(2,-104,125,scale);
+        // Place the neighbours first so AUTO can use the space between them.
         branch(3,77,91,scale);
+        branch(2,-104,125,scale);
+        branch(1,-155,59,scale);
+        branch(0,0,178,scale);
         float extent=dp(262)*scale;
         shade.setShader(new RadialGradient(cx-dp(44),cy-dp(89)*scale,extent,
             new int[]{0xe509080e,0xd809080e,0x9309080e,0x6609080e},
             new float[]{0,.39f,.75f,1},Shader.TileMode.CLAMP));
+        if(insetShade!=null){
+            getDrawingRect(content);
+            page.offsetDescendantRectToMyCoords(this,content);
+            insetShade.layout(0,0,page.getWidth(),page.getHeight());
+        }
         reveal(amount);
     }
     private static void place(View chip,float x,float y){
@@ -134,6 +162,11 @@ final class QualityFan extends FrameLayout {
         TextView chip=chips[i];
         float pad=chip.getMeasuredWidth()*.5f+dp(8);
         float x=Math.max(pad,Math.min(getWidth()-pad,cx+dp(dx)*scale));
+        boolean narrow=i!=3&&chips[3].getLeft()<cx+dp(4);
+        if(narrow&&i==0){
+            int right=chips[3].getLeft();
+            x=Math.max((chips[2].getRight()+right)*.5f,right-dp(8));
+        }
         float y=cy-dp(dy)*scale;
         place(chip,x,y);
         float delta=x-cx;
@@ -143,11 +176,23 @@ final class QualityFan extends FrameLayout {
         float exit=cx+delta*.105f;
         float start=cy-dp(14);
         line.moveTo(exit,start);
-        line.cubicTo(cx+delta*.23f,cy-dp(dy*.56f)*scale,x,y+dp(37)*scale,x,y+dp(13));
+        if(narrow&&i==0){
+            // A vertical stem through the hub would disappear behind ECONOM.
+            float bend=chips[3].getBottom()-dp(5);
+            line.cubicTo(exit,start-dp(12),x,bend+dp(16),x,bend);
+            line.lineTo(x,y+dp(13));
+        }else{
+            boolean wider=narrow&&i==2;
+            line.cubicTo(cx+delta*(wider?.45f:.23f),cy-dp(dy*(wider?.47f:.56f))*scale,
+                x,y+dp(37)*scale,x,y+dp(13));
+        }
+    }
+    private void dim(Canvas c){
+        shade.setAlpha((int)(amount*255));c.drawPaint(shade);
     }
     @Override protected void onDraw(Canvas c){
         if(amount<=0)return;
-        shade.setAlpha((int)(amount*255));c.drawPaint(shade);
+        dim(c);
         c.save();c.scale(amount,amount,cx,cy);
         for(int i=0;i<branches.length;i++){
             boolean selected=i==chosen;
@@ -168,6 +213,7 @@ final class QualityFan extends FrameLayout {
         }
         hub.setAlpha(amount);
         hub.setTranslationY((button.centerY()-cy)*(1-amount));
+        if(insetShade!=null)insetShade.invalidate();
         invalidate();
     }
     private void move(float to){
@@ -195,6 +241,7 @@ final class QualityFan extends FrameLayout {
     private void remove(){
         if(host.fan!=this)return;
         host.fan=null;
+        if(insetShade!=null)page.getOverlay().remove(insetShade);
         for(int i=0;i<importance.length&&i<layer.getChildCount();i++)
             layer.getChildAt(i).setImportantForAccessibility(importance[i]);
         layer.removeView(this);

@@ -64,6 +64,51 @@ public final class LogTest {
         test(!TraceLine.ROW.matcher(event+"\nsecret").matches(),"reject injection");
         test(!TraceLine.TAG.matcher("a.b").matches()&&!TraceLine.OP.matcher(secret).matches(),"reject metadata");
     }
+    static void failure(File dir)throws Exception{
+        String token="PRIVATE_TOKEN",old="1700000000000 crash 7 screen=likes build=8 version=0.1.1cbt6";
+        ClassCastException ex=new ClassCastException(token);
+        ex.setStackTrace(new StackTraceElement[]{
+            new StackTraceElement("com.private."+token,"secret",token,80),
+            new StackTraceElement("android.widget.ListView","removeUnusedFixedViews",token,2001),
+            new StackTraceElement("app.local.yandexmusicbld.RsMotion$Page","onLayout",token,105)});
+        String record=old+new TraceLine().error(ex).fields()+" utc=2023-11-14T22:13:20Z\n";
+        test(LogEvent.failure(record)&&!record.contains(token)&&!LogEvent.failure(record+"bad\n"),"failure privacy");
+        test(LogEvent.javaMatch(record,1700000004512L,4)&&!LogEvent.javaMatch(record,1700000040000L,4)
+            &&!LogEvent.javaMatch(record,1700000004512L,5),"native/Java exit de-duplication");
+        LogStore log=new LogStore(dir,1024);
+        log.append(record);
+        test(log.recoverFailure().equals(record),"legacy crash recovery");
+        String description=LogEvent.describe(record);
+        test(description.contains("15.11.2023 01:13:20.000 МСК")&&description.contains("Мне нравится")
+            &&description.contains("0.1.1cbt6")&&description.contains("ClassCastException")
+            &&description.contains("ListView.removeUnusedFixedViews")&&description.contains("RsMotion$Page.onLayout:105"),
+            "localized failure details");
+        for(int i=1;i<=640;i++)log.append("1700000000001 evt "+i+"\n");
+        log=new LogStore(dir,1024);
+        test(log.size()<=10240&&log.pinned().equals(record)&&!export(log).contains("crash"),"survives rotation");
+        Files.write(new File(dir,"failure.new").toPath(),"1700000000000 cr".getBytes(StandardCharsets.US_ASCII));
+        test(log.pinned().equals(record),"torn marker does not overwrite crash");
+        String replacement="1700000100000 process_exit_error 6 api=37\n";
+        log.pin(replacement);
+        test(new LogStore(dir).pinned().equals(replacement)&&LogEvent.describe(replacement).contains("не отвечало"),"replace after restart");
+        test(log.clear()&&log.pinned().isEmpty()&&log.size()==0,"clear pinned");
+        ByteArrayOutputStream buffer=new ByteArrayOutputStream();
+        LogExport out=new LogExport(buffer,record);
+        for(int i=1;i<=240;i++){
+            byte[] row=("1700000000000 play_move_ms next "+i+" flow="+i+" utc=2023-11-14T22:13:20Z\n").getBytes(StandardCharsets.US_ASCII);
+            out.write(row,0,9);out.write(row,9,row.length-9);
+        }
+        byte[] bad="bad record\n1700000000000 event 4 url=https://secret\n".getBytes(StandardCharsets.US_ASCII);
+        out.write(bad);out.finish();
+        String ready=buffer.toString("UTF-8");
+        test(ready.contains("msk=2023-11-15T01:13:20.000+03:00")&&!ready.contains("utc=")
+            &&ready.contains("Смена трека · 200 изм. · медиана 140 мс · p95 230 мс · макс. 240 мс")
+            &&ready.contains("type=ClassCastException")&&!ready.contains(token)&&!ready.contains("secret"),"Moscow export/summary");
+        buffer.reset();
+        out=new LogExport(buffer,record);out.write(record.getBytes(StandardCharsets.US_ASCII));out.finish();
+        test(buffer.toString("UTF-8").split("type=ClassCastException",-1).length==2,"no duplicate pinned record");
+        test(new TraceLine().n("over_100ms",2).fields().contains("over_100ms=2"),"frame stats");
+    }
     static void concurrent(File dir)throws Exception{
         LogStore log=new LogStore(dir);
         ExecutorService pool=Executors.newFixedThreadPool(4);
@@ -89,8 +134,8 @@ public final class LogTest {
     public static void main(String[] args)throws Exception{
         File dir=Files.createTempDirectory("bld-logs").toFile();
         try{
-            privacy();rotation(dir);large(dir);concurrent(dir);
-            System.out.println("PASS: redaction, 2,000 rotations test writes, 100 MB cap, recovery, 400 concurrent writes, export, clear");
+            privacy();rotation(dir);large(dir);concurrent(dir);failure(dir);
+            System.out.println("PASS: redaction, 2,000 rotations test writes, 100 MB cap, recovery, 400 concurrent writes, MSK and timing summaries, crash persistence, export, clear");
         }finally{
             new LogStore(dir).clear();
             if(!dir.delete())throw new IOException();

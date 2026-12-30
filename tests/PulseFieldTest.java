@@ -35,6 +35,13 @@ public final class PulseFieldTest {
                 }
             }
             live.update(t,1,1,1,1);validate(live);
+            // The four diagonal wings take the impact. The near-vertical
+            // crown and roots stay quiet at the very same media timestamp.
+            for(int i=0;i<PulseField.COUNT;i++){
+                float stretch=idle.jets[4*i+2]/live.jets[4*i+2];
+                if(i==1||i==5||i==7||i==10)check(stretch>1.5f,"inert wing");
+                else check(stretch<1.17f,"pumping centre");
+            }
             live.update(t,0,0,0,0);
             check(java.util.Arrays.equals(live.jets,idle.jets),"residual motion after decay");
         }

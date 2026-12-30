@@ -17,6 +17,7 @@ final class FirstWave {
     private final String seed,key,quality=get("quality");
     private WeakReference<Main> requester;
     private boolean restarted,showLoading;
+    private long playAt;
     private String title="";
     // The title travels with the accepted request, even when the visible rail
     // has already changed. In private mode retain it only in this process.
@@ -91,6 +92,7 @@ final class FirstWave {
             String label=clean(title).trim();
             slot.title=label.length()>300?label.substring(0,label.offsetByCodePoints(0,Math.min(299,label.codePointCount(0,label.length()))))+"…":label;
             announce=slot.requester==null;
+            if(announce)slot.playAt=now;
             slot.requester=new WeakReference<>(host);
             if(action.equals("start")){slot.launch();return;}
         }
@@ -132,7 +134,7 @@ final class FirstWave {
             "pressed",requester!=null?1:0,"active",owner!=null&&owner.active&&!owner.isDestroyed()?1:0,
             "restarted",restarted?1:0);
         if("refresh".equals(decision)){
-            slot=new FirstWave(seed,keyOf(seed));slot.requester=requester;slot.title=title;slot.restarted=true;
+            slot=new FirstWave(seed,keyOf(seed));slot.requester=requester;slot.title=title;slot.restarted=true;slot.playAt=playAt;
             slot.fetch();
             if(requester!=null)Net.ui.postDelayed(slot::showPending,320);
             return;
@@ -176,7 +178,9 @@ final class FirstWave {
         if(file==null&&!Offline.playable(first))file=new Link(first,quality,false);
         reservation=file;
         prefs.edit().putString("session",result.session).putString("station",seed).apply();
-        select(result.tracks,0,true,0,origin());
+        long issued=playAt>0?playAt:Journal.now();
+        Journal.event("wave_start_ms",Journal.elapsed(issued),new TraceLine().n("prepared",created<issued?1:0));
+        selectQueue(result.tracks,0,true,0,origin(),false,true,issued);
     }
     // Explicit non-radio selections can use the same head start while
     // Android creates a cold service. Do not fetch a speculative track or

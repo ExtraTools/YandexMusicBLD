@@ -9,6 +9,18 @@ import java.util.concurrent.*;
 final class RangeTest {
     static void expect(boolean ok){if(!ok)throw new AssertionError();}
     private static void streaming(byte[] reference)throws Exception{
+        AtomicInteger closes=new AtomicInteger();
+        try(RangeFile reader=new RangeFile(reference.length,at->new ByteArrayInputStream(reference){
+            @Override public void close(){
+                closes.incrementAndGet();
+                throw new IllegalStateException("HTTP response already closed");
+            }
+        })){
+            expect(reader.readAt(0,new byte[5],0,5)==5);
+            reader.cancel();
+            reader.cancel();
+        }
+        expect(closes.get()==1);
         AtomicInteger received=new AtomicInteger(),opens=new AtomicInteger();
         RangeFile.Source counted=at->{
             opens.incrementAndGet();
@@ -122,6 +134,79 @@ final class RangeTest {
         }
         System.out.println("PASS: bounded playback window at two bitrates, data reuse, no spectrum requests");
     }
+    private static void handoff(Path dir)throws Exception{
+        final int page=RangeFile.PREFIX,block=RangeFile.BLOCK,tail=3*block;
+        byte[] source=new byte[tail+77],copy=new byte[source.length];
+        new Random(582).nextBytes(source);
+        source[0]='f';source[1]='L';source[2]='a';source[3]='C';
+        File part=dir.resolve("prefix.part").toFile(),dest=dir.resolve("prefix.audio").toFile();
+        for(boolean disk:new boolean[]{false,true}){
+            for(int budget:new int[]{block,2*block})for(int at=page;at<=budget;at+=page){
+                int wanted=at;
+                AtomicInteger bytes=new AtomicInteger(),closes=new AtomicInteger();
+                List<Long> starts=new ArrayList<>();
+                // Include one interrupted response in each disk block.
+                int cut=wanted==3*page||wanted==block+page?wanted-279:-1;
+                RangeFile.Source wire=start->{
+                    starts.add(start);
+                    int end=start==0&&cut>0?cut:source.length;
+                    return new ByteArrayInputStream(source,(int)start,end-(int)start){
+                        public int read(byte[] b,int off,int n){
+                            int len=super.read(b,off,Math.min(n,1793));
+                            if(len>0)bytes.addAndGet(len);
+                            return len;
+                        }
+                        public void close(){closes.incrementAndGet();}
+                    };
+                };
+                try(RangeFile reader=disk?new RangeFile(part,dest,source.length,wire):new RangeFile(source.length,wire)){
+                    expect(reader.warm(budget,()->bytes.get()>=wanted)==wanted);
+                    expect(bytes.get()==wanted&&closes.get()==starts.size()&&!dest.exists());
+                    expect(reader.audio!=null&&reader.audio.codec.equals("FLAC"));
+                    expect(reader.peek(wanted-9,copy,0,19)==9&&reader.peek(wanted,copy,0,1)==-1);
+                    expect(Arrays.equals(source,wanted-9,wanted,copy,0,9));
+                    // An extractor may replace the scratch block with an
+                    // index at EOF before coming back to the partial head.
+                    expect(reader.readAt(source.length-1,copy,0,1)==1);
+                    expect(reader.readAt(wanted-9,copy,0,9)==9);
+                    expect(Arrays.equals(source,wanted-9,wanted,copy,0,9));
+                    Arrays.fill(copy,(byte)0);
+                    for(int i=0;i<copy.length;)i+=reader.readAt(i,copy,i,Math.min(3901,copy.length-i));
+                    expect(Arrays.equals(copy,source)&&reader.published()==disk);
+                    expect(bytes.get()==source.length&&closes.get()==starts.size());
+                    List<Long> expected=new ArrayList<>();expected.add(0L);
+                    if(cut>0)expected.add((long)cut);
+                    expected.add((long)tail);expected.add((long)wanted);
+                    expect(starts.equals(expected));
+                }
+                if(disk)expect(Arrays.equals(Files.readAllBytes(dest.toPath()),source)&&dest.delete());
+                expect(!part.exists());
+            }
+            // A whole short file can fit within a single speculative range.
+            for(int size:new int[]{1,page-1,page,page+1,block-1,block,block+1}){
+                RangeFile.Source wire=start->new ByteArrayInputStream(source,(int)start,size-(int)start);
+                try(RangeFile reader=disk?new RangeFile(part,dest,size,wire):new RangeFile(size,wire)){
+                    expect(reader.warm(2*block,()->false)==size&&reader.published()==disk);
+                    expect(reader.peek(size-1,copy,0,1)==1&&copy[0]==source[size-1]);
+                }
+                if(disk)expect(dest.length()==size&&dest.delete());
+            }
+            AtomicInteger bytes=new AtomicInteger();
+            RangeFile.Source wire=start->new ByteArrayInputStream(source){
+                public int read(byte[] b,int off,int n){
+                    int len=super.read(b,off,n);bytes.addAndGet(len);return len;
+                }
+            };
+            try(RangeFile reader=disk?new RangeFile(part,dest,source.length,wire):new RangeFile(source.length,wire)){
+                try{
+                    reader.warm(2*block,()->{reader.cancel();return true;});
+                    throw new AssertionError("handed off cancelled prefix");
+                }catch(InterruptedIOException expected){expect(bytes.get()==page&&!reader.published());}
+            }
+            expect(!part.exists()&&!dest.exists());
+        }
+        System.out.println("PASS: RAM and disk prefetch stop every 8 KiB, preserve partial blocks across index seeks and never duplicate bytes");
+    }
     public static void main(String[] args)throws Exception{
         lookAhead();
         byte[] reference=new byte[RangeFile.BLOCK*11+529];
@@ -129,6 +214,7 @@ final class RangeTest {
         streaming(reference);
         follower(reference);
         Path dir=Files.createTempDirectory("bld-cache-");
+        handoff(dir);
         File target=dir.resolve("full").toFile(),working=dir.resolve("temp").toFile();
         AtomicInteger opens=new AtomicInteger();
         RangeFile.Source valid=pos->{

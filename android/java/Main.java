@@ -82,6 +82,7 @@ public final class Main extends Activity {
     private final ArrayList<CurrentHeart> currentHearts=new ArrayList<>(3);
     final ArrayList<RsRowLead> attachedRows=new ArrayList<>(12);
     boolean changingSong;
+    private final UiTiming screenTiming=new UiTiming();
     private final Runnable resumeWhenReady=this::showContents;
     private boolean initialPlayer;
     private int lastPosition=-1,lastLength=-1;
@@ -177,7 +178,7 @@ public final class Main extends Activity {
     }
     @Override public Object onRetainNonConfigurationInstance(){return new ScreenMemory(this);}
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);ScreenMemory.save(this,b);}
-    protected void onResume(){super.onResume();RateControl.apply(this);Journal.resources("foreground",1);Startup.after(resumeWhenReady);}
+    protected void onResume(){super.onResume();RateControl.apply(this);screenTiming.start(getWindow());Journal.resources("foreground",1);Startup.after(resumeWhenReady);}
     private void showContents(){
         if(isDestroyed()||isFinishing())return;
         if(initialPlayer&&current()!=null)page="player";
@@ -187,6 +188,7 @@ public final class Main extends Activity {
         Updates.host=new java.lang.ref.WeakReference<>(this);
         listener=this::refresh;
         if(canResumeInPlace()){
+            screenTiming.screen(root,Journal.now(),false);
             refresh(UI_TRANSPORT);
             if("home".equals(page)){
                 news.entered();
@@ -236,7 +238,7 @@ public final class Main extends Activity {
     Runnable refreshSignal;
     private int signalRevision;
     protected void onDestroy(){words.destroy();details.destroy();browse.invalidate();searchPanel.stop();rsSaved.cancel();if(options!=null)options.dismiss();if(signalPanel!=null)signalPanel.dialog.dismiss();if(mix!=null)mix.dialog.dismiss();if(sleep!=null)sleep.dialog.dismiss();lyricRequest++;closeLyricsRequest();news.destroy();localMusic.destroy();if(signIn!=null)signIn.detach(this);if(lyricsPanel!=null)lyricsPanel.dismiss();h.removeCallbacksAndMessages(null);super.onDestroy();}
-    protected void onPause(){if(fan!=null)fan.dismiss(false);browse.pages.hide();if(capsule!=null)capsule.dismiss(false);connection.stop();news.cancelDelay();words.stop();transitions.stop();artworkGesture=null;capturedPull=false;root.setTranslationY(0);Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
+    protected void onPause(){screenTiming.stop();if(fan!=null)fan.dismiss(false);browse.pages.hide();if(capsule!=null)capsule.dismiss(false);connection.stop();news.cancelDelay();words.stop();transitions.stop();artworkGesture=null;capturedPull=false;root.setTranslationY(0);Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
     CoverView accountPhoto;
     private void refresh(int changes){
         if(!active)return;
@@ -470,7 +472,7 @@ public final class Main extends Activity {
     boolean wideWave(){return contentWidth()>=472&&viewport(false)>viewport(true);}
     boolean showMini(){return current()!=null&&bars.indexOf('m')>=0;}
     int pageInset(){return bottomTabs()+(showMini()?84:16);}
-    private void systemBarStyle(boolean inverse,boolean hero){
+    void systemBarStyle(boolean inverse,boolean hero){
         int bg=inverse?0xff030105:INK;
         Window window=getWindow();
         if(Build.VERSION.SDK_INT<35){
@@ -482,7 +484,7 @@ public final class Main extends Activity {
         int updated=original&~flags;
         if(light&&!inverse){
             updated|=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            if(!hero)updated|=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if(!hero||Build.VERSION.SDK_INT<35)updated|=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         }
         if(original!=updated)decor.setSystemUiVisibility(updated);
     }
@@ -571,6 +573,7 @@ public final class Main extends Activity {
         }
     }
     void act(String action){
+        long issued=Journal.now();
         String[] parts=ask("event",action).split("\t",-1);
         Journal.operation("action",action,0);
         switch(parts[0]){
@@ -592,9 +595,12 @@ public final class Main extends Activity {
             case "open":go(parts[1]);break;
             case "import":localMusic.choose();break;
             case "dialog":dialog(parts[1]);break;
-            case "transport":send(parts[1]);break;
+            case "transport":send(parts[1],issued);break;
             case "toggle":put(parts[1],on(parts[1])?"0":"1");
-                if("diagnostics".equals(parts[1]))Journal.rememberPeriod();
+                if("diagnostics".equals(parts[1])){
+                    Journal.rememberPeriod();
+                    if(Journal.enabled())screenTiming.start(getWindow());else screenTiming.stop();
+                }
                 // Both switches on the compact update page explicitly describe
                 // work in the background. The independent job remains optional
                 // in the advanced panel, including for previously saved profiles.
@@ -1069,6 +1075,7 @@ public final class Main extends Activity {
         long viewBegan=Journal.now();
         searchPanel.detach();landing.detach();details.detach();words.detach();Art.theme();
         if(current()==null&&page.equals("player"))page=tab;
+        Journal.screen(page);
         measureBars();
         boolean routeChange=!previous.equals(page)||previousDepth!=stack.size();
         if(routeChange&&list instanceof Gestures.Songs)((Gestures.Songs)list).freezeRows();
@@ -1159,6 +1166,7 @@ public final class Main extends Activity {
             if(viewport.getForeground()==null)viewport.setForeground(new ScrollShade(viewport,INK,!overlay&&!profileHero));
         }
         if(immersive&&deck!=null)deck.overlay(stack);
+        if(immersiveQueue()&&deck!=null&&list!=null)deck.featherEdges(list);
         if(!page.equals("player")&&!immersiveQueue()){
             if(showMini())mini();
             else if(!wavePage)spacer(chrome,16);
@@ -1170,6 +1178,7 @@ public final class Main extends Activity {
         changingSong=false;
         transitions.arrive(slot!=null?slot:area);
         if(routeChange){
+            screenTiming.screen(root,viewBegan,returning);
             Journal.operation("screen",page,this.stack.size(),Journal.span(viewBegan)
                 .n("back",returning?1:0).n("width",layoutWidth).n("height",layoutHeight).n("rows",visible.size()));
         }else if(Journal.elapsed(viewBegan)>=70){
@@ -1531,7 +1540,13 @@ public final class Main extends Activity {
         if(fixedHeader)add(parent,body,F,W);
         list=add(parent,new Gestures.Songs(this),F,0,1);list.setDivider(null);
         list.setVerticalScrollBarEnabled(false);
-        if(!fixedHeader)list.addHeaderView(body,null,false);
+        if(!fixedHeader){
+            // removeView() leaves ScrollView's FrameLayout.LayoutParams on
+            // body. If we restore past the header, ListView skips measuring
+            // it and casts those stale parameters in removeUnusedFixedViews.
+            body.setLayoutParams(new AbsListView.LayoutParams(F,W));
+            list.addHeaderView(body,null,false);
+        }
     }
     void tracks(){
         if(page.equals("home")||page.equals("collection")){

@@ -42,15 +42,16 @@ final class RsDeck {
     }
     int side(){return edge;}
     boolean split(){return cw<width;}
+    // Both the player and queue scroll over a stationary, full-height
+    // backdrop. Fade the content itself so the toolbar has no hard seam.
+    void featherEdges(View content){
+        if(content instanceof AbsListView)((AbsListView)content).setCacheColorHint(Color.TRANSPARENT);
+        content.setVerticalFadingEdgeEnabled(true);
+        content.setFadingEdgeLength(dp(headerHeight==48?18:26));
+    }
     void overlay(FrameLayout target){
         stack=target;
-        if(current()!=null){
-            // The header and content share one full-height PlayerBackdrop.
-            // Fade the moving content itself on both edges. A second tint
-            // over the stationary header would leave a seam during scroll.
-            m.scroll.setVerticalFadingEdgeEnabled(true);
-            m.scroll.setFadingEdgeLength(dp(headerHeight==48?18:26));
-        }
+        if(current()!=null)featherEdges(m.scroll);
         scrolled(m.scroll.getScrollY());
     }
     void scrolled(int y){
@@ -102,25 +103,25 @@ final class RsDeck {
         int color=tone(track);
         return new Slope(queueY<0?color:mix(color,Color.BLACK,1/1.32f),queueY);
     }
-    /** Slint @linear-gradient(170deg, ...). Project the two opposite
-     * corners onto the gradient axis. Queue content starts under its header. */
+    /** Keep the diagonal gradient in lyrics. The queue's flat toolbar
+     * must meet the first colour across the full width, even in landscape. */
     private static final class Slope extends Drawable {
         private final Paint paint=new Paint(Paint.DITHER_FLAG);
         private final int first,top;
         Slope(int color,int start){first=color;top=start;}
         @Override protected void onBoundsChange(Rect b){
-            float along=.17364818f,down=.98480775f;
-            int y=Math.max(0,top);
-            float length=Math.max(1,b.width()*along+(b.height()-y)*down);
-            paint.setShader(new LinearGradient(b.left,b.top+y,b.left+length*along,
-                b.top+y+length*down,first,0xff100e14,Shader.TileMode.CLAMP));
-        }
-        @Override public void draw(Canvas c){
-            Rect b=getBounds();c.drawRect(b,paint);
             if(top>=0){
-                int save=c.save();c.clipRect(b.left,b.top,b.right,b.top+top+dp(4));c.drawColor(first);c.restoreToCount(save);
+                int y=b.top+top;
+                paint.setShader(new LinearGradient(0,y,0,Math.max(y+1,b.bottom),
+                    first,0xff100e14,Shader.TileMode.CLAMP));
+                return;
             }
+            float along=.17364818f,down=.98480775f;
+            float length=Math.max(1,b.width()*along+b.height()*down);
+            paint.setShader(new LinearGradient(b.left,b.top,b.left+length*along,
+                b.top+length*down,first,0xff100e14,Shader.TileMode.CLAMP));
         }
+        @Override public void draw(Canvas c){c.drawRect(getBounds(),paint);}
         @Override public void setAlpha(int a){paint.setAlpha(a);invalidateSelf();}
         @Override public void setColorFilter(ColorFilter f){paint.setColorFilter(f);invalidateSelf();}
         @Override public int getOpacity(){return PixelFormat.OPAQUE;}
@@ -200,6 +201,13 @@ final class RsDeck {
         Track t=showing;int art=artSize;
         if(Artwork.visible()){
             CoverView picture=m.layer(stage,new CoverView(m){
+                @Override public void setImageDrawable(Drawable image){
+                    super.setImageDrawable(image);
+                    // A missing file or failed request can resolve to a sleeve
+                    // after the station tile has already been laid out.
+                    if(image instanceof Sleeve&&stationCover!=null&&stationCover.getDrawable()==null&&
+                            m.deck==RsDeck.this&&current()==t)stationCover.setImageDrawable(new Sleeve(t.id));
+                }
                 @Override public void setImageBitmap(Bitmap b){
                     super.setImageBitmap(b);
                     if(b==null||m.deck!=RsDeck.this||m.immersiveQueue()||current()!=t)return;
@@ -480,7 +488,8 @@ final class RsDeck {
                 stationCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 Drawable image=((ImageView)cover).getDrawable();
                 if(image instanceof BitmapDrawable)stationCover.setImageBitmap(((BitmapDrawable)image).getBitmap());
-                else if(showing.cover.isEmpty()&&!showing.local())stationCover.setImageDrawable(new Sleeve(showing.id));
+                else if(image instanceof Sleeve||showing.cover.isEmpty()&&!showing.local())
+                    stationCover.setImageDrawable(new Sleeve(showing.id));
             }else m.artwork(stationCover,showing,dp(size));
             stationCover.setBackground(rounded(0x10ffffff,dp(11)));
             stationCover.setClipToOutline(true);

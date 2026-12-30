@@ -11,6 +11,12 @@ import static app.local.yandexmusicbld.Core.*;
 final class StreamCache extends MediaDataSource {
     private static final ExecutorService cleanup=Workers.pool("cache",1);
     private final RangeFile data;
+    volatile int flow;
+    // The extractor serializes reads in RangeFile. Collect counters where
+    // bytes actually arrive, not on memory hits or spectrum reads.
+    private volatile long wireBytes,readMs,slowestRead,slowestOpen;
+    private volatile int requests=1,slowReads;
+    private final long connected=Journal.now();
     private final AtomicBoolean closed=new AtomicBoolean();
     private final String label,key;
     private static final AtomicInteger nextKey=new AtomicInteger();
@@ -84,7 +90,7 @@ final class StreamCache extends MediaDataSource {
         catch(NumberFormatException e){throw new IOException(e);}
     }
     private void release(HttpsURLConnection c){
-        if(receiving.compareAndSet(c,null))c.disconnect();
+        if(receiving.compareAndSet(c,null))MediaRequest.release(c);
     }
     private InputStream input(HttpsURLConnection c,long at,long len,String etag)throws IOException{
         try{
@@ -92,6 +98,22 @@ final class StreamCache extends MediaDataSource {
             if(c.getResponseCode()!=206||range==null||!range.startsWith("bytes "+at+"-")||total(c)!=len)throw new IOException("wrong range");
             if(etag!=null&&!etag.equals(c.getHeaderField("ETag")))throw new IOException("changed source");
             return new FilterInputStream(c.getInputStream()){
+                @Override public int read(byte[] b,int off,int len)throws IOException{
+                    long start=Journal.now();
+                    int got=super.read(b,off,len);
+                    long duration=Journal.elapsed(start);
+                    if(got>0){
+                        boolean first=wireBytes==0;
+                        wireBytes+=got;
+                        readMs+=duration;slowestRead=Math.max(slowestRead,duration);
+                        if(first)Journal.event("stream_first_bytes",got,Journal.span(connected).n("read_ms",duration).n("flow",flow));
+                        // Bound the detailed slow reads. The total and worst
+                        // read remain available when the stream is closed.
+                        if(duration>=350&&++slowReads<=6)Journal.event("stream_slow",duration,
+                            new TraceLine().n("bytes",got).n("at",wireBytes-got).n("flow",flow));
+                    }
+                    return got;
+                }
                 @Override public void close()throws IOException{try{super.close();}finally{release(c);}}
             };
         }catch(IOException|RuntimeException e){release(c);throw e;}
@@ -121,8 +143,13 @@ final class StreamCache extends MediaDataSource {
             if(c==null){
                 try{
                     int limit=prefixLimit;
-                    c=rangeRequest.open(()->Net.range(src.url,at,limit>0?limit-1L:-1));
+                    long begin=Journal.now();
+                    c=rangeRequest.open(()->limit>0?Net.prefix(src.url,at,limit):Net.range(src.url,at));
                     receiving.set(c);
+                    long cost=Journal.elapsed(begin);
+                    slowestOpen=Math.max(slowestOpen,cost);
+                    if(++requests<=8||cost>=500)Journal.event("stream_range_ms",cost,
+                        new TraceLine().n("at",at).n("limit",limit).n("flow",flow));
                 }
                 catch(Net.Status e){rangeError=e;throw e;}
                 catch(Exception e){throw new IOException(e);}
@@ -167,60 +194,61 @@ final class StreamCache extends MediaDataSource {
         return connect(t,src,q,on("musicCache"));
     }
     private static StreamCache connect(Track t,Net.Stream src,String q,boolean persist)throws Net.Status{
-        return connect(t,src,q,persist,0);
+        try{return connect(t,src,q,persist,0);}
+        catch(Net.Status refusal){throw refusal;}
+        catch(IOException unavailable){return null;}
     }
-    static StreamCache preview(Track t,Net.Stream src,String q,int limit)throws Net.Status{
+    static StreamCache preview(Track t,Net.Stream src,String q,int limit)throws IOException{
         if(limit!=RangeFile.BLOCK&&limit!=2*RangeFile.BLOCK)throw new IllegalArgumentException("prefix");
         return connect(t,src,q,on("musicCache"),limit);
     }
     int warm(java.util.function.BooleanSupplier demanded)throws IOException{
-        int until=(int)Math.min(data.length,prefixLimit),offset=0;
-        if(until<=0)return 0;
-        byte[] scratch=new byte[16384];
-        try{
-            do{
-                int count=readAt(offset,scratch,0,Math.min(until-offset,offset==0?8192:scratch.length));
-                if(count<=0)throw new EOFException();
-                offset+=count;
-            }while(offset<until&&!demanded.getAsBoolean());
-            return offset;
-        }finally{
-            data.park();
-            prefixLimit=0;
-        }
+        if(prefixLimit<=0)return 0;
+        if(closed.get())throw new InterruptedIOException();
+        try{return data.warm(prefixLimit,demanded);}
+        finally{prefixLimit=0;}
     }
-    private static StreamCache connect(Track t,Net.Stream src,String q,boolean persist,int prefix)throws Net.Status{
+    private static StreamCache connect(Track t,Net.Stream src,String q,boolean persist,int prefix)throws IOException{
         if(!Net.signed()||on("offline"))return null;
         int snapshot=epoch;String uid=Net.uid();
         File dir=persist?folder(uid):null;
         long max=persist?Math.min(1073741824L,limit()):1073741824L;
-        if(max<=0||persist&&!dir.isDirectory()&&!dir.mkdirs())return null;
+        if(persist&&(max<=0||!dir.isDirectory()&&!dir.mkdirs()))dir=null;
         HttpsURLConnection conn=null;
+        long start=Journal.now();
         try{
-            conn=Net.range(src.url,0,prefix>0?prefix-1L:-1);
+            conn=prefix>0?Net.prefix(src.url,0,prefix):Net.range(src.url,0);
             long length=total(conn);
-            if(length<1||length>max||conn.getResponseCode()!=206||
-                    persist&&dir.getUsableSpace()<length+64000000L)return null;
+            if(length<1||length>1073741824L||conn.getResponseCode()!=206)return null;
+            // Keep a valid response even when persistent storage is full or
+            // this track is larger than the user's cache budget.
+            if(dir!=null&&(length>max||dir.getUsableSpace()<length+64000000L))dir=null;
+            final File storage=dir;
             // Eviction may have to sort hundreds of entries. Do it on the
             // housekeeping worker while the decoder consumes its first block.
-            StreamCache source=new StreamCache(t,src,q,conn,length,dir,snapshot,uid);
+            StreamCache source=new StreamCache(t,src,q,conn,length,storage,snapshot,uid);
             conn=null;
             // A skipped suggestion must never evict a complete track to make
             // room for an entire file that the listener may never request.
             source.prefixLimit=prefix;
-            if(!persist||prefix>0)return source;
+            if(storage==null||prefix>0)return source;
             File reserved=source.data.complete;
             cleanup.execute(()->{
-                if(snapshot==epoch&&uid.equals(Net.uid())&&CacheFiles.streams(dir,
-                        Math.max(0,limit()-length),System.currentTimeMillis(),name->forget(new File(dir,name)),reserved))
+                if(snapshot==epoch&&uid.equals(Net.uid())&&CacheFiles.streams(storage,
+                        Math.max(0,limit()-length),System.currentTimeMillis(),name->forget(new File(storage,name)),reserved))
                     Offline.streamChanged();
             });
             return source;
         }catch(Net.Status s){
-            if(s.code==416)return null;
+            if(s.code==416&&prefix==0)return null;
             throw s;
-        }catch(Exception e){Journal.event("stream_cache_fallback",0);return null;}
-        finally{if(conn!=null)conn.disconnect();}
+        }catch(Exception e){
+            boolean cancelled=e instanceof InterruptedIOException&&!(e instanceof java.net.SocketTimeoutException);
+            if(!Thread.currentThread().isInterrupted()&&!cancelled)
+                Journal.event("stream_cache_fallback",prefix,Journal.span(start).error(e));
+            if(e instanceof IOException)throw (IOException)e;
+            throw new IOException(e);
+        }finally{if(conn!=null)MediaRequest.release(conn);}
     }
     @Override public int readAt(long at,byte[] buf,int off,int size)throws IOException{
         if(closed.get())throw new InterruptedIOException();
@@ -243,6 +271,17 @@ final class StreamCache extends MediaDataSource {
             @Override public void close(){}
         };
     }
+    byte[] header(long at,int limit)throws IOException{
+        if(at<0||limit<=0||limit>RangeFile.PREFIX)throw new IOException();
+        byte[] bytes=new byte[limit];int filled=0;
+        while(filled<limit){
+            int n=data.peek(at+filled,bytes,filled,limit-filled);
+            if(n<=0)break;
+            filled+=n;
+        }
+        if(filled==0)throw new EOFException();
+        return filled==limit?bytes:Arrays.copyOf(bytes,filled);
+    }
     AudioHeader audio(){return data.audio;}
     @Override public long getSize(){return data.length;}
     @Override public void close(){
@@ -254,6 +293,9 @@ final class StreamCache extends MediaDataSource {
             data.cancel();
             try{data.close();}catch(IOException ignored){}
             finally{if(persistent())writing.remove(data.inProgress);}
+            Journal.event("stream_stats",wireBytes,Journal.span(connected).n("flow",flow).n("ranges",requests)
+                .n("read_ms",readMs).n("max_read_ms",slowestRead).n("max_open_ms",slowestOpen)
+                .n("slow_reads",slowReads).n("disk",persistent()?1:0));
         });
     }
 }

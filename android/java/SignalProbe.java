@@ -10,10 +10,14 @@ import javax.net.ssl.HttpsURLConnection;
  * untouched. Direct streams are queried only when track format is incomplete. */
 final class SignalProbe {
     private final String url;
+    private final StreamCache buffered;
     private final BooleanSupplier active;
     long size=-1;
     private String etag;
-    SignalProbe(String url,BooleanSupplier active){this.url=url;this.active=active;}
+    SignalProbe(String url,StreamCache buffered,BooleanSupplier active){
+        this.url=url;this.buffered=buffered;this.active=active;
+        if(buffered!=null)size=buffered.getSize();
+    }
     AudioHeader read()throws Exception{
         byte[] head=block(0);
         return AudioHeader.probe(head,size,this::block);
@@ -25,6 +29,9 @@ final class SignalProbe {
     private byte[] block(long offset)throws Exception{
         check();
         int limit=offset==0?4096:8192;
+        // The player has already fetched an ID3 header or trailing MP4
+        // index. A metadata probe must not open another HTTP stream for it.
+        if(buffered!=null)return buffered.header(offset,limit);
         long end=offset+limit-1;
         HttpsURLConnection conn=Net.range(url,offset,end);
         try{
@@ -58,6 +65,6 @@ final class SignalProbe {
                 }
             }
             return pos==limit?buf:Arrays.copyOf(buf,pos);
-        }finally{MediaRequest.detach(conn);conn.disconnect();}
+        }finally{MediaRequest.detach(conn);MediaRequest.release(conn);}
     }
 }

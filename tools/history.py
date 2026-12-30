@@ -41,8 +41,12 @@ def current_version():
 
 def write(path):
     data = records((ROOT / 'CHANGELOG.md').read_text(encoding='utf-8'))
-    if current_version() != data[0][:2]:
+    installed, build = current_version()
+    # A closed test uses the release's notes, but shows its actual installed
+    # name in the timeline. Public GitHub tags keep their numeric format.
+    if (re.sub(r'cbt[1-9]\d?$', '', installed), build) != data[0][:2]:
         raise ValueError('Newest release must match AndroidManifest.xml')
+    data[0] = (installed, build, data[0][2])
     path.write_text(''.join(f'{v}\t{code}\t{" • ".join(notes)}\n' for v,code,notes in data),encoding='utf-8')
 
 if __name__ == '__main__':

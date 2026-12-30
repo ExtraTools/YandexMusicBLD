@@ -3,10 +3,8 @@ package app.local.yandexmusicbld;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
-import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.*;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.*;
 import java.util.*;
 import static app.local.yandexmusicbld.Art.*;
@@ -20,23 +18,24 @@ final class RsReleases {
     private final Main m;
     private final FrameLayout canvas;
     private final int page,gutter;
-    private final boolean animate;
-    private static final String FIRST="Моя волна, поиск, коллекция и лайки. • Скачанные треки можно слушать без сети. • В профиле можно сменить баннер и настроить приложение.";
+    private final boolean animate,shortPage;
+    private LinearLayout sideActions;
+    private static final String NO_NOTES="Описание выпуска недоступно.";
     RsReleases(Main host,FrameLayout layer){
         m=host;canvas=layer;
         page=Math.min(600,m.contentWidth());
         gutter=(m.contentWidth()-page)/2+16;
         animate=RsStrip.effects();
+        shortPage=m.viewport(true)-m.pageInset()<424;
     }
     void header(){
         m.inset(m.header,4,0);
         m.add(m.header,m.icon("back","back","Назад",WHITE,22),48,48);
-        TextView title=m.add(m.header,m.one("Обновления",22,800,WHITE),0,52,1);
+        TextView title=m.add(m.header,m.one("Обновления",24,800,WHITE),0,52,1);
         title.setGravity(Gravity.CENTER);title.setLetterSpacing(0);
-        title.setAutoSizeTextTypeUniformWithConfiguration(13,22,1,TypedValue.COMPLEX_UNIT_DIP);
+        title.setAutoSizeTextTypeUniformWithConfiguration(13,24,1,TypedValue.COMPLEX_UNIT_DIP);
         if(Updates.next!=null&&!Updates.checking&&!Updates.staging){
-            int side=page<342?37:48;
-            m.spacer(m.header,0);
+            int side=page<342?44:48;
             m.header.addView(new View(m),1,new LinearLayout.LayoutParams(dp(side),dp(1)));
             m.add(m.header,m.icon("refresh","check","Проверить ещё раз",WHITE,20),side,48);
         }
@@ -44,20 +43,23 @@ final class RsReleases {
     }
     void hero(String[] plan){
         int space=m.viewport(true)-56-m.pageInset();
-        int height=Math.round(Math.min(page*.61f,Math.max(160,Math.min(246,space*.415f))));
+        int height=shortPage?Math.min(171,Math.max(122,Math.round(space*.52f))):
+            Math.round(Math.min(page*.586f,Math.max(176,Math.min(254,space*.415f))));
         RsUpdateHero art=m.layer(canvas,new RsUpdateHero(m),F,height,0,0,0);
         int top=m.root.getPaddingTop();
         art.topInset(top);
         art.getLayoutParams().height+=top;
         boolean available="new".equals(plan[3]);
         String state=Updates.checking?"Проверяем обновления…":Updates.staging?(Updates.cancellable?"Загрузка · "+Updates.percent+"%":"Проверяем файл…"):
-            Updates.ready()?"Можно установить":available?"Доступно для Android":
-            Updates.checked?"На Android всё актуально":"На устройстве";
-        art.badge(plan[1],state,available);
+            Updates.ready()?"Можно установить "+Updates.verifiedVersion:Updates.failed?"Проверка не удалась":
+            available?"Доступно для Android":Updates.checked?"На устройстве · Актуально":"На устройстве";
+        String version=Updates.ready()?Updates.verifiedVersion.split("cbt",2)[0]:plan[1];
+        art.badge(version,state,available||Updates.ready());
         m.alpha=art;
         m.layer(canvas,m.header,F,56,0,0,0);
         ((FrameLayout.LayoutParams)m.header.getLayoutParams()).topMargin=top;
         m.spacer(m.body,height-56);
+        m.scroll.setForeground(new ScrollShade(m.scroll,INK));
         m.scroll.setOnScrollChangeListener((v,x,y,prev,old)->art.position(y));
     }
     private ProgressBar bar;
@@ -66,7 +68,11 @@ final class RsReleases {
         if(bar==null)return;
         bar.setProgress(value);
         percent.setText(value+"%");
-        if(m.alpha!=null){m.alpha.status="Загрузка · "+value+"%";m.alpha.invalidate();}
+        if(m.alpha!=null){
+            m.alpha.status="Загрузка · "+value+"%";
+            m.alpha.setContentDescription("BLD Alpha "+m.alpha.version+". "+m.alpha.status);
+            m.alpha.invalidate();
+        }
     }
     private LinearLayout foot(int height,int before){
         LinearLayout row=m.add(m.dock,m.row(),page,height);
@@ -91,8 +97,12 @@ final class RsReleases {
         Updates.Release release=Updates.next;
         if(!"install".equals(command)||release==null)return label;
         if(!release.choice())return "Скачать APK · "+m.mb(release.bytes);
-        LinearLayout base=foot(62,5);
-        LinearLayout group=m.add(base,m.row(),F,54);
+        // Preserve room for history in landscape, even with both download
+        // choices and the main action visible.
+        boolean beside=shortPage&&page>=478;
+        LinearLayout base=foot(beside?64:62,5);
+        if(beside)sideActions=base;
+        LinearLayout group=m.add(base,m.row(),beside?Math.round((page-32)*.59f):F,54);
         group.setBackground(rounded(light?0xffebebef:0xff17171b,dp(27)));
         m.inset(group,3,3);
         boolean patch=release.usePatch(true);
@@ -100,6 +110,13 @@ final class RsReleases {
         choose(group,false,release,!patch);
         return "Скачать обновление";
     }
+    LinearLayout actionRow(){
+        if(sideActions!=null){m.spacer(sideActions,9);return sideActions;}
+        LinearLayout row=foot(shortPage?60:72,shortPage?6:10);
+        row.setPadding(row.getPaddingLeft(),row.getPaddingTop(),row.getPaddingRight(),dp(6));
+        return row;
+    }
+    int actionHeight(){return sideActions!=null?54:shortPage?48:56;}
     private void choose(LinearLayout parent,boolean patch,Updates.Release r,boolean selected){
         String label=(patch?"Патч · ":"APK · ")+m.mb(patch?r.delta:r.bytes);
         LinearLayout cell=m.add(parent,m.row(),0,F,1);cell.setGravity(Gravity.CENTER);
@@ -110,7 +127,7 @@ final class RsReleases {
             m.add(cell,new Art(m,"check",MARK,18),19,F);m.spacer(cell,3);
         }
         TextView t=m.add(cell,m.one(label,16,700,selected?PAPER:DIM),W,F);
-        int limit=(page-38)/2-14-(selected?22:0);
+        int limit=((sideActions==null?page-32:Math.round((page-32)*.59f))-6)/2-14-(selected?22:0);
         t.setMaxWidth(dp(Math.max(66,limit)));
         t.setAutoSizeTextTypeUniformWithConfiguration(9,16,1,TypedValue.COMPLEX_UNIT_DIP);
         cell.setOnClickListener(v->{
@@ -130,42 +147,61 @@ final class RsReleases {
     }
     void title(){
         if(on("announcements")&&m.news.available())RsNews.row(m,gutter);
-        heading=m.add(m.body,m.one("История версий",Math.min(22,Math.max(19,page/20f)),800,PAPER),F,W);
-        heading.setPadding(dp(gutter+4),dp(6),dp(gutter),dp(9));heading.setLetterSpacing(0);
+        heading=m.add(m.body,m.one("История версий",Math.min(24,Math.max(21,page/16f)),800,PAPER),F,W);
+        heading.setPadding(dp(gutter+4),dp(4),dp(gutter),dp(5));heading.setLetterSpacing(0);
     }
     void history(){
         LinkedHashMap<String,String> notes=new LinkedHashMap<>();
         boolean installed=false;
         for(Updates.Release r:Updates.entries){
             if(!installed&&!r.available){
-                notes.put(Updates.version,r.version.equals(Updates.version)&&!r.notes.isEmpty()?r.notes:FIRST);installed=true;
+                notes.put(Updates.version,r.version.equals(Updates.version)&&!r.notes.isEmpty()?r.notes:NO_NOTES);installed=true;
             }
             if(r.version.equals(Updates.version))continue;
             notes.put(r.version,r.notes.isEmpty()?"Обновление Яндекс Музыки BLD":r.notes);
         }
-        if(!installed)notes.put(Updates.version,FIRST);
+        if(!installed)notes.put(Updates.version,NO_NOTES);
         int i=0;
         for(Map.Entry<String,String> e:notes.entrySet()){
             boolean newer=Updates.next!=null&&Updates.next.version.equals(e.getKey());
             add(e.getKey(),e.getValue(),newer,i==0,++i==notes.size());
         }
         String caption="Все выпуски на GitHub";
-        TextView link=m.add(m.body,m.one(caption,16,700,MARK),F,52);
-        m.inset(link,gutter+8,0);link.setGravity(Gravity.CENTER);
+        LinearLayout line=m.add(m.body,m.row(),F,50);
+        line.setGravity(Gravity.CENTER);
+        LinearLayout link=m.add(line,m.row(),W,48);
+        m.inset(link,14,0);link.setGravity(Gravity.CENTER);
+        TextView title=m.add(link,m.one(caption,18,800,MARK),W,F);
+        title.setMaxWidth(dp(Math.max(120,page-68)));
+        title.setAutoSizeTextTypeUniformWithConfiguration(12,18,1,TypedValue.COMPLEX_UNIT_DIP);
+        m.spacer(link,6);m.add(link,new LinkArrow(m),18,18);
         m.hit(link,"site:release",caption);
-        m.spacer(m.body,12);
+        m.spacer(m.body,4);
+    }
+    private static final class LinkArrow extends View {
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path arrow=new Path();
+        LinkArrow(Context context){
+            super(context);
+            p.setColor(MARK);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2.2f);
+            arrow.moveTo(3,15);arrow.lineTo(15,3);arrow.moveTo(4,3);arrow.lineTo(15,3);arrow.lineTo(15,14);
+        }
+        @Override protected void onDraw(Canvas c){
+            c.save();c.scale(getWidth()/18f,getHeight()/18f);c.drawPath(arrow,p);c.restore();
+        }
     }
     private void add(String version,String message,boolean newer,boolean top,boolean last){
-        int span=m.contentWidth()-2*gutter,margin=span<330?25:31;
+        int span=m.contentWidth()-2*gutter,margin=span<330?28:39;
         LinearLayout shell=m.add(m.body,m.col(),F,W);m.inset(shell,gutter,0);
         boolean compact=span<330;
-        float textSize=Math.max(top?22:18,Math.min(top?26:22,span/(top?14f:17f)));
+        float textSize=Math.max(top?20:18,Math.min(top?25:23,span/(top?14f:15f)));
         TextView id=m.one(version,textSize,800,!top&&!light?0xffe4e3e7:PAPER);
         id.setLetterSpacing(0);
         int color=light?0xff006f43:0xff66f3ae;
         LinearLayout platform=m.row();m.inset(platform,compact?8:10,0);
-        platform.setBackground(rounded(light?0xffd5f8e7:0x1b59eba9,dp(14)));
-        int icon=compact?15:17,bh=compact?25:28;
+        platform.setBackground(rounded(light?0xffd5f8e7:0x2459eba9,dp(14)));
+        int icon=compact?16:18,bh=compact?24:26;
         m.add(platform,new Art(m,"android",color,icon),icon,F);m.spacer(platform,5);
         TextView label=m.add(platform,m.one("Только Android",compact?12:13,700,color),W,F);
         label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,
@@ -175,40 +211,45 @@ final class RsReleases {
             View.MeasureSpec.makeMeasureSpec(dp(bh),View.MeasureSpec.EXACTLY));
         int preferred=(int)Math.ceil(id.getPaint().measureText(version));
         boolean stack=dp(span-margin-43)<preferred+platform.getMeasuredWidth();
-        int centre=stack?22:28;
+        int centre=stack?22:24;
         Axis group=new Axis(m,newer,top,Updates.version.equals(version),last,centre);
         m.add(shell,group,F,W);
-        FrameLayout row=m.add(group,new FrameLayout(m),F,stack?78:56);
+        FrameLayout row=m.add(group,new FrameLayout(m),F,stack?73:48);
         int room=dp(span-margin-32)-(stack?0:platform.getMeasuredWidth()+dp(11));
         int width=Math.min(Math.max(1,room),preferred+dp(1));
         FrameLayout.LayoutParams slot=new FrameLayout.LayoutParams(width,dp(44),Gravity.LEFT|Gravity.TOP);
         slot.leftMargin=dp(margin);slot.topMargin=dp(centre-22);row.addView(id,slot);
-        if(width<preferred)id.setAutoSizeTextTypeUniformWithConfiguration(13,Math.round(textSize),1,TypedValue.COMPLEX_UNIT_DIP);
+        if(width<preferred||id.getLineHeight()>dp(44))id.setAutoSizeTextTypeUniformWithConfiguration(13,Math.round(textSize),1,TypedValue.COMPLEX_UNIT_DIP);
         FrameLayout.LayoutParams badge=new FrameLayout.LayoutParams(platform.getMeasuredWidth(),dp(bh),Gravity.LEFT|Gravity.TOP);
         badge.leftMargin=dp(margin)+(stack?0:width+dp(11));
         badge.topMargin=stack?dp(41):dp(centre)-dp(bh)/2;row.addView(platform,badge);
-        Art arrow=m.layer(row,new Art(m,"up",light?0xff5c5c67:0xffaaaab5,19),19,20,Gravity.LEFT|Gravity.TOP,span-23,centre-10);
+        Art arrow=m.layer(row,new Art(m,"up",light?0xff5c5c67:0xffececef,19),19,20,Gravity.LEFT|Gravity.TOP,span-23,centre-10);
         row.setForeground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x17a0a0a0),null,rounded(-1,dp(12))));
         LinearLayout lines=m.add(group,m.col(),F,W);
-        lines.setPadding(dp(margin),dp(2),0,dp(14));
-        int count=0;
-        for(String paragraph:message.split("\\s*•\\s*")){
-            String value=paragraph.trim().replaceFirst("^(?:[-*#]+\\s*)+","").replace("**","");
-            if(value.isEmpty()||value.startsWith("<!--"))continue;
-            if(count++>0)m.spacer(lines,8);
-            LinearLayout point=m.add(lines,m.row(),F,W);point.setGravity(Gravity.TOP);
-            FrameLayout dot=m.add(point,new FrameLayout(m),15,16);
-            m.layer(dot,new View(m),5,5,Gravity.LEFT|Gravity.TOP,0,Math.round(.48f*Math.max(14,Math.min(16,span/23f))))
-                .setBackground(rounded(light?0xff676873:0xffc9c8d0,dp(2.5f)));
-            TextView content=m.add(point,m.txt(value,Math.max(14,Math.min(16,span/23f)),510,
-                light?0xff2c2d35:0xffd9d9df),0,W,1);
-            content.setLetterSpacing(-.01125f);
-        }
+        lines.setPadding(dp(margin),0,0,dp(8));
+        if(top)notes(lines,message,span);
         lines.setVisibility(top?View.VISIBLE:View.GONE);
         arrow.setRotation(top?0:180);
         row.setSelected(top);
         row.setContentDescription("Версия "+version+", только Android"+(newer?", доступна":Updates.version.equals(version)?", установлена":""));
-        row.setOnClickListener(v->group.toggle(row,lines,arrow,animate));
+        row.setOnClickListener(v->{
+            // A feed can have 100 entries with 25 notes each. Only bind
+            // the note views for releases the reader actually expands.
+            if(lines.getChildCount()==0)notes(lines,message,span);
+            group.toggle(row,lines,arrow,animate);
+        });
+    }
+    private void notes(LinearLayout lines,String message,int span){
+        float font=Math.max(14,Math.min(16,span/24f));
+        for(String paragraph:message.split("\\s*•\\s*")){
+            String value=paragraph.trim().replaceFirst("^(?:[-*#]+\\s*)+","").replace("**","");
+            if(value.isEmpty()||value.startsWith("<!--"))continue;
+            if(lines.getChildCount()>0)m.spacer(lines,4);
+            LinearLayout point=m.add(lines,m.row(),F,W);point.setGravity(Gravity.TOP);
+            m.add(point,m.one("•",font,800,PAPER),14,W);
+            TextView content=m.add(point,m.txt(value,font,630,light?0xff26272e:0xfff0eff3),0,W,1);
+            content.setLetterSpacing(-.012f);
+        }
     }
     private static final class Axis extends LinearLayout{
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -219,24 +260,23 @@ final class RsReleases {
         Axis(Context c,boolean newer,boolean top,boolean installed,boolean last,int centre){
             super(c);setOrientation(VERTICAL);setWillNotDraw(false);
             initial=top;tail=last;axisY=dp(centre);
-            base=light?0xffd2d3db:0xff303138;
+            base=light?0xffbfc0c8:0xff62626b;
             accent=newer?(light?0xff087e49:0xff64f5ac):(light?0xff976900:0xffffe600);
             marker=top||installed?accent:light?0xff7c7d88:0xff84848d;
-        }
-        @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
-            super.onSizeChanged(w,h,oldW,oldH);
-            if(initial&&!tail&&h>axisY)fade=new LinearGradient(0,axisY,0,h,
-                new int[]{accent,base},new float[]{0,.94f},Shader.TileMode.CLAMP);
+            if(initial&&!tail)fade=new LinearGradient(0,0,0,1,
+                new int[]{accent,base},new float[]{.08f,.96f},Shader.TileMode.CLAMP);
         }
         @Override protected void onDraw(Canvas c){
             super.onDraw(c);
-            float x=dp(8),y=axisY,s=Math.max(1f,dp(2)*.5f);
+            float x=dp(10),y=axisY,s=Math.max(1f,dp(2.3f)*.5f);
             p.setColor(base);
             if(!initial)c.drawRect(x-s,0,x+s,y,p);
             if(!tail){
-                p.setShader(fade);c.drawRect(x-s,y,x+s,getHeight(),p);p.setShader(null);
+                c.save();c.translate(0,y);c.scale(1,getHeight()-y);
+                p.setShader(fade);c.drawRect(x-s,0,x+s,1,p);p.setShader(null);
+                c.restore();
             }
-            p.setColor(marker);c.drawCircle(x,y,dp(initial?13:9)*.5f,p);
+            p.setColor(marker);c.drawCircle(x,y,dp(initial?15:11)*.5f,p);
         }
         void toggle(View row,View notes,View arrow,boolean animate){
             if(progress!=null)progress.cancel();
@@ -266,6 +306,9 @@ final class RsReleases {
                 lp.height=W;notes.setLayoutParams(lp);notes.setVisibility(open?VISIBLE:GONE);
             }
         }
-        @Override protected void onDetachedFromWindow(){if(progress!=null)progress.cancel();super.onDetachedFromWindow();}
+        @Override protected void onDetachedFromWindow(){
+            if(progress!=null&&progress.isStarted())progress.end();
+            super.onDetachedFromWindow();
+        }
     }
 }

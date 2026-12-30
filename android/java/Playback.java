@@ -64,11 +64,12 @@ public final class Playback extends Service {
         // The same song and queue still own any pending prefix or decoder.
         // Recompute the transition time after seek without fetching it again.
         self.h.removeCallbacks(self.prime);self.endOverlap();self.seeking=true;
+        d.seekAt=Journal.now();
         try{
             self.front.media.seekTo(target,MediaPlayer.SEEK_CLOSEST_SYNC);
             self.front.lastPosition=target;
             if(self.listen!=null)self.listen.seek(target);
-        }catch(IllegalStateException ex){self.seeking=false;self.considerNext();Journal.error("seek_error",ex);}
+        }catch(IllegalStateException ex){self.seeking=false;d.seekAt=0;self.considerNext();Journal.error("seek_error",ex);}
         self.progressChanged();
     }
     static void timer(int mins){
@@ -79,6 +80,7 @@ public final class Playback extends Service {
         update();
     }
     private Deck front,next,tail;
+    private long activeRevision;
     static Deck audible(){return visualSpeed()>0?self.front:null;}
     private WaveBatch continuation;
     // Android may reclaim a paused playback service while the track sheet is
@@ -140,7 +142,7 @@ public final class Playback extends Service {
     private Track publishedTrack;
     private android.graphics.Bitmap publishedArt;
     private int publishedLength=-1;
-    private boolean publishedWants,publishedLiked,publishedOnline;
+    private boolean publishedWants,publishedLiked,publishedOnline,foreground;
     private Track artworkFor;
     private android.graphics.Bitmap artwork;
     private boolean artworkEnabled;
@@ -159,9 +161,13 @@ public final class Playback extends Service {
     }
     private AudioFocusRequest focus;
     private AudioManager manager;
+    private static final String FOCUS_ERROR="Звук занят другим приложением";
+    private boolean focusHeld;
     private boolean wants,regain,seeking,waitingMore,duck,released,failedPrime;
     private int generation;
     private final Handler h=new Handler(Looper.getMainLooper());
+    static final String ISSUED="issuedElapsed";
+    private final PlayTiming timing=new PlayTiming(h);
     private final Runnable alarm=()->{sleepAt=0;pause();};
     private final Runnable prime=this::considerNext;
     // Keep an actual buffer underrun separate from a temporary network rule.
@@ -193,9 +199,9 @@ public final class Playback extends Service {
         return network==2||network==1&&!on("wifi");
     }
     void networkChanged(int network){
-        if(!wants||released||waitingMore||!ready()||!on("preload")||on("offline"))return;
+        if(released||waitingMore||!ready()||!on("preload")||on("offline"))return;
         if(!allowedNetwork(network)){
-            if(next!=null&&!next.local&&!next.track.local()&&!Offline.playable(next.track)){
+            if(next!=null&&!next.local&&!next.track.local()&&!Offline.localSource(next.track)){
                 next.close();next=null;
             }
             if(continuation!=null&&continuation.refusal==null){
@@ -301,20 +307,46 @@ public final class Playback extends Service {
         });
         manager=getSystemService(AudioManager.class);
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(attrs()).setOnAudioFocusChangeListener(change->{
-                Journal.event("audio_focus",change);
-                if(released)return;
-                if(change==AudioManager.AUDIOFOCUS_GAIN){
-                    duck=false;gain();if(regain)resume();
-                }else if(change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK){
-                    duck=true;gain();
-                }else{
-                    boolean temporary=change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT&&wants;
-                    pause(!temporary);regain=temporary;
-                }
-            }).build();
+            .setAudioAttributes(attrs()).setOnAudioFocusChangeListener(this::focusChanged).build();
         registerReceiver(unplug,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         schedule();
+    }
+    // A navigation prompt or a short call should not demote a playing
+    // service. Android may forbid promoting it again with the screen off.
+    // After a prolonged interruption leave it paused until an explicit play.
+    private final Runnable finishInterruption=()->{
+        if(!released&&regain&&!wants)pause();
+    };
+    void focusChanged(int change){
+        if(released)return;
+        Journal.event("audio_focus",change);
+        if(change==AudioManager.AUDIOFOCUS_GAIN){
+            // GAIN is already a grant. A second request here can be denied
+            // by Android's background rules, especially after a long call.
+            focusHeld=wants||regain;
+            duck=false;gain();
+            if(regain){timing.request("gain",Journal.now());resume();}
+        }else if(change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK){
+            duck=true;gain();
+        }else if(change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT){
+            focusHeld=false;
+            if(wants)pause(false);
+        }else pause();
+    }
+    private void abandonFocus(){
+        focusHeld=false;
+        manager.abandonAudioFocusRequest(focus);
+    }
+    void focusDenied(){
+        // A temporary refusal does not invalidate the decoder or its URL.
+        // Leave the prepared player, current position and cached bytes intact.
+        timing.stop();
+        focusHeld=regain=wants=false;
+        h.removeCallbacks(checkpoint);h.removeCallbacks(prime);
+        error=FOCUS_ERROR;
+        signalRevision++;
+        Journal.event("audio_focus_blocked",1,new TraceLine().n("retained",ready()?1:0));
+        state();
     }
     void schedule(){
         h.removeCallbacks(alarm);
@@ -391,7 +423,8 @@ public final class Playback extends Service {
             publishedTrack=t;publishedLength=length;publishedArt=artwork;
         }
         if(redraw)update();
-        if(!metadataChanged&&publishedWants==wants&&publishedLiked==liked&&publishedOnline==online)return;
+        boolean keepForeground=wants||(regain&&foreground);
+        if(!metadataChanged&&publishedWants==wants&&publishedLiked==liked&&publishedOnline==online&&foreground==keepForeground)return;
         publishedWants=wants;publishedLiked=liked;publishedOnline=online;
         Notification.Builder builder=new Notification.Builder(this,"music").setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(t.title).setContentText(t.artist).setCategory(Notification.CATEGORY_TRANSPORT)
@@ -404,11 +437,24 @@ public final class Playback extends Service {
         if(!t.local()&&online)builder.addAction(R.drawable.i_dislike,"Не рекомендовать",command("hide",6));
         if(artwork!=null)builder.setLargeIcon(artwork);
         Notification info=builder.build();
-        if(wants)startForeground(noticeId,info);
-        else{
-            stopForeground(STOP_FOREGROUND_DETACH);
-            try{getSystemService(NotificationManager.class).notify(noticeId,info);}catch(SecurityException ignored){}
+        if(keepForeground&&!foreground){
+            try{
+                startForeground(noticeId,info);
+                foreground=true;
+            }catch(IllegalStateException|SecurityException denied){
+                Journal.error("foreground_failed",denied);
+                if(ready())put("elapsed",on("resume")?String.valueOf(elapsed()):"0");
+                failed("Android ограничил фоновый запуск. Нажми «Играть» в приложении");
+                stopSelf();
+            }
+            return;
         }
+        if(!keepForeground&&foreground){
+            stopForeground(STOP_FOREGROUND_DETACH);
+            foreground=false;
+        }
+        try{getSystemService(NotificationManager.class).notify(noticeId,info);}
+        catch(SecurityException|IllegalStateException denied){Journal.error("notice_failed",denied);}
     }
     public int onStartCommand(Intent intent,int flags,int id){
         if(intent==null){stopSelfResult(id);return START_NOT_STICKY;}
@@ -423,7 +469,7 @@ public final class Playback extends Service {
         String a=intent.getAction();
         // Selections may be delivered together after a cold service start.
         // Old commands must not restart the most recently selected track.
-        if("start".equals(a)&&intent.getLongExtra(SELECTION,playRevision)!=playRevision){
+        if(intent.getLongExtra(SELECTION,playRevision)!=playRevision){
             if(front==null&&!waitingMore)stopSelfResult(id);
             return START_NOT_STICKY;
         }
@@ -437,20 +483,22 @@ public final class Playback extends Service {
             if(front==null&&!waitingMore)stopSelfResult(id);
             return START_NOT_STICKY;
         }
-        Journal.operation("media_command",a,index);
+        long issued=intent.getLongExtra(ISSUED,0);
+        Journal.operation("media_command",a,index,issued<=0?null:Journal.span(issued));
         switch(a==null?"":a){
             case "like":case "hide":Reactions.toggle(current(),"hide".equals(a));break;
             case "stop":stopSelf();break;
-            case "start":loadTrack(number("elapsed",0));break;
-            case "toggle":if(wants)pause();else resume();break;
-            case "prev":case "next":case "dislike":step(a);break;
+            case "start":timing.request("select",issued);loadTrack(number("elapsed",0));break;
+            case "toggle":if(wants)pause();else{timing.request("resume",issued);resume();}break;
+            case "prev":case "next":case "dislike":step(a,issued);break;
             default:stopSelf();
         }
         return START_NOT_STICKY;
     }
     private int candidate(){
         if(index<0||index>=queue.size()||queue.size()<2)return -1;
-        int pos=QueueOrder.playable(queue,index+1,1,!on("wave")&&"all".equals(get("repeat")),on("family"),false);
+        boolean wrap=!on("wave")&&("all".equals(get("repeat"))||get("origin").startsWith("local\t"));
+        int pos=QueueOrder.playable(queue,index+1,1,wrap,on("family"),on("offline"));
         return pos==index?-1:pos;
     }
     private void endOverlap(){
@@ -458,8 +506,22 @@ public final class Playback extends Service {
         if(tail!=null){tail.close();tail=null;}
         if(front!=null){front.unshape();front.volume(duck?.25f:1f);}
     }
+    private final Runnable expireNext=()->{
+        if(!wants&&next!=null){next.close();next=null;}
+    };
+    private void pauseTransition(){
+        h.removeCallbacks(prime);h.removeCallbacks(expireNext);
+        if(!waitingMore&&continuation!=null){continuation.request.cancel();continuation=null;}
+        // Repeated short interruptions used to download the same prefix each
+        // time. Keep completed work briefly, but stop live speculative I/O.
+        if(next!=null){
+            if(next.ready||next.hasPrefix())h.postDelayed(expireNext,45000);
+            else{next.close();next=null;}
+        }
+        endOverlap();
+    }
     private void cancelTransition(){
-        h.removeCallbacks(prime);
+        h.removeCallbacks(prime);h.removeCallbacks(expireNext);
         if(!waitingMore&&continuation!=null){continuation.request.cancel();continuation=null;}
         if(next!=null){next.close();next=null;}
         endOverlap();
@@ -497,7 +559,12 @@ public final class Playback extends Service {
         Playback player=self;
         if(player==null||player.released)return;
         Deck pending=player.next;
-        if(pending==null||pending.local||!pending.track.id.equals(id))return;
+        if(pending==null){
+            int pos=player.candidate();
+            if(pos>=0&&queue.get(pos).id.equals(id)){player.failedPrime=false;player.considerNext();}
+            return;
+        }
+        if(pending.local||!pending.track.id.equals(id))return;
         // A permanent download may complete while the next network decoder
         // is opening. Replace only the speculative decoder. Never restart
         // the song the user is already hearing.
@@ -516,7 +583,7 @@ public final class Playback extends Service {
         if(pos<0&&!tailBatch)return;
         Track t=tailBatch?null:queue.get(pos);
         if(next!=null&&next.track!=t){next.close();next=null;}
-        boolean saved=t!=null&&(t.local()||Offline.playable(t));
+        boolean saved=t!=null&&Offline.localSource(t);
         String cmd=call("transition","playing",1,"autonext",get("autonext"),"repeat",get("repeat"),
             "position",elapsed(),"duration",duration(),"next",1,"nextLen",tailBatch?0:t.ms,"episode",current().spoken()?1:0,
             "tailBatch",tailBatch?1:0,"nextEpisode",t!=null&&t.spoken()?1:0,"sleepEnd",sleepEnd?1:0,"speed",speed(),"eco",get("eco"),
@@ -541,7 +608,7 @@ public final class Playback extends Service {
                 continuation=new WaveBatch(false);
                 continuation.fetch();
             }else if(next!=null)next.promote();
-            else{next=new Deck(this,t,0);next.open(null);}
+            else{next=new Deck(this,t,0);next.prime(saved);}
         }else if(cmd.startsWith("alarm\t")){
             h.postDelayed(prime,Math.max(45,Long.parseLong(cmd.substring(6))));
         }else if(cmd.startsWith("blend\t")&&next!=null&&next.ready){
@@ -550,7 +617,8 @@ public final class Playback extends Service {
     }
     private void handOver(int to,int ms){
         Deck successor=next;
-        if(successor==null||!successor.ready||successor.track!=queue.get(to))return;
+        if(successor==null||!successor.ready||successor.track!=queue.get(to)||activeRevision!=playRevision)return;
+        long handoff=Journal.now();
         boolean manual=false;
         if(ms>0){
             try{
@@ -570,6 +638,8 @@ public final class Playback extends Service {
         if(ms>0){tail=front;h.postDelayed(fadeComplete,ms+75);}
         else front.close();
         front=successor;next=null;failedPrime=false;seeking=false;
+        if(!timing.pending())timing.request("auto",handoff);
+        timing.attach(front);
         index=to;put("index",Integer.toString(to));put("elapsed","0");actualFormat=front.label;remember(front);
         lastOverlapMs=ms;Journal.event("transition_ms",ms);
         applyFx();readyTrack();
@@ -585,14 +655,22 @@ public final class Playback extends Service {
         if(previewing()&&current()==deck.track&&deck.startAt==0&&!deck.retried)
             deck.startAt=Integer.parseInt(call("previewCue","duration",deck.length(),"action","start"));
         if(deck.startAt>0&&deck.startAt<deck.length()){
-            seeking=true;
-            try{deck.media.seekTo(deck.startAt,MediaPlayer.SEEK_CLOSEST_SYNC);}catch(IllegalStateException ex){seeking=false;}
+            seeking=true;deck.seekAt=Journal.now();
+            try{deck.media.seekTo(deck.startAt,MediaPlayer.SEEK_CLOSEST_SYNC);}
+            catch(IllegalStateException ex){
+                seeking=false;deck.seekAt=0;deck.startAt=deck.lastPosition=0;
+                Journal.error("seek_error",ex);
+            }
+        }else if(deck.startAt>0){
+            // A replacement may be shorter than the saved position. Don't
+            // measure from a past-the-end anchor when starting at zero.
+            deck.seekAt=0;deck.startAt=deck.lastPosition=0;
         }
         readyTrack();
     }
     static int signalRevision;
     boolean ownsSignal(Deck deck){
-        return !released&&deck==front&&deck.ready&&deck.track==current();
+        return !released&&deck!=null&&deck==front&&deck.ready&&deck.track==current();
     }
     void signalChanged(Deck deck){
         if(!ownsSignal(deck))return;
@@ -605,11 +683,10 @@ public final class Playback extends Service {
         // the bounded history, and albums/likes only on explicit actions.
         signalRevision++;
         if(wants)resume();else progressChanged();
-        if(front!=null&&ownsSignal(front))front.completeSignal();
     }
     void complete(Deck deck){
         if(deck==tail){endOverlap();considerNext();return;}
-        if(deck==front&&wants)step("end");
+        if(deck==front&&wants&&deck.track==current()&&activeRevision==playRevision)step("end");
     }
     void buffered(Deck deck){
         if(deck!=front)return;
@@ -624,7 +701,13 @@ public final class Playback extends Service {
     }
     void seekDone(Deck deck){
         if(deck!=front)return;
-        deck.resetClock();seeking=false;failedPrime=false;considerNext();progressChanged();
+        deck.resetClock();seeking=false;failedPrime=false;
+        if(deck.seekAt>0){
+            Journal.event("seek_ms",Journal.elapsed(deck.seekAt),new TraceLine().n("flow",deck.flow).n("position",deck.position()));
+            deck.seekAt=0;
+        }
+        timing.seeked(deck);
+        considerNext();progressChanged();
     }
     private void report(String reason){
         if(listen!=null){
@@ -634,8 +717,10 @@ public final class Playback extends Service {
             listen.end(reason,at);listen=null;
         }
     }
-    void step(String action){
+    void step(String action){step(action,Journal.now());}
+    private void step(String action,long issued){
         if(current()==null||released)return;
+        timing.request("end".equals(action)?"auto":action,issued);
         Journal.operation("queue_step",action,index,new TraceLine().n("size",queue.size()).n("position",elapsed()));
         boolean end="end".equals(action);
         if(previewing()){
@@ -804,30 +889,33 @@ public final class Playback extends Service {
                 &&(!on("offline")||next.local||next.track.local())){
             prepared=next;next=null;
         }
+        h.removeCallbacks(finishInterruption);
         drop();wants=true;regain=false;error="";lastOverlapMs=0;
         Track t=current();if(t==null){stopSelf();return;}
         if(on("family")&&t.explicit){
             if(!skipExplicit(true))return;
             t=current();from=0;
         }
+        activeRevision=playRevision;
         if(staged())from=stagedPosition;
         else if(from==0&&t.spoken()&&on("resume")&&!on("private"))from=number(Listening.positionKey(t),0);
         discardSeek();
         put("elapsed",String.valueOf(from));
         measurement=null;actualFormat=t.format;signalRevision++;
+        if(!timing.pending())timing.request("select",Journal.now());
+        front=prepared!=null?prepared:new Deck(this,t,from);
+        Journal.event("load_track",t.local()?0:1,new TraceLine().n("flow",front.flow));
+        timing.attach(front);
         if(prepared!=null){
-            front=prepared;
-            front.promote();
+            front.claim();
             if(front.media==null)Artwork.audioStarting(front,t);
             Journal.event("reuse_next",front.ready?1:0);
             if(front.ready)prepared(front);else progressChanged();
         }else{
-            front=new Deck(this,t,from);
             Artwork.audioStarting(front,t);
             // Resolve the source in parallel with publishing the notification.
             front.open(null);progressChanged();
         }
-        Journal.event("load_track",t.local()?0:1);
     }
     void decoderError(Deck deck,int what,int extra){
         if(deck.cache!=null&&deck.cache.refusal()!=null){deckError(deck,deck.cache.refusal().hint);return;}
@@ -838,6 +926,7 @@ public final class Playback extends Service {
         if(policy.equals("rebind")||routeLost){
             int at=deck.position();cancelTransition();deck.close();seeking=false;
             Deck replay=new Deck(this,deck.track,at);front=replay;replay.retried=true;
+            timing.retry(replay);
             replay.routeAttempts=routeLost?deck.routeAttempts+1:0;
             int delay=policy.equals("routeWait")?9600:routeLost?2400:450;
             if(listen!=null)listen.buffering();
@@ -845,7 +934,7 @@ public final class Playback extends Service {
             // A pause during backoff keeps the position but does not bind or
             // fetch another source until the listener explicitly resumes.
             pendingReplay=replay;h.removeCallbacks(reopen);h.postDelayed(reopen,delay);
-            state();Journal.event("decoder_retry",what,new TraceLine().n("extra",extra)
+            state();Journal.event("decoder_retry",what,new TraceLine().n("flow",deck.flow).n("next_flow",replay.flow).n("extra",extra)
                 .n("attempt",Math.max(1,replay.routeAttempts)).n("delay_ms",delay).n("position",at));
             return;
         }
@@ -862,25 +951,40 @@ public final class Playback extends Service {
         if(deck.cache!=null&&deck.cache.refusal()!=null){failed(deck.cache.refusal().hint);return;}
         if(deck.cache!=null&&deck.url.startsWith("https://")&&!on("offline")&&wants&&deck.track==current()){
             int at=deck.position();cancelTransition();deck.close();
-            front=new Deck(this,deck.track,at);front.retried=true;front.label=deck.label;front.open(deck.url);
+            front=new Deck(this,deck.track,at);front.retried=true;front.label=deck.label;
+            timing.retry(front);front.open(deck.url);
             if(listen!=null)listen.buffering();state();return;
         }
         failed(reason);
     }
     void failed(String reason){
-        report("stop");drop();wants=false;error=reason;signalRevision++;manager.abandonAudioFocusRequest(focus);state();
+        Journal.event("play_failed",1,new TraceLine().n("flow",front==null?0:front.flow)
+            .n("ready",ready()?1:0).n("buffering",front!=null&&front.buffering?1:0).n("waiting_more",waitingMore?1:0));
+        timing.stop();
+        report("stop");drop();wants=regain=false;error=reason;signalRevision++;abandonFocus();state();
     }
     void resume(){
+        h.removeCallbacks(finishInterruption);h.removeCallbacks(expireNext);
         regain=false;
         if(released||current()==null)return;
+        if(!timing.pending()&&!wants)timing.request("resume",Journal.now());
         if(waitingMore){wants=true;state();return;}
         if(on("family")&&current().explicit){loadTrack(0);return;}
         if(front==null||front.track!=current()){loadTrack(on("resume")?number("elapsed",0):0);return;}
         wants=true;
         if(!ready()){reopenPending();progressChanged();return;}
-        if(manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){Journal.event("audio_focus_blocked",1);failed("Звук занят другим приложением");return;}
+        if(!focusHeld){
+            // After a deliberate pause the service may be detached. Promote
+            // it before asking for focus when resuming from lock-screen UI.
+            if(!foreground){progressChanged();if(!wants)return;}
+            if(manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){focusDenied();return;}
+            focusHeld=true;
+        }
+        if(FOCUS_ERROR.equals(error))error="";
+        int before=front.lastPosition;
         try{gain();if(!front.media.isPlaying()){front.media.start();front.resetClock();}}
         catch(IllegalStateException e){Journal.error("media_start_error",e);failed("Не удалось запустить звук");return;}
+        timing.started(front,before);
         if(front.appliedSpeed!=speed()){
             try{front.speed(speed());}catch(Exception e){Journal.error("speed_error",e);put("speed","100");error="Скорость недоступна на этом устройстве";}
         }
@@ -891,24 +995,38 @@ public final class Playback extends Service {
                 listen.running(elapsed());
             }
         }
-        h.removeCallbacks(checkpoint);h.postDelayed(checkpoint,15000);progressChanged();considerNext();
-        Journal.event("playing",speed(),new TraceLine().n("index",index).n("position",elapsed()).n("duration",duration()));
+        h.removeCallbacks(checkpoint);h.postDelayed(checkpoint,15000);progressChanged();
+        if(!wants)return;
+        Deck owner=front;
+        Journal.event("playing",speed(),new TraceLine().n("flow",owner.flow).n("index",index).n("position",elapsed()).n("duration",duration()));
+        // This can synchronously hand over to the next track, or stop.
+        considerNext();
+        if(ownsSignal(owner))owner.completeSignal();
     }
     void pause(){pause(true);}
     void pause(boolean abandon){
-        regain=false;wants=false;duck=false;h.removeCallbacks(reopen);cancelTransition();
-        if(abandon)manager.abandonAudioFocusRequest(focus);
-        if(ready()){
+        h.removeCallbacks(finishInterruption);
+        timing.stop();
+        boolean started=wants;
+        regain=!abandon&&started;
+        if(regain)h.postDelayed(finishInterruption,120000);
+        wants=false;duck=false;h.removeCallbacks(reopen);
+        // Pausing an unopened or merely prepared decoder can invalidate it.
+        // Silence the playing track before updating focus and notifications.
+        if(started&&ready()){
             try{
                 front.media.pause();front.resetClock();int at=elapsed();
                 if(listen!=null)listen.paused(at);
                 put("elapsed",on("resume")?String.valueOf(at):"0");
             }catch(IllegalStateException ex){drop();}
         }
+        pauseTransition();
+        if(abandon)abandonFocus();
         h.removeCallbacks(checkpoint);progressChanged();Journal.event("paused",abandon?1:0,new TraceLine().n("index",index).n("position",elapsed()));
     }
     void option(String what){
         switch(what){
+            case "diagnostics":if(!Journal.enabled())timing.stop();return;
             case "equalizer":applyFx();return;
             case "saveArt":case "covers":publish(false);return;
             case "private":if(on("private"))listen=null;break;
@@ -916,7 +1034,7 @@ public final class Playback extends Service {
             case "family":
                 if(on("family")&&current()!=null&&current().explicit){
                     boolean play=wants;
-                    drop();wants=regain=false;
+                    timing.stop();drop();wants=regain=false;
                     if(!skipExplicit(play))return;
                     if(play)loadTrack(0);else{measurement=null;error="";state();}
                     return;
@@ -925,8 +1043,8 @@ public final class Playback extends Service {
             case "offline":
                 publish(false);
                 if(on("offline")&&front!=null&&!front.local&&!front.track.local()&&!Offline.playable(front.track)){
-                    int at=elapsed();report("stop");drop();put("elapsed",Integer.toString(at));wants=false;
-                    manager.abandonAudioFocusRequest(focus);state();
+                    int at=elapsed();timing.stop();report("stop");drop();put("elapsed",Integer.toString(at));wants=regain=false;
+                    abandonFocus();state();
                 }else if(on("offline")&&waitingMore)failed("Включён офлайн-режим");
                 break;
             case "speed":tempo();return;
@@ -937,7 +1055,7 @@ public final class Playback extends Service {
     }
     void endAccount(){
         measurement=null;
-        discardSeek();wants=regain=false;listen=null;
+        timing.stop();discardSeek();wants=regain=false;listen=null;
         drop();h.removeCallbacksAndMessages(null);stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
@@ -949,9 +1067,9 @@ public final class Playback extends Service {
             prefetchObserver=null;
         }
         Journal.event("session_end",wants?1:0);
-        released=true;publishedTrack=null;publishedArt=null;artwork=null;artworkFor=null;sleepAt=0;sleepEnd=false;error="";actualFormat="";
+        timing.stop();released=true;publishedTrack=null;publishedArt=null;artwork=null;artworkFor=null;sleepAt=0;sleepEnd=false;error="";actualFormat="";
         if(current()!=null&&ready()&&on("resume"))put("elapsed",String.valueOf(elapsed()));
-        report("stop");h.removeCallbacksAndMessages(null);drop();manager.abandonAudioFocusRequest(focus);
+        report("stop");h.removeCallbacksAndMessages(null);drop();abandonFocus();
         unregisterReceiver(unplug);session.setCallback(null);session.setActive(false);session.release();self=null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         getSystemService(NotificationManager.class).cancel(noticeId);super.onDestroy();update();

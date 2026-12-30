@@ -751,6 +751,50 @@ final class MotionChecks {
         }
         result.accept("detail-bypassed-two-slow-thumbnails");
     }
+    void likesReturn(){
+        require(m.checkSelfPermission("android.permission.INTERNET")!=0&&Fixtures.user.equals(Net.uid()),"fixture only");
+        ui(()->{
+            put("theme","dark");put("amoled","0");put("eco","0");put("transitions","1");
+            put("covers","1");put("motion","1");put("preload","0");put("tabs","home,collection,likes");
+            put("saveLikes","0");put("offline","0");put("family","0");put("private","1");put("repeat","one");
+            queue.clear();queue.add(library.lookup("2"));index=0;
+            for(int i=1;likes.size()<410;i++){
+                String key=String.valueOf(941000+i);
+                Track tr=new Track(key,"Песня "+i,"Пример","ym:"+key,"","",45000);
+                library.add(tr);likes.add(key);
+            }
+            m.switchTab("home");
+        });
+        settled("home");
+        ui(()->m.switchTab("likes"));
+        settled("likes");
+        ui(()->require(m.list!=null&&m.visible.size()==410,"expected 410 likes "+m.visible.size()));
+        ui(()->require(m.body.getLayoutParams() instanceof AbsListView.LayoutParams,
+            "incompatible fixed view parameters"));
+        result.accept("likes-410-ready");
+        for(int jump:new int[]{0,1,112,402,0}){
+            if(jump!=0)ui(()->m.list.setSelectionFromTop(jump,-dp(12)));
+            else ui(()->m.list.setSelectionFromTop(0,0));
+            settled("likes");
+            AtomicInteger top=new AtomicInteger(),y=new AtomicInteger();
+            ui(()->{
+                top.set(m.list.getFirstVisiblePosition());y.set(m.list.getChildAt(0).getTop());
+                m.act("player");
+            });
+            settled("player");
+            ui(()->m.act("back"));
+            settled("likes");
+            ui(()->require(m.list!=null&&m.visible.size()==410&&m.list.getFirstVisiblePosition()==top.get()
+                  &&Math.abs(m.list.getChildAt(0).getTop()-y.get())<=1,"lost likes position "+jump));
+            result.accept("player-back-likes-"+jump);
+        }
+        ui(()->{
+            m.act("player");m.act("back");
+            require(stage().getChildCount()<=2,"extra layers after fast back");
+        });
+        settled("likes");
+        result.accept("player-back-likes-reversal");
+    }
     void run(){
         require(m.checkSelfPermission("android.permission.INTERNET")!=0&&Fixtures.user.equals(Net.uid()),"fixture only");
         ui(()->stage().getViewTreeObserver().addOnPreDrawListener(witness));
