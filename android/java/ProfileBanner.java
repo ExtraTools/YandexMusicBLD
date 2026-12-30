@@ -91,7 +91,7 @@ final class ProfileBanner extends FrameLayout {
         text.setLocalMatrix(matrix);contrast.setShader(text);
     }
     private static boolean allowEffects(){
-        return on("motion")&&RsStrip.animationsAllowed()&&(!on("eco")||on("saveMotion"));
+        return on("motion")&&RsStrip.animationsAllowed();
     }
     void wake(){
         if(surface==null||scheduled||!isAttachedToWindow())return;
@@ -106,8 +106,10 @@ final class ProfileBanner extends FrameLayout {
         float dt=previous==0?0:Math.min(.10f,(now-previous)*.001f);
         previous=now;
         surface.resume();
-        spectrum.advance(now,dt,host.strip,!on("eco"));
-        phase+=dt*(.68f+.55f*spectrum.mid+.34f*spectrum.air);
+        // The visibility gate already respects the explicit "keep animation"
+        // exception. In power saving only reduce the render resolution.
+        spectrum.advance(now,dt,host.strip);
+        phase+=dt*spectrum.speed();
         surface.submit(artwork.shader,phase,spectrum);
         scheduled=true;
         postOnAnimationDelayed(frame,pacer.delayMillis(getDrawingTime()*1_000_000L,System.nanoTime()));

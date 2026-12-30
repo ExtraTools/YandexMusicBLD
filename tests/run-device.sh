@@ -28,7 +28,7 @@ case "$suite" in
     focus) shots=(focus-devices focus-queue focus-inline focus-full focus-related focus-prompt);;
     fade) shots=(playback);;
     parity|narrow|landscape|tablet|phone|sections) shots=();;
-    search-big|wave-perf|wave-preload|performance|cold-service|wave-controls|pulse-audio|remove-downloads|smart-preload|transport|screen-off|ui-cost|remote|library|news|catalog|actions) shots=();;
+    search-big|wave-perf|wave-preload|performance|cold-service|wave-controls|pulse-audio|pulse-stream|pulse-eco|remove-downloads|smart-preload|transport|screen-off|ui-cost|remote|library|news|catalog|actions) shots=();;
     logs) shots=(journal journal-issues);;
     wave) shots=(home-390-842-wave-wait home-390-842-wave-ready home-320-414-wave-ready home-320-680-wave-bell
         home-360-760-wave-ready home-412-915-wave-ready-oled home-539-344-wave-ready home-720-340-wave home-390-842-wave home-390-842-long);;

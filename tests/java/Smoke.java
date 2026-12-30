@@ -1095,7 +1095,7 @@ public final class Smoke extends Instrumentation {
         if(hardware){new HardwareFrames(this,main,this::note).run();return;}
         if(screenOffCheck){new ScreenOffChecks(this,main,this::note).run();return;}
         if(waveControls){waveActions();return;}
-        if(pulseCheck){pulseAudio();return;}
+        if(pulseCheck){if(pulseStream)streamSpectrum();else pulseAudio();return;}
         if(removeCheck){removeDownloads();return;}
         if(smartCheck){smartPreload();return;}
         if(transportCheck){transportChecks();return;}
@@ -1792,8 +1792,11 @@ public final class Smoke extends Instrumentation {
         await("more-pulse-frames",()->surface.frames()>=count+6);
         Bitmap second=pulseFrame(surface,"pulse-two");
         int lit=0,changed=0,silhouette=0;
-        for(int x=0;x<480;x++)for(int y=0;y<270;y++){
-            int a=first.getPixel(x,y),b=second.getPixel(x,y);
+        int[] pixels=new int[480*270],next=new int[pixels.length];
+        first.getPixels(pixels,0,480,0,0,480,270);
+        second.getPixels(next,0,480,0,0,480,270);
+        for(int i=0;i<pixels.length;i++){
+            int a=pixels[i],b=next[i];
             int blue=Color.blue(a),later=Color.blue(b);
             if(blue>85)lit++;
             if(Math.abs(blue-later)>22)changed++;
@@ -1809,7 +1812,8 @@ public final class Smoke extends Instrumentation {
         input.setAccessible(true);session.setAccessible(true);
         AtomicReference<ProfileAudio> active=new AtomicReference<>();
         ui(()->{
-            put("theme","dark");put("motion","1");put("amoled","0");put("eco","0");
+            put("theme","dark");put("motion","1");put("amoled","0");put("eco",pulseEco?"1":"0");
+            put("saveMotion",pulseEco?"1":"0");
             put("preload","0");put("repeat","one");put("fade","0");put("private","1");
             put("offline","0");put("autonext","1");put("speed","100");
             main.switchTab("home");
@@ -1888,6 +1892,52 @@ public final class Smoke extends Instrumentation {
             main.stopService(new Intent(main,Playback.class));
         });
         note("reset-keeps-likes-and-uses-default-seed");
+    }
+    /** Use the real MediaPlayer and sparse RAM source, not a fully primed
+     * artificial stream. The analyser must continue at the seek target. */
+    private void streamSpectrum()throws Exception{
+        List<String> misses=new ArrayList<>();
+        ui(()->{
+            put("theme","dark");put("motion","1");put("eco","0");put("musicCache","0");
+            put("preload","0");put("repeat","one");put("fade","0");put("private","1");
+            put("offline","0");put("autonext","1");put("speed","100");
+            main.switchTab("home");
+        });
+        ProfileAudio audio=new ProfileAudio();
+        try{
+            for(String format:new String[]{"mp3","m4a","flac"}){
+                Fixtures.ramFormat=format;
+                Track song=new Track("75"+System.currentTimeMillis()%100000000L,
+                    "Мост","Тест","remote:","","",45000);
+                ui(()->Core.select(Collections.singletonList(song),0,false));
+                await("stream-start-"+format,()->current()==song&&Playback.audible()!=null&&
+                    Playback.audible().track==song&&Playback.elapsed()>100);
+                ui(()->{
+                    expect(Playback.audible().cache!=null&&!Playback.audible().cache.persistent(),"RAM stream");
+                    Playback.seek(27000);
+                });
+                await("stream-seek-"+format,()->Playback.audible()!=null&&Playback.elapsed()>27000);
+                int hits=0,probes=0;
+                long end=SystemClock.elapsedRealtime()+13500;
+                boolean[] level=new boolean[1];
+                while(SystemClock.elapsedRealtime()<end&&hits<9){
+                    ui(()->{
+                        audio.advance(SystemClock.uptimeMillis(),.10f,null);
+                        level[0]=audio.bass+audio.mid+audio.air>.005f;
+                    });
+                    if(level[0])hits++;
+                    probes++;
+                    SystemClock.sleep(168);
+                }
+                note("stream-bands-"+format+"="+hits+"/"+probes);
+                if(hits<3)misses.add(format);
+                ui(()->{audio.stop();Playback.self.pause();});
+            }
+            expect(misses.isEmpty(),"missing mid-track spectrum "+misses);
+        }finally{
+            Fixtures.ramFormat="";
+            ui(()->{audio.stop();put("musicCache","1");});
+        }
     }
     private void pulseAudio()throws Exception{
         Track song=new Track("71"+System.currentTimeMillis()%100000000L,"Пульс","Тест","remote:","","",45000);
@@ -3100,7 +3150,7 @@ public final class Smoke extends Instrumentation {
         await("cold-service-stop",()->Playback.self==null);
         ui(()->{queue.clear();index=-1;saveQueue();put("private","0");});
     }
-    private boolean waveControls,pulseCheck,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, hardware, uiAudit;
+    private boolean waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, hardware, uiAudit;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         String mode=b==null?"smoke":b.getString("mode","smoke");
@@ -3111,7 +3161,9 @@ public final class Smoke extends Instrumentation {
         longWave=preloadWave||"wave-perf".equals(mode);
         motionCheck="motion".equals(mode);transportCheck="transport".equals(mode);
         waveControls="wave-controls".equals(mode);
-        pulseCheck="pulse-audio".equals(mode);
+        pulseStream="pulse-stream".equals(mode);
+        pulseEco="pulse-eco".equals(mode);
+        pulseCheck=pulseStream||pulseEco||"pulse-audio".equals(mode);
         removeCheck="remove-downloads".equals(mode);
         smartCheck="smart-preload".equals(mode);
         screenOffCheck="screen-off".equals(mode);hardware="hardware".equals(mode);uiAudit="ui-cost".equals(mode);

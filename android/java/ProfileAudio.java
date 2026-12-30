@@ -16,21 +16,20 @@ import java.util.concurrent.ExecutorService;
  * audio output, the microphone or an HTTP URL. Decoder ownership is confined
  * to one low-priority worker. Leaving the page never waits for the worker.
  */
-final class ProfileAudio {
+final class ProfileAudio extends PulseMotion {
     private static final ExecutorService worker=Workers.pool("profile-pcm",1);
     private Session session;
     private Deck source;
     private long checked,lastRetry;
     private int retries;
     private final ProgressClock clock=new ProgressClock();
-    float bass,mid,air,flash;
 
     void stop(){
         if(session!=null){session.stop();session=null;}
         source=null;checked=0;retries=0;
     }
-    void advance(long now,float dt,SeekStrip strip,boolean enabled){
-        Deck playing=enabled?Playback.audible():null;
+    void advance(long now,float dt,SeekStrip strip){
+        Deck playing=Playback.audible();
         if(playing!=source){
             stop();
             source=playing;
@@ -59,26 +58,19 @@ final class ProfileAudio {
             levels=session.spectrum.at(pos);
             if(levels!=0)retries=0;
         }
-        bass=follow(bass,(levels>>>24)/255f,dt,.092f,.32f);
-        mid=follow(mid,((levels>>>16)&255)/255f,dt,.13f,.24f);
-        air=follow(air,((levels>>>8)&255)/255f,dt,.049f,.16f);
-        flash=follow(flash,(levels&255)/255f,dt,.032f,.30f);
-    }
-    private static float follow(float value,float target,float dt,float attack,float release){
-        float time=target>value?attack:release;
-        return value+(target-value)*(1-(float)Math.exp(-dt/time));
+        apply(levels,dt);
     }
     static final class Session implements Runnable {
         final PulseSpectrum spectrum=new PulseSpectrum();
         private final StreamCache buffer;
         private final String file;
-        private final int epoch;
+        private final int epoch,duration;
         private volatile int requested;
         private volatile boolean stopped;
         volatile boolean starved;
         volatile int idleAt=-1;
         Session(Deck source,int pos){
-            buffer=source.cache;epoch=Net.epoch;
+            buffer=source.cache;epoch=Net.epoch;duration=source.track.ms;
             // Do not reopen arbitrary cloud document providers for visuals.
             // App downloads/cache and local MediaStore music are safe.
             String link=source.local?source.url:"";
@@ -116,7 +108,16 @@ final class ProfileAudio {
                 starved=buffer!=null&&alive();
             }
         }
+        // Slow codecs sometimes take longer to seek than to play one
+        // packet. Compensate only for measured lag, using the real media
+        // timestamp for publication. Never show a future or stale sample.
+        private int catchUp(int pos,long lag){
+            if(lag<480||duration<=pos+380)return pos;
+            int lead=(int)Math.min(1180,lag*3/4);
+            return pos+Math.min(lead,duration-pos-330);
+        }
         private void analyse()throws IOException,InterruptedException{
+            int started=requested;
             MediaExtractor reader=new MediaExtractor();
             MediaCodec codec=null;
             try{
@@ -142,7 +143,7 @@ final class ProfileAudio {
                 codec.configure(input,null,null,0);
                 if(!alive())return;
                 int origin=requested;
-                if(origin>150)reader.seekTo(origin*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                if(origin>150)reader.seekTo(catchUp(origin,origin-started)*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
                 codec.start();
                 MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
                 long decoded=origin,seekAt=origin;
@@ -153,8 +154,10 @@ final class ProfileAudio {
                     // Some extractors report the previous sync point several
                     // packets before the requested time. Decode through that
                     // preroll instead of flushing back to the same point.
-                    if(at<decoded-1500||at>decoded+1450&&Math.abs(at-seekAt)>1200){
-                        reader.seekTo(at*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                    if(at<decoded-1500||at>decoded+960&&Math.abs(at-seekAt)>1200){
+                        long behind=at-decoded;
+                        int target=behind<4200?catchUp(at,behind):at;
+                        reader.seekTo(target*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
                         codec.flush();spectrum.clear();decoded=seekAt=at;end=false;empty=0;
                     }
                     if(!end){

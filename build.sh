@@ -52,7 +52,7 @@ if [[ $mode == qa || $mode == qa-arm64 ]]; then
 fi
 cp -R android/assets/. "$assets"
 python3 tools/history.py "$assets/release-notes.txt"
-if [[ "$mode" == phone ]];then sed 's/android:versionName="0.1.1"/android:versionName="0.1.1cbt3"/' "$manifest" > "$o/AndroidManifest.xml";manifest="$o/AndroidManifest.xml";fi
+if [[ "$mode" == phone ]];then sed 's/android:versionName="0.1.1"/android:versionName="0.1.1cbt4"/' "$manifest" > "$o/AndroidManifest.xml";manifest="$o/AndroidManifest.xml";fi
 "$bt/aapt2" link -I "$sdk" --manifest "$manifest" --java "$o/gen" -A "$assets" -o "$o/base.apk" "$o/res.zip"
 find "$o/classes" -name '*.class' -delete
 sources=(android/java/*.java)

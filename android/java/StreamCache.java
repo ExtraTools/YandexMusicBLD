@@ -131,7 +131,7 @@ final class StreamCache extends MediaDataSource {
             return input(c,at,length,etag);
         };
         if(dir==null){
-            data=new RangeFile(length,source);
+            data=new RangeFile(length,source,t.ms);
             return;
         }
         File pending=new File(dir,key+"-"+nextKey.incrementAndGet()+".part");
@@ -233,7 +233,7 @@ final class StreamCache extends MediaDataSource {
             @Override public int readAt(long at,byte[] buf,int off,int size)throws IOException{
                 int done=0;
                 while(done<size){
-                    int n=data.peek(at+done,buf,off+done,size-done);
+                    int n=done==0?data.follow(at,buf,off,size):data.peek(at+done,buf,off+done,size-done);
                     if(n<=0)break;
                     done+=n;
                 }

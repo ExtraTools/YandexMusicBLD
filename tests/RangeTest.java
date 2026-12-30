@@ -43,6 +43,14 @@ final class RangeTest {
                 expect(n>0&&n<=request&&n<=reference.length-pos);
                 expect(Arrays.equals(all,13,13+n,reference,pos,pos+n));
             }
+            // The AAC index stays queryable after unrelated ring pages
+            // cycle through their slots. Peeking cannot touch the network.
+            int tail=reference.length-11030;
+            reader.readAt(tail,all,0,1024);
+            for(int page=16;page<78;page++)reader.readAt(page*RangeFile.PREFIX,all,0,16);
+            int before=received.get();
+            expect(reader.peek(tail,all,0,1024)==1024);
+            expect(Arrays.equals(all,0,1024,reference,tail,tail+1024)&&before==received.get());
             reader.cancel();
             try{reader.readAt(0,all,0,20);throw new AssertionError("read after cancel");}
             catch(IOException expected){}
@@ -58,10 +66,68 @@ final class RangeTest {
         }
         System.out.println("PASS memory stream: single transfer, warm head/tail, 1500 seeks, 7 interruption boundaries, no file");
     }
+    private static void follower(byte[] data)throws Exception{
+        AtomicInteger opens=new AtomicInteger();
+        ExecutorService worker=Executors.newSingleThreadExecutor();
+        try(RangeFile file=new RangeFile(data.length,at->{
+            opens.incrementAndGet();
+            return new ByteArrayInputStream(data,(int)at,data.length-(int)at);
+        })){
+            byte[] play=new byte[128],copy=new byte[128];
+            int frontier=RangeFile.PREFIX;
+            expect(file.readAt(0,play,0,play.length)==play.length);
+            CountDownLatch began=new CountDownLatch(1);
+            Future<Integer> waiting=worker.submit(()->{
+                began.countDown();
+                return file.follow(frontier,copy,0,copy.length);
+            });
+            expect(began.await(1,TimeUnit.SECONDS));
+            // The visual reader cannot block media reads or issue one
+            // of its own. A hole outside the frontier is never awaited.
+            expect(file.follow(frontier*8L,copy,0,copy.length)==-1);
+            expect(file.readAt(frontier,play,0,play.length)==play.length);
+            expect(waiting.get(1,TimeUnit.SECONDS)==copy.length);
+            expect(opens.get()==1&&Arrays.equals(play,copy));
+            file.cancel();
+            expect(file.follow(frontier*2L,copy,0,copy.length)==-1);
+        }finally{worker.shutdownNow();}
+        System.out.println("PASS: analyser follows a pending page without taking over playback");
+    }
+    private static void lookAhead()throws Exception{
+        byte[] pcm=new byte[5*1024*1024+5031],block=new byte[RangeFile.BLOCK];
+        new Random(28).nextBytes(pcm);
+        AtomicInteger starts=new AtomicInteger();
+        RangeFile.Source source=at->{
+            starts.incrementAndGet();
+            return new ByteArrayInputStream(pcm,(int)at,pcm.length-(int)at);
+        };
+        // At ~930 kbit/s the player can be a megabyte past the point
+        // being heard. The visual reader must not open another response.
+        for(int ms:new int[]{45000,220000}){
+            try(RangeFile reader=new RangeFile(pcm.length,source,ms)){
+                int start=2621440;
+                for(int at=start;at<start+15*RangeFile.BLOCK;)
+                    at+=reader.readAt(at,block,0,block.length);
+                int before=starts.get();
+                int n=reader.peek(start,block,0,block.length);
+                if(ms==45000)expect(n==block.length&&Arrays.equals(block,0,n,pcm,start,start+n));
+                else expect(n==-1);
+                expect(starts.get()==before&&reader.peek(0,block,0,16)==-1);
+                // No unbounded growth or stale pages after several seeks.
+                for(int at=start+15*RangeFile.BLOCK;at<pcm.length;)
+                    at+=reader.readAt(at,block,0,block.length);
+                expect(reader.peek(start,block,0,block.length)==-1);
+                expect(reader.peek(pcm.length-3073,block,0,3073)==3073&&starts.get()==before);
+            }
+        }
+        System.out.println("PASS: bounded playback window at two bitrates, data reuse, no spectrum requests");
+    }
     public static void main(String[] args)throws Exception{
+        lookAhead();
         byte[] reference=new byte[RangeFile.BLOCK*11+529];
         new Random(247).nextBytes(reference);
         streaming(reference);
+        follower(reference);
         Path dir=Files.createTempDirectory("bld-cache-");
         File target=dir.resolve("full").toFile(),working=dir.resolve("temp").toFile();
         AtomicInteger opens=new AtomicInteger();

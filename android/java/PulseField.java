@@ -6,7 +6,7 @@ package app.local.yandexmusicbld;
 final class PulseField {
     static final int COUNT=11;
     private static final float[] TIP={
-        1.058f,.369f, 1.033f,.133f, .813f,-.062f, .648f,-.022f,
+        1.058f,.369f, 1.033f,.133f, .786f,-.031f, .648f,-.022f,
         .417f,.045f, .257f,.151f, -.058f,.369f, .273f,.677f,
         .482f,.925f, .761f,.892f, .978f,.827f};
     private static final float[] WIDTH={.088f,.084f,.100f,.080f,.086f,.095f,.097f,.091f,.1f,.091f,.090f};
@@ -26,17 +26,21 @@ final class PulseField {
             // Each acoustic band has its own group of nozzles. Attack
             // accents pass around the perimeter, never scaling the whole star.
             float band=i==3||i==7||i==9?bass:i==1||i==4||i==8?middle:treble;
-            float drift=sin(i*21.43f+time*1.17f);
-            float pulse=.5f+.5f*sin(i*2.65f-time*3.1f);
-            float angle=ANGLE[i]+(tail?.012f:.044f)*drift+
-                (tail?.009f:.061f)*band*sin(i*2.42f+time*1.57f);
-            float reach=tail?1.012f+.016f*drift+.04f*band:
-                .955f+.099f*sin(i*27.3f+time*1.26f)+.031f*sin(time*2.1f+3*i)
-                    +band*(.145f+.166f*pulse)+attack*pulse*.095f;
+            // Keep the roots and nearly vertical rays anchored. The long
+            // horizontal ribbon and the four diagonals carry the rhythm.
+            boolean wing=i==1||i==5||i==7||i==10;
+            float drift=sin(i*1.41f+time*.65f)*sin(time*1.17f);
+            float pulse=.5f+.5f*sin(i*2.65f-time*2.61f);
+            float angle=ANGLE[i]+(tail?.012f:wing?.038f:.016f)*drift+
+                (tail?.052f:wing?.102f:.028f)*band*sin(i*2.42f+time*1.57f);
+            float reach=tail?1.014f+.016f*drift+.098f*band:
+                wing?1f+.072f*drift+(.25f+.322f*pulse)*band+(.13f+.24f*(1-pulse))*attack
+                    -.171f*Math.min(1,time*2):
+                1f+.043f*drift+(.079f+.044f*pulse)*band+.028f*attack;
             int k=4*i;
             jets[k]=(float)Math.cos(angle);jets[k+1]=sin(angle);
             jets[k+2]=1f/(LENGTH[i]*reach);
-            jets[k+3]=WIDTH[i]*(1+.055f*sin(time*1.82f+3*i)+.105f*band+.045f*attack);
+            jets[k+3]=WIDTH[i]*(1+.014f*drift+(wing?.086f:.022f)*band+(tail?.09f:.022f)*attack);
         }
     }
     private static float sin(float v){return (float)Math.sin(v);}

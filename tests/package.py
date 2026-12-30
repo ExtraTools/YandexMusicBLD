@@ -27,17 +27,18 @@ def verify(apk, prior=None):
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='5' versionName='0.1.1cbt3'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='6' versionName='0.1.1cbt4'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.1.1cbt3 (5), BLD application ID, SDK 26/35, ARM64")
+        "0.1.1cbt4 (6), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
         prototype="name='app.local.yandexmusicbld' versionCode='1' versionName='0.1.0'" in old
         published="name='app.local.yandexmusicbld' versionCode='2' versionName='0.1.0'" in old
         preview="name='app.local.yandexmusicbld' versionCode='3' versionName='0.1.1cbt1'" in old
         second="name='app.local.yandexmusicbld' versionCode='4' versionName='0.1.1cbt2'" in old
-        check(prototype or published or preview or second,"previous APK is a compatible BLD 0.1.0 or 0.1.1 preview")
+        third="name='app.local.yandexmusicbld' versionCode='5' versionName='0.1.1cbt3'" in old
+        check(prototype or published or preview or second or third,"previous APK is a compatible BLD 0.1.0 or 0.1.1 preview")
         check(signed(prior)==original,"matches the signing certificate of the previous APK")
         def code(badging):
             return int(re.search(r"versionCode='(\d+)'",badging).group(1))

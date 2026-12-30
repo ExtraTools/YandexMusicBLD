@@ -36,10 +36,13 @@ final class RangeFile implements Closeable {
     private int filled;
 
     RangeFile(long bytes,Source source)throws IOException{
+        this(bytes,source,0);
+    }
+    RangeFile(long bytes,Source source,int durationMs)throws IOException{
         if(bytes<=0||bytes>1073741824L)throw new IOException("size");
         length=bytes;this.source=source;
         inProgress=complete=null;storage=null;ready=null;completed=null;count=0;
-        window=new Window();
+        window=new Window(durationMs);
     }
     RangeFile(File temp,File target,long bytes,Source source)throws IOException{
         this(temp,target,bytes,source,RangeFile::publish);
@@ -106,9 +109,6 @@ final class RangeFile implements Closeable {
         System.arraycopy(scratch,within,buffer,offset,n);
         return n;
     }
-    // Keep the first 64 KiB for repeated extractor probes and the most
-    // recent 192 KiB in 8 KiB pages. Fetch only pages that have been read.
-    // A skipped or paused track never starts an unbounded download.
     // A read-only second consumer for the profile spectrum. Missing data is
     // a hole, not permission to load another range. Never reposition the
     // network stream, evict a page or change the player read-ahead state.
@@ -130,20 +130,60 @@ final class RangeFile implements Closeable {
         }
         return n;
     }
+    private boolean listening;
+    // The extractor can run a fraction ahead of a newly opened player.
+    // Wait only at the contiguous frontier, never on a historical hole
+    // or an unfetched seek target. wait() releases the playback lock.
+    synchronized int follow(long at,byte[] buf,int off,int size)throws IOException{
+        int got=peek(at,buf,off,size);
+        if(got>=0||at>=length||cancelled||closed||position!=at)return got;
+        long expires=System.nanoTime()+420000000L;
+        listening=true;
+        try{
+            while(!cancelled&&!closed&&at==position){
+                long ns=expires-System.nanoTime();
+                if(ns<=0)break;
+                try{wait((ns+999999)/1000000);}
+                catch(InterruptedException e){Thread.currentThread().interrupt();return -1;}
+            }
+        }finally{listening=false;}
+        return peek(at,buf,off,size);
+    }
     private final class Window {
-        private static final int HEADER=BLOCK/PREFIX,SLOTS=24;
-        private final byte[][] pages=new byte[SLOTS][];
-        private final int[] tags=new int[SLOTS];
+        private static final int HEADER=BLOCK/PREFIX,INDEX=BLOCK/PREFIX;
+        private final int slots;
+        private final byte[][] pages;
+        private final int[] tags;
+        Window(int durationMs){
+            // MediaPlayer reads several seconds ahead of the playhead.
+            // Retain a time window instead of evicting lossless frames
+            // faster than the visible spectrum can consume them. Allocate
+            // each page on demand, never prefetch for an animation.
+            long bytes=durationMs>0?length*9000L/durationMs:0;
+            slots=(int)Math.max(48,Math.min(240,(bytes+PREFIX-1)/PREFIX+INDEX));
+            pages=new byte[slots+2*INDEX][];
+            tags=new int[pages.length];
+        }
+        // The player can seek to an MP4's moov atom before it reads any
+        // samples. Do not lose that small trailing index to an unrelated
+        // audio page after a seek. Pin only pages fetched by the player.
+        private final int tail=Math.max(HEADER+INDEX,(int)((length+PREFIX-1)/PREFIX)-INDEX);
+        private int slot(int page){
+            if(page<HEADER+INDEX)return slots+page-HEADER;
+            if(page>=tail)return slots+INDEX+(page-tail);
+            return page%slots;
+        }
         private int headerMask;
         int peek(int at,byte[] buffer,int offset,int size){
             int copied=0;
             while(copied<size){
-                int pos=at+copied,page=pos/PREFIX,within=pos%PREFIX,slot=page%SLOTS;
+                int pos=at+copied,page=pos/PREFIX,within=pos%PREFIX;
                 int take=Math.min(size-copied,PREFIX-within);
                 if(page<HEADER){
                     if((headerMask&(1<<page))==0)break;
                     System.arraycopy(scratch,pos,buffer,offset+copied,take);
                 }else{
+                    int slot=slot(page);
                     if(tags[slot]!=page)break;
                     System.arraycopy(pages[slot],within,buffer,offset+copied,take);
                 }
@@ -172,7 +212,7 @@ final class RangeFile implements Closeable {
                     }
                     System.arraycopy(scratch,pos,buffer,offset+copied,take);
                 }else{
-                    int slot=page%SLOTS;
+                    int slot=slot(page);
                     if(tags[slot]!=page){
                         if(pages[slot]==null)pages[slot]=new byte[PREFIX];
                         // A failed partial transfer invalidates the old page.
@@ -208,6 +248,7 @@ final class RangeFile implements Closeable {
                     if(cancelled)throw new InterruptedIOException();
                     have+=n;position+=n;
                 }
+                if(listening)notifyAll();
                 break;
             }catch(IOException error){
                 stopStream();position=-1;
@@ -243,7 +284,7 @@ final class RangeFile implements Closeable {
     boolean published(){return published;}
     @Override public synchronized void close()throws IOException{
         if(closed)return;
-        closed=true;stopStream();
+        closed=true;if(listening)notifyAll();stopStream();
         if(storage==null)return;
         try{storage.close();}finally{if(!published)inProgress.delete();}
     }
