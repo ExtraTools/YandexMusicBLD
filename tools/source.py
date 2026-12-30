@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "YandexMusicBLD-0.1.0"
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
+    "docs/brand/cover.webp", "docs/brand/android.webp", "docs/brand/stable.webp", "docs/brand/player.webp", "docs/brand/blood.webp",
     "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png", "docs/screens/blood.png",
     "android/AndroidManifest.xml", "android/bridge.c", "android/res/drawable/alpha.webp",
     "android/assets/Manrope.ttf", "android/assets/update-wave.png", "android/assets/update-digits.png", "android/assets/wave.agsl", "tools/paths.json", "tests/clang",
