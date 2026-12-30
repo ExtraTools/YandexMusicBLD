@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.local.yandexmusicbld" android:versionName="0.1.0" android:versionCode="2">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.local.yandexmusicbld" android:versionName="0.1.1" android:versionCode="14">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
@@ -13,7 +13,7 @@
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
  <queries><package android:name="ru.yandex.music"/></queries>
- <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="YandexMusicBLD" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher" android:theme="@style/BloodBoot" android:extractNativeLibs="false">
+ <application android:name=".BldApp" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="YandexMusicBLD" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher" android:theme="@style/RsBoot" android:extractNativeLibs="false">
   <activity android:name=".Main" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
    <intent-filter>

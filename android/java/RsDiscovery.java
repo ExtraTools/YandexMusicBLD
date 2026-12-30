@@ -1,6 +1,7 @@
 package app.local.yandexmusicbld;
 
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.view.*;
@@ -36,25 +37,39 @@ final class RsDiscovery {
         }
     }
     private void pair(){
-        LinearLayout row=m.add(slot,m.row(),F,84);m.inset(row,16,0);
+        // A 320 dp phone leaves just 144 dp per shortcut. Give the
+        // title enough room for both "История" and a two-line "Мне нравится".
+        boolean narrow=m.contentWidth()<380;
+        boolean stack=m.contentWidth()<m.lineBox(310);
+        int cover=narrow?44:56,step=narrow?6:8,indent=cover+step+(narrow?9:12);
+        LinearLayout row=m.add(slot,stack?m.col():m.row(),F,W);m.inset(row,16,0);
         for(int i=0;i<Math.min(2,g.items.size());i++){
             Browse.Entry e=g.items.get(i);
-            FrameLayout box=m.add(row,new FrameLayout(m),0,F,1);
-            m.layer(box,new View(m),56,56,0,8,10).setBackground(rounded(PANEL,dp(6)));
-            if(Artwork.visible()){
-                CoverView image=m.layer(box,new CoverView(m),56,56,0,0,16);
+            FrameLayout box=m.add(row,new FrameLayout(m),stack?F:0,W,stack?0:1);
+            box.setMinimumHeight(dp(84));
+            int y=(84-cover)/2;
+            m.layer(box,new View(m),cover,cover,0,step,y-3).setBackground(rounded(PANEL,dp(6)));
+            if(Artwork.visible()&&!e.cover.isEmpty()){
+                CoverView image=m.layer(box,new CoverView(m),cover,cover,0,0,y+3);
                 bind(image,e.cover,112,6,PANEL);
-                if(e.cover.isEmpty())m.layer(box,new Art(m,e.id.equals("likes")?"like":"history",PAPER,22),56,56,0,0,16);
+            }else{
+                Art icon=m.layer(box,new Art(m,e.id.equals("likes")?"like":"history",PAPER,22),cover,cover,0,0,y+3);
+                icon.setBackground(rounded(RAISED,dp(6)));
             }
-            TextView title=m.layer(box,m.one(e.title,17,500,PAPER),F,23,0,80,18);
-            TextView note=m.layer(box,m.txt(e.sub,14,400,DIM),F,36,0,80,42);
-            for(TextView v:new TextView[]{title,note}){
-                v.setPadding(0,0,dp(4),0);v.setGravity(Gravity.TOP);v.setLetterSpacing(0);
+            LinearLayout words=m.layer(box,m.col(),F,W,Gravity.CENTER_VERTICAL,indent,0);
+            words.setPadding(0,dp(3),dp(4),dp(3));
+            boolean split=e.title.trim().contains(" ");
+            TextView title=m.add(words,m.txt(e.title,17,600,PAPER),F,m.lineBox(split?40:23));
+            title.setMaxLines(split?2:1);title.setEllipsize(TextUtils.TruncateAt.END);
+            title.setLetterSpacing(0);
+            title.setAutoSizeTextTypeUniformWithConfiguration(13,m.lineBox(17),1,android.util.TypedValue.COMPLEX_UNIT_DIP);
+            if(!e.sub.isEmpty()){
+                TextView note=m.add(words,m.txt(e.sub,narrow?13:14,400,DIM),F,W);
+                note.setMaxLines(2);note.setLetterSpacing(0);note.setEllipsize(TextUtils.TruncateAt.END);
             }
-            note.setMaxLines(2);note.setEllipsize(TextUtils.TruncateAt.END);
             m.hit(box,e.id,e.title+(e.sub.isEmpty()?"":". "+e.sub));
         }
-        if(g.items.size()==1)m.add(row,new View(m),0,1,1);
+        if(!stack&&g.items.size()==1)m.add(row,new View(m),0,1,1);
     }
     private HorizontalScrollView bar(LinearLayout parent,int height){
         HorizontalScrollView scroller=m.add(parent,new HorizontalScrollView(m),F,height);
@@ -84,17 +99,19 @@ final class RsDiscovery {
             if(!bar.isAttachedToWindow())return;
             g.offset=x;refresh.run();
         });
+        Runnable restore=()->{bar.scrollTo(g.offset,0);refresh.run();};
         bar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
-            @Override public void onViewAttachedToWindow(View v){v.post(()->{bar.scrollTo(g.offset,0);refresh.run();});}
+            @Override public void onViewAttachedToWindow(View v){Gestures.firstLayout(v,restore);}
             @Override public void onViewDetachedFromWindow(View v){}
         });
-        if(bar.isAttachedToWindow())bar.post(()->{bar.scrollTo(g.offset,0);refresh.run();});
+        if(bar.isAttachedToWindow())Gestures.firstLayout(bar,restore);
     }
     private void paintTabs(){
         for(int i=0;i<chips.size();i++){
             TextView chip=chips.get(i);boolean active=g.pane==i;
+            if(chip.getBackground()!=null&&chip.isSelected()==active)continue;
             chip.setSelected(active);chip.setTextColor(active?PAPER:DIM);
-            chip.setBackground(rounded(active?PANEL:Color.TRANSPARENT,dp(20)));
+            backdrop(chip,rounded(active?PANEL:Color.TRANSPARENT,dp(20)),true);
         }
     }
     private void vibeTabs(){
@@ -102,6 +119,7 @@ final class RsDiscovery {
         LinearLayout tabs=lane(top,16,12,16,4);
         if(!g.title.isEmpty()){
             TextView label=m.add(tabs,m.one(g.title,24,800,PAPER),W,F);
+            label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,Math.min(label.getTextSize(),dp(30)));
             label.setLetterSpacing(0);m.spacer(tabs,8);
             if(android.os.Build.VERSION.SDK_INT>=28)label.setAccessibilityHeading(true);
         }
@@ -114,15 +132,17 @@ final class RsDiscovery {
             chip.setLetterSpacing(0);m.inset(chip,16,0);m.hit(chip,"",name);
             chip.setOnClickListener(v->{
                 if(!v.isAttachedToWindow()||index==g.pane)return;
+                int direction=index>g.pane?1:-1;
                 page.removeAllViews();g.select(index);paintTabs();
                 new RsDiscovery(m,g,page).vibes();
+                RsMotion.reveal(page,dp(12)*direction,0);
                 if(v.getRight()>top.getScrollX()+top.getWidth()-dp(16))
                     top.smoothScrollTo(v.getRight()-top.getWidth()+dp(16),0);
                 else if(v.getLeft()<top.getScrollX()+dp(16))top.smoothScrollTo(v.getLeft()-dp(16),0);
             });
         }
         top.setOnScrollChangeListener((v,x,y,oldX,oldY)->g.chipOffset=x);
-        top.post(()->top.scrollTo(g.chipOffset,0));paintTabs();
+        Gestures.firstLayout(top,()->top.scrollTo(g.chipOffset,0));paintTabs();
         new RsDiscovery(m,g,page).vibes();
     }
     private void vibes(){
@@ -139,17 +159,26 @@ final class RsDiscovery {
             pictures.add(()->{
                 if(Artwork.visible()&&!e.cover.isEmpty())bind(image,e.cover,400,16,style.bg);
             });
+            // The suggested text colour is for the flat fill. Actual artwork
+            // can be white at the centre, or black even on a pale card.
+            boolean dark=Color.luminance(style.fg)<.18f;
+            int ink=dark?0xff0a090e:WHITE;
+            int edge=dark?0x2dffffff:0x23000000,centre=dark?0xbbffffff:0xad000000;
             LinearLayout words=m.layer(box,m.col(),F,F,0,0,0);words.setGravity(Gravity.CENTER);m.inset(words,16,0);
+            GradientDrawable veil=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{edge,centre,centre,centre,edge});
+            veil.setCornerRadius(dp(16));words.setBackground(veil);
             if(!e.sub.isEmpty()){
-                TextView caption=m.add(words,m.one(e.sub,15,400,(style.fg&0xffffff)|0xcc000000),F,W);
+                TextView caption=m.add(words,m.one(e.sub,15,500,(ink&0xffffff)|0xec000000),F,24);
+                caption.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
                 caption.setGravity(Gravity.CENTER);caption.setLetterSpacing(0);
             }
-            LinearLayout title=m.add(words,m.row(),F,W);title.setGravity(Gravity.CENTER);
-            m.add(title,new Art(m,"play",style.fg,16),16,16);m.spacer(title,6);
-            TextView label=m.add(title,m.one(e.title,20,700,style.fg),W,W);label.setLetterSpacing(0);
+            LinearLayout title=m.add(words,m.row(),F,e.sub.isEmpty()?48:32);title.setGravity(Gravity.CENTER);
+            m.add(title,new Art(m,"play",ink,16),16,16);m.spacer(title,6);
+            TextView label=m.add(title,m.one(e.title,20,700,ink),W,F);label.setLetterSpacing(0);
             label.setMaxWidth(dp(width-54));
             box.setTag(e);m.hit(box,"",e.sub.isEmpty()?e.title:e.sub+" · "+e.title);
-            box.setOnClickListener(v->m.wave(e.id));
+            box.setOnClickListener(v->m.wave(e.id,e.title));
         }
         watch(strip,width+8);
     }
@@ -212,9 +241,14 @@ final class RsDiscovery {
             FrameLayout box=m.add(row,new FrameLayout(m),w,F);
             CoverView portrait=m.layer(box,new CoverView(m),d,d,0,8,0);
             portrait.setBackground(rounded(Artwork.visible()?PANEL:Color.TRANSPARENT,dp(d)));portrait.setClipToOutline(true);
+            GradientDrawable shadow=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0,0,0x88000000,0xd9000000,0xd9000000});
+            shadow.setCornerRadius(dp(d));portrait.setForeground(shadow);
             TextView artist=m.layer(box,m.one(e.sub,30,900,WHITE),d,40,0,8,d-136);
             Typeface face=RsResources.type(900,true);if(face!=null)artist.setTypeface(face);
-            artist.setLetterSpacing(0);artist.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+            artist.setLetterSpacing(0);artist.setGravity(Gravity.CENTER);
+            m.inset(artist,12,0);
+            artist.setAutoSizeTextTypeUniformWithConfiguration(16,30,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
             FrameLayout card=m.layer(box,new FrameLayout(m),w,102,0,0,d-80);
             card.setBackground(rounded(style.bg,dp(14)));
             CoverView image=m.layer(card,new CoverView(m),82,82,0,12,10);
@@ -224,9 +258,10 @@ final class RsDiscovery {
                 bind(portrait,style.portrait,400,d,PANEL);
                 bind(image,e.cover,200,6,PANEL);
             });
-            TextView name=m.layer(card,m.one(e.title,17,700,WHITE),w-170,24,0,108,28);
+            int ink=Color.luminance(style.bg)>.18f?Color.BLACK:WHITE;
+            TextView name=m.layer(card,m.one(e.title,17,700,ink),w-170,24,0,108,28);
             String date=releaseDay(style.date),hint=style.format+(date.isEmpty()?"":" • "+date);
-            TextView caption=m.layer(card,m.one(hint,15,400,0x99ffffff),w-170,22,0,108,52);
+            TextView caption=m.layer(card,m.one(hint,15,400,ink&0xefffffff),w-170,22,0,108,52);
             for(TextView v:new TextView[]{name,caption}){v.setLetterSpacing(0);v.setGravity(Gravity.TOP);}
             Art action=m.layer(card,new Art(m,"play",0xff17171b,22),40,40,0,w-56,31);
             action.setBackground(rounded(0xd9ffffff,dp(20)));

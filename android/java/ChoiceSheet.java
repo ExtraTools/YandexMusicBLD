@@ -73,7 +73,8 @@ final class ChoiceSheet {
             close.setTextSize(21);close.setBackground(rounded(INK,dp(22)));close.setTextColor(PAPER);
             close.setContentDescription("Закрыть без изменений");close.setOnClickListener(v->dialog.dismiss());
             host.spacer(shell,9);
-            scroll=host.add(shell,new ScrollView(host),F,W,1);scroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_INSET);
+            scroll=host.add(shell,new ScrollView(host),F,W,1);scroll.setVerticalScrollBarEnabled(false);
+            scroll.setForeground(new ScrollShade(scroll,PANEL,true));
             list=host.col();scroll.addView(list,new ScrollView.LayoutParams(F,W));
         }
         boolean current(){
@@ -91,9 +92,22 @@ final class ChoiceSheet {
             int width=dp(Math.min(430,Math.max(230,host.viewport(false)-24)));
             shell.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(dp(height),View.MeasureSpec.AT_MOST));
-            RsPanel.motion(dialog.getWindow());dialog.show();w.setLayout(width,Math.min(dp(height),shell.getMeasuredHeight()));
+            RsPanel.motion(w);w.setLayout(width,Math.min(dp(height),shell.getMeasuredHeight()));dialog.show();
             View mark=selected;
-            if(mark!=null)scroll.post(()->scroll.scrollTo(0,Math.max(0,mark.getTop()-(scroll.getHeight()-mark.getHeight())/2)));
+            if(mark!=null)scroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+                @Override public void onLayoutChange(View view,int l,int t,int r,int b,int ol,int ot,int or,int ob){
+                    if(b<=t||mark.getHeight()==0)return;
+                    view.removeOnLayoutChangeListener(this);
+                    if(mark.getBottom()<=scroll.getHeight())return;
+                    int target=mark.getTop()-(scroll.getHeight()-mark.getHeight())/2;
+                    // Align the leading edge to a complete row. A partially
+                    // visible row looks clipped under the fixed title.
+                    for(int i=0;i<list.getChildCount();i++){
+                        View row=list.getChildAt(i);
+                        if(row.getTop()>=target){scroll.scrollTo(0,row.getTop());return;}
+                    }
+                }
+            });
         }
     }
 }

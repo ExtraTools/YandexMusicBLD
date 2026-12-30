@@ -12,8 +12,29 @@ final class HeadersTest {
             if(!head.codec.equals(parts[1])||head.hz!=Integer.parseInt(parts[2]))throw new AssertionError(row+" / "+head.codec+" "+head.hz);
             if(head.channels!=0&&head.channels!=2)throw new AssertionError("channels "+row);
             if(head.codec.equals("FLAC")&&head.bits!=16)throw new AssertionError("depth "+row+" / "+head.bits);
+            try(RandomAccessFile source=new RandomAccessFile(file,"r")){
+                byte[] prefix=new byte[(int)Math.min(4096,source.length())];source.readFully(prefix);
+                int[] extra={0};
+                AudioHeader streaming=AudioHeader.probe(prefix,source.length(),at->{
+                    if(++extra[0]>1||at<0||at>=source.length())throw new AssertionError("range "+row);
+                    byte[] suffix=new byte[(int)Math.min(8192,source.length()-at)];
+                    source.seek(at);source.readFully(suffix);return suffix;
+                });
+                if(!head.codec.equals(streaming.codec)||head.hz!=streaming.hz||head.bits!=streaming.bits||
+                        head.channels!=streaming.channels)throw new AssertionError("stream "+row+" "+streaming.codec+" "+streaming.hz);
+            }
             System.out.println("PASS "+file.getName()+" "+head.describe("")+" "+head.channels+"ch "+head.bits+"bit");
         }
+        byte[] tag=new byte[4096];
+        tag[0]='I';tag[1]='D';tag[2]='3';tag[8]=100;
+        AudioHeader afterTag=AudioHeader.probe(tag,25000,at->{
+            if(at!=12810)throw new AssertionError("wrong ID3 jump");
+            return new byte[]{(byte)0xff,(byte)0xfb,(byte)0x90,0,0,0,0,0,0,0,0,0};
+        });
+        if(afterTag.hz!=44100||afterTag.channels!=2)throw new AssertionError("ID3 frame");
+        AudioHeader shortTag=AudioHeader.probe(tag,8200,at->{throw new AssertionError("past EOF");});
+        if(shortTag.hz!=0)throw new AssertionError("invented rate");
+        System.out.println("PASS direct streams, MP4 index and long ID3");
         byte[] b=new byte[512];Random random=new Random(172);
         for(int i=0;i<5000;i++){
             random.nextBytes(b);int count=random.nextInt(b.length+1);

@@ -12,7 +12,7 @@ import static app.local.yandexmusicbld.Core.*;
 /** Android's media library is shared between apps, so mirroring is opt-in.
  * Only new rows created by this operation can ever be rolled back. */
 final class PublicAudio {
-    static final ExecutorService copies=Executors.newSingleThreadExecutor();
+    static final ExecutorService copies=Workers.pool("export",1);
     static String name(Track t,AudioHeader header){
         String base=call("saveName","track",t.title,"artist",t.artist).replaceAll("[\\p{Cntrl}\\p{Cf}]","").trim();
         if(base.isEmpty()||base.startsWith("."))base="Трек";

@@ -1,57 +1,49 @@
 <p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2"><img src="docs/brand/cover.webp" width="100%" alt="YandexMusicBLD · Alpha 0.1.0 для Android. Открыть релиз"></a>
+  <img src="docs/header.svg" width="100%" alt="YandexMusicBLD 0.1.1 · Alpha">
 </p>
 
 <p align="center">
-  <strong>Яндекс Музыка для Android</strong><br>
-  Моя волна и треки с телефона.
+  <b>Тестовая версия Яндекс Музыки RS для Android на языке Blood</b><br>
+  Отдельное приложение. Стабильная RS останется на телефоне.
 </p>
 
 <p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.0-build2/YandexMusicBLD-0.1.0-arm64-v8a.apk"><img src="docs/brand/android.webp" width="100%" alt="Скачать APK YandexMusicBLD 0.1.0 для Android 8 и новее, ARM64"></a>
+  <a href="https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.1.1-arm64-v8a.apk"><img src="docs/download-android.svg" width="49%" alt="Скачать BLD для Android 8 и новее, ARM64"></a>
+  <a href="https://github.com/ExtraTools/YandexMusicRS"><img src="docs/stable.svg" width="49%" alt="Стабильная версия YandexMusicRS"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2">Релиз 0.1.0</a> ·
-  <a href="docs/ANDROID.md">Установка</a> ·
-  <a href="docs/RESULTS.md">Проверки</a>
+  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14">Выпуск 0.1.1</a> ·
+  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10p1-build13">Бета 0.1.1cbt10p1</a> ·
+  <a href="CHANGELOG.md">История версий</a> ·
+  <a href="docs/RESULTS.md">Что проверено</a>
 </p>
 
 <details>
-<summary><strong>Уже стоит 0.1.0? Обнови вручную</strong></summary>
-
-[Скачай исправленный APK](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.0-build2/YandexMusicBLD-0.1.0-arm64-v8a.apk) и установи поверх BLD. Удалять приложение не нужно. Номер сборки не изменился, поэтому проверка может показать «Всё актуально».
-
+<summary>Экраны приложения · Android, тестовые данные</summary>
+<p align="center">
+  <img src="docs/screens/home.png" width="31%" alt="Моя волна">
+  <img src="docs/screens/player.png" width="31%" alt="Плеер">
+  <img src="docs/screens/signal.png" width="31%" alt="Качество текущего трека">
+</p>
 </details>
 
-<p align="center">
-  <a href="docs/screens/home.png"><img src="docs/brand/home.webp" width="100%" alt="Моя волна · Подборки по настроению. Открыть экран целиком"></a>
-</p>
+**Как обновиться с 0.1.0 или любой CBT**<br>
+[Скачай APK 0.1.1 для Android 8+ и ARM64](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.1.1-arm64-v8a.apk). Открой файл через «Загрузки» Android и нажми «Обновить». Даже с CBT7 можно сразу перейти на сборку 14. Удалять приложение и устанавливать промежуточные версии не нужно.
 
-<p align="center">
-  <a href="docs/screens/player.png"><img src="docs/brand/player.webp" width="100%" alt="Плеер · Жесты и очередь. Открыть экран целиком"></a>
-</p>
+**С чего начать**<br>
+Войди через Яндекс или добавь музыку с телефона. Для каталога нужны доступ к сервису в твоём регионе и подходящая подписка. Настройки, вход и загрузки из RS остаются в RS.
 
-<p align="center">
-  <a href="docs/screens/signal.png"><img src="docs/brand/signal.webp" width="100%" alt="Качество звука · От MP3 до FLAC. Открыть экран целиком"></a>
-</p>
+**Что попробовать**<br>
+Запусти «Мою волну», скачай трек из «Мне нравится» и проверь его без сети. В профиле можно настроить звук и выбрать оформление.
 
-## С чего начать
+**Как сообщить об ошибке**<br>
+Открой **Журнал событий** в профиле. На экране видно до 100 событий. Кнопка **Сохранить TXT** выгружает весь журнал, который остался на телефоне. Перед отправкой проверь, что попало в файл. В публичном [сообщении об ошибке](https://github.com/ExtraTools/YandexMusicBLD/issues) укажи версию Android, время сбоя по Москве и шаги для повтора.
 
-**Свои треки.** Открой «Коллекция» → «На устройстве» → «Добавить музыку». Выбери песни или папку с телефона.
-
-**Каталог Яндекса.** В профиле нажми «Войти через Яндекс» и введи код на [ya.ru/device](https://ya.ru/device). Для каталога нужны подходящая подписка и доступ к сервису в твоём регионе.
-
-**Качество звука.** Нажми на подпись над обложкой. Посмотри формат текущего трека и выбери качество для следующих. Чтобы слушать без сети, заранее скачай треки из «Мне нравится».
-
-## Поддержка
-
-[Сообщить об ошибке](https://github.com/ExtraTools/YandexMusicBLD/issues/new) · [Журнал событий](docs/LOGS.md)
-
-Укажи версию Android, время сбоя и шаги для повтора. Журнал можно сохранить в разделе «Профиль» → «Настройки» → «Журнал событий». Перед отправкой убери из него личные данные.
+В сборках с [настроенным сервером](server/README.md) можно нажать **Отправить журнал**. Проверь адрес получателя и подтверди передачу. Сохрани номер отчёта, чтобы разработчик нашёл его. Автоотправки нет.
 
 ---
 
-[История изменений](CHANGELOG.md) · [Сборка](docs/BUILD.md) · [Тесты](docs/QA.md) · [Авторы](docs/CREDITS.md) · [GPL-3.0](LICENSE)
+[Установка](docs/ANDROID.md) · [Журнал](docs/LOGS.md) · [Сборка](docs/BUILD.md) · [Проверки](docs/QA.md) · [Авторы](docs/CREDITS.md) · [GPL-3.0](LICENSE)
 
-YandexMusicBLD — независимый клиент с ядром на языке Blood. Проект не связан с Яндексом.
+Неофициальный клиент. Проект не связан с Яндексом.

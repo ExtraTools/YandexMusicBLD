@@ -1,23 +1,53 @@
 namespace bld
 
-// Heights, art positions and the round action strip are shared by all
-// standard themes. Blood keeps its own compact library layout.
+// Heights, art positions and the action strip are shared by all themes.
+// In a short landscape window the top inset and mini-player must both
+// fit. Use the horizontal space before shrinking the artwork or buttons.
 fn entityLayout(s:Map<str,str>) -> str {
     let width=capDp(n(s,"width"),220,8192)
     let room=capDp(n(s,"height"),210,8192)
     let image=yes(s,"image")
     let kind=val(s,"kind")
+    let available=n(s,"viewport")
+    if width>=456 && width>room && available>0 && available<=454 {
+        let inset=std.num.min(n(s,"inset"),128u64)
+        let overlay=kind=="album" || kind=="artist"
+        let top=if overlay { 56+inset } else { 6u64 }
+        let block=capDp(lowered(available,inset+68),156,212)
+        let height=top+block
+        let band=std.num.min(width-32,680u64)
+        let start=(width-band)/2
+        let side=if image && kind!="artist" { std.num.min(block-12,width/4) } else { 0u64 }
+        let gap=if kind=="album" { 8u64 } else { 4u64 }
+        let offset=if side>0 { side+16 } else { 0u64 }
+        let column=band-offset
+        let count=if kind=="album" { 3u64 } else { 4u64 }
+        let cell=std.num.min((column-(count-1)*gap)/count,96u64)
+        let lead=start+offset
+        let y=top+(block-150)/2
+        let geo="$height\t$side\t$top\t$cell\t$gap\t$start\t$lead\t$column\t$y"
+        if kind=="artist" {
+            return "$geo\nfavorite\tlike\tВ коллекцию\ntrailer\ttrailer\tТрейлер\nlisten\tplay\tСлушать\nhide\tdislike\tНе нравится"
+        }
+        let actions="download\tdownload\tСкачать\nfavorite\tlike\tВ коллекцию\nlisten\tplay\tСлушать"
+        if kind=="album" { return "$geo\n$actions" }
+        return "$geo\n$actions\nshare\tshare\tПоделиться"
+    }
     if kind=="artist" {
         let h=if image { capDp(std.num.min(width*139/100,room*72/100),288,580) } else { 288 }
         let cell=std.num.min((width-16)/4,96)
         return "$h\t0\t0\t$cell\t4\nfavorite\tlike\tВ коллекцию\ntrailer\ttrailer\tТрейлер\nlisten\tplay\tСлушать\nhide\tdislike\tНе нравится"
     }
     if kind=="album" {
-        let size=if image { std.num.min(238,width-32) } else { 0 }
-        let height=if image { 294+size } else { 284 }
+        let viewport=n(s,"viewport")
+        let top=if viewport>0 { 62+std.num.min(n(s,"inset"),128u64) } else { 96u64 }
+        let reserve=if yes(s,"single") { 182u64 } else { 88u64 }
+        let cap=if viewport>0 { capDp(lowered(viewport,top+198+reserve),138,238) } else { 238u64 }
+        let size=if image { std.num.min(cap,width-32) } else { 0 }
+        let height=if image { top+198+size } else { top+188 }
         let cell=std.num.min(width/3,96)
         let gap=std.num.min(16,lowered(width,288)/3)
-        return "$height\t$size\t96\t$cell\t$gap\ndownload\tdownload\tСкачать\nfavorite\tlike\tВ коллекцию\nlisten\tplay\tСлушать"
+        return "$height\t$size\t$top\t$cell\t$gap\ndownload\tdownload\tСкачать\nfavorite\tlike\tВ коллекцию\nlisten\tplay\tСлушать"
     }
     let size=if image { std.num.min(240,width-32) } else { 0 }
     let height=if image { 196+size } else { 188 }
@@ -26,8 +56,17 @@ fn entityLayout(s:Map<str,str>) -> str {
     "$height\t$size\t8\t$cell\t8\ndownload\tdownload\tСкачать\n$heart\nlisten\tplay\tСлушать\nshare\tshare\tПоделиться"
 }
 
+test "short landscape places the record beside its controls and above playback" {
+    let q="op\tentityLayout\nimage\t1\nwidth\t632\nheight\t340\ninset\t24\nviewport\t256\n"
+    assert dispatch("${q}kind\talbum\n").starts_with("244\t152\t80\t96\t8\t16\t184\t432\t87\n")
+    assert dispatch("${q}kind\tplaylist\n").starts_with("170\t152\t6\t96\t4\t16\t184\t432\t13\n")
+    assert dispatch("${q}kind\tartist\n").starts_with("244\t0\t80\t96\t4\t16\t16\t600\t87\n")
+    assert dispatch("op\tentityLayout\nkind\talbum\nwidth\t456\nheight\t340\nviewport\t209\n").starts_with("212\t0\t56\t96\t8\t16\t16\t424\t59\n")
+}
+
 test "entity artwork and control sizes stay within the page" {
     let q="op\tentityLayout\nimage\t1\n"
+    assert dispatch("${q}kind\talbum\nwidth\t384\nviewport\t636\ninset\t24\nsingle\t1").starts_with("454\t170\t86\t")
     assert dispatch("${q}kind\talbum\nwidth\t390\nheight\t708").starts_with("532\t238\t96\t96\t16\n")
     assert dispatch("${q}kind\talbum\nwidth\t246\nheight\t500").starts_with("508\t214\t96\t82\t0\n")
     assert dispatch("${q}kind\tartist\nwidth\t390\nheight\t700").starts_with("504\t0\t0\t93\t4\n")

@@ -23,9 +23,12 @@ final class Gestures {
         peakX=Math.max(peakX,Math.abs(e.getRawX()-x));
         peakY=Math.max(peakY,Math.abs(e.getRawY()-y));
     }
-    float drop(MotionEvent e){
+    boolean multiple(){return multi;}
+    float drop(MotionEvent e,boolean captured){
         float d=e.getRawY()-y;
-        return !multi&&d>slop&&d>peakX?d:0;
+        // Slop and the axis test choose a gesture only once. Turning a
+        // corner during the drag must not snap the entire player to zero.
+        return !multi&&(captured||d>slop&&d>peakX)?Math.max(0,d):0;
     }
     String end(MotionEvent e,String area){
         if(state==GestureState.NONE)return "ignore";
@@ -57,19 +60,57 @@ final class Gestures {
             return false;
         });
     }
+    // The child's measured bounds exist after onLayout and before drawing.
+    // A posted scroll briefly shows the first chip or cover, even on a cache hit.
+    static void firstLayout(View view,Runnable apply){
+        if(view.isLaidOut()&&!view.isLayoutRequested()&&view.getWidth()>0){apply.run();return;}
+        view.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+            @Override public void onLayoutChange(View target,int l,int t,int r,int b,int ol,int ot,int or,int ob){
+                if(r<=l||b<=t)return;
+                target.removeOnLayoutChangeListener(this);
+                apply.run();
+            }
+        });
+    }
     // Do not tear down the Android list while it is consuming a gesture.
     // Once idle, a single deferred refresh covers every missed player event.
     static final class PageScroll extends ScrollView {
         private boolean pressed,moving;
-        private Runnable pending;
+        private Runnable pending,section;
+        private final Runnable deliver=()->{
+            // A second touch or a newer response may have arrived in the
+            // gap between the idle timeout and this display frame.
+            if(pressed||moving)return;
+            if(section!=null){Runnable job=section;section=null;job.run();}
+            if(pending!=null){Runnable job=pending;pending=null;job.run();}
+        };
         private final Runnable idle=()->{
             moving=false;
-            if(!pressed&&pending!=null){Runnable job=pending;pending=null;postOnAnimation(job);}
+            if(!pressed&&(section!=null||pending!=null))postOnAnimation(deliver);
         };
         PageScroll(Context context){super(context);}
+        // Restore before the first draw. Posting scrollTo after layout briefly
+        // exposes the top of settings and the header gradient on every update.
+        private int restoreY=-1;
+        void restore(int y){restoreY=y;}
+        @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
+            super.onLayout(changed,left,top,right,bottom);
+            if(restoreY>=0){
+                int y=restoreY;
+                scrollTo(0,y);
+                restoreY=-1;
+            }
+        }
         boolean defer(Runnable action){
             if(!moving&&!pressed)return false;
             pending=action;return true;
+        }
+        // A late section may change the hit positions of every row after it.
+        // Keep this separate from a pending playback refresh.
+        void sectionWhenIdle(Runnable action){
+            section=null;
+            if(pressed||moving)section=action;
+            else action.run();
         }
         @Override public boolean dispatchTouchEvent(MotionEvent e){
             int a=e.getActionMasked();
@@ -81,13 +122,22 @@ final class Gestures {
         }
         @Override protected void onScrollChanged(int x,int y,int oldX,int oldY){
             super.onScrollChanged(x,y,oldX,oldY);
-            if(y!=oldY){moving=true;removeCallbacks(idle);postDelayed(idle,110);}
+            if(y!=oldY&&restoreY<0){moving=true;removeCallbacks(idle);postDelayed(idle,110);}
         }
-        @Override protected void onDetachedFromWindow(){pending=null;removeCallbacks(idle);super.onDetachedFromWindow();}
+        @Override protected void onDetachedFromWindow(){
+            pending=section=null;removeCallbacks(idle);removeCallbacks(deliver);super.onDetachedFromWindow();
+        }
     }
     static final class Songs extends ListView {
         private boolean moving,busy,pressed,braking;
         private Runnable pending;
+        void freezeRows(){
+            // A fading page stays attached. Stop AbsListView's own posted
+            // fling before its adapter can see the next page's track list.
+            pending=null;
+            if(busy||moving)smoothScrollBy(0,0);
+            cancelPendingInputEvents();
+        }
         boolean defer(Runnable action){
             if(!pressed&&!busy)return false;
             pending=action;return true;
@@ -144,17 +194,5 @@ final class Gestures {
         private boolean canContinueFling(MotionEvent e){
             return !touch.multi&&touch.peakY>touch.slop;
         }
-    }
-    static void animate(View area,String from,String to,boolean back){
-        String[] parts=call("motion","blood",1,"from",from,"to",to,"systemAnimation",android.animation.ValueAnimator.areAnimatorsEnabled()?1:0,
-            "transitions",get("transitions"),"eco",get("eco"),"return",back?1:0).split("\t");
-        if(parts.length!=3)return;
-        float offset=dp(Integer.parseInt(parts[2]));
-        boolean up=parts[0].equals("rise"),down=parts[0].equals("return");
-        if(up||down)area.setTranslationY(down?-offset:offset);
-        else area.setTranslationX(parts[0].equals("back")?-offset:offset);
-        area.setAlpha(.65f);
-        area.animate().translationX(0).translationY(0).alpha(1)
-            .setDuration(Integer.parseInt(parts[1])).setInterpolator(new android.view.animation.PathInterpolator(.22f,.72f,.24f,1)).start();
     }
 }

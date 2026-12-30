@@ -14,8 +14,9 @@ final class Startup {
     static boolean ready;
     private static long started;
     private final IndexedLibrary songs=new IndexedLibrary();
+    private final List<Updates.Release> releases;
     private final List<Track> recent=new ArrayList<>(),order=new ArrayList<>();
-    private final Set<String> liked=new LinkedHashSet<>();
+    private final LinkedHashSet<String> liked=new LinkedHashSet<>();
     private int pos=-1;
     private Startup(){
         RsResources.read(Core.app);
@@ -31,8 +32,10 @@ final class Startup {
         if(!Store.read(Store.userKey("history"),recent))load(recent,"history");
         if(!Store.read(Store.userKey("queue"),order))load(order,"queue");
         pos=number("index",-1);
-        try{
-            JSONArray json=new JSONArray(get("likedOrder"));
+        String orderText=get("likedOrder");
+        if(orderText.isEmpty())liked.addAll(prefs.getStringSet("likes",Collections.emptySet()));
+        else try{
+            JSONArray json=new JSONArray(orderText);
             for(int i=0;i<json.length();i++)liked.add(json.getString(i));
         }catch(JSONException missing){liked.addAll(prefs.getStringSet("likes",Collections.emptySet()));}
         if(!Net.signed()){
@@ -41,6 +44,7 @@ final class Startup {
         }
         if(pos<0||pos>=order.size())pos=order.isEmpty()?-1:0;
         songs.prepareIndex();
+        releases=Updates.readHistory();
     }
     static void start(){
         if(ready||task!=null)return;
@@ -56,13 +60,19 @@ final class Startup {
         waiting.add(callback);start();
     }
     static void remove(Runnable callback){waiting.remove(callback);}
-    static void finish(){
-        if(ready)return;
-        start();
+    // Only FutureTask.done posts this callback. Service creation must never
+    // wait on the library worker, even after Android reclaims the process.
+    private static void finish(){
+        if(ready||task==null||!task.isDone())return;
         try{
             Startup loaded=task.get();
             library.adopt(loaded.songs);history.addAll(loaded.recent);
-            queue.addAll(loaded.order);likes.addAll(loaded.liked);index=loaded.pos;
+            queue.addAll(loaded.order);index=loaded.pos;
+            // FutureTask has finished. Use its ordered set directly instead
+            // of rehashing every restored ID in front of the first frame.
+            if(likes.isEmpty())likes=loaded.liked;
+            else likes.addAll(loaded.liked);
+            Updates.acceptHistory(loaded.releases);
             Journal.event("library_ms",(int)(SystemClock.elapsedRealtime()-started));
         }catch(Exception failure){
             Journal.event("library_error",1);

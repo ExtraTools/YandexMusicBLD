@@ -30,16 +30,18 @@ final class TrackName extends TextView {
     TrackName artworkBadge(boolean external){artBadge=external;return this;}
     TrackName library(){row=true;return this;}
     TrackName song(Track track,String title){
-        tag=track!=null&&track.explicit;
-        saved=track!=null&&((centred&&!artBadge&&!track.local()&&Offline.saved(track))||(!blood&&row&&(track.local()||Offline.saved(track))));
-        side=blood?Math.min(dp(17),Math.max(dp(12),Math.round(getTextSize()*.78f))):dp(row?14:16);
+        boolean explicit=track!=null&&track.explicit;
+        boolean downloaded=track!=null&&(row?track.local()||Offline.saved(track)
+            :centred&&!artBadge&&!track.local()&&Offline.saved(track));
+        // Rechecking the download flag matters even with the same Track.
+        if(side>0&&tag==explicit&&saved==downloaded&&title.contentEquals(getText()))return this;
+        tag=explicit;saved=downloaded;
+        side=dp(row?14:16);
         int reserve=tag||saved?side+dp(5):0;
         int left=centred?reserve:saved?dp(20):0;
-        int right=centred?reserve:tag?(row||blood?reserve:dp(22)):0;
-        if(!blood){
-            if(tag&&tagIcon==null)tagIcon=RsResources.symbol("explicit");
-            if(saved&&checkIcon==null)checkIcon=RsResources.symbol("check");
-        }
+        int right=centred?reserve:tag?(row?reserve:dp(22)):0;
+        if(tag&&tagIcon==null)tagIcon=RsResources.symbol("explicit");
+        if(saved&&checkIcon==null)checkIcon=RsResources.symbol("check");
         setPadding(left,0,right,0);setText(title);
         setContentDescription(title+(tag?", Explicit":"")+(saved?", скачано":""));
         invalidate();return this;
@@ -65,10 +67,10 @@ final class TrackName extends TextView {
         }
         if(saved&&checkIcon!=null){
             int x=Math.max(0,Math.round(getPaddingLeft()+layout.getLineLeft(0)-getScrollX())-dp(centred?21:20));
-            mark(canvas,checkIcon,x,dp(centred?18:15),ACCENT,255);
+            mark(canvas,checkIcon,x,dp(centred?18:15),centred?ACCENT:MARK,255);
         }else if(saved){
             float left=Math.max(dp(1),getCompoundPaddingLeft()+layout.getLineLeft(0)-getScrollX()-dp(5)-s);
-            brush.setColor(blood?0xffffadb6:row?MARK:ACCENT);brush.setStyle(Paint.Style.STROKE);brush.setStrokeWidth(s*.15f);
+            brush.setColor(row?MARK:ACCENT);brush.setStyle(Paint.Style.STROKE);brush.setStrokeWidth(s*.15f);
             tick.rewind();tick.moveTo(left+s*.08f,mid);tick.lineTo(left+s*.35f,mid+s*.28f);
             tick.lineTo(left+s*.9f,mid-s*.32f);canvas.drawPath(tick,brush);
         }

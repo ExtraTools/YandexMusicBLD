@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Configure one receiver at build time. Both empty or both populated
+         disables sending. Each report still requires explicit confirmation. -->
+    <string name="diagnostics_host" translatable="false"></string>
+    <!-- BLD1:public-IPv4:base64-DER, public TLS certificate only, port 8443. -->
+    <string name="diagnostics_pair" translatable="false"></string>
+</resources>

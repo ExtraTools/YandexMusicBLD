@@ -4,8 +4,6 @@ import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.content.res.Resources;
 
-import static app.local.yandexmusicbld.Art.dp;
-
 /**
  * Colour and edge lighting of RS station cards. The red channel of the
  * shared mask stores diffuse light, green the specular rim. A per-colour
@@ -30,19 +28,29 @@ final class StationLight extends Drawable {
         return 0xff000000|COLOR[index];
     }
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-    private final RectF target=new RectF();
+    // Scale the circular crown uniformly. A separate feather controls how
+    // far the light reaches, even when only a short part of a card fits.
+    private final RadialGradient feather=new RadialGradient(0,0,1,
+        new int[]{0xffffffff,0xffffffff,0xeaffffff,0x93ffffff,0x26ffffff,0x00ffffff},
+        new float[]{0,.42f,.61f,.76f,.90f,1},Shader.TileMode.CLAMP);
+    private final Matrix transform=new Matrix();
+    private float lastHeight=-1;
     private int color;
     private float offset,rise;
     StationLight(Resources resources){
         if(mask==null)mask=BitmapFactory.decodeResource(resources,R.drawable.station_light);
+        if(mask!=null){
+            BitmapShader light=new BitmapShader(mask,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+            p.setShader(new ComposeShader(light,feather,PorterDuff.Mode.DST_IN));
+        }
     }
     void tint(int rgb){
         if(rgb==color)return;
         color=rgb;
         p.setColorFilter(new ColorMatrixColorFilter(new float[]{
-            Color.red(rgb)/255f,.12f,0,0,0,
-            Color.green(rgb)/255f,.12f,0,0,0,
-            Color.blue(rgb)/255f,.12f,0,0,0,
+            Color.red(rgb)/235f,.16f,0,0,0,
+            Color.green(rgb)/235f,.16f,0,0,0,
+            Color.blue(rgb)/235f,.16f,0,0,0,
             0,0,0,1,0
         }));invalidateSelf();
     }
@@ -52,8 +60,23 @@ final class StationLight extends Drawable {
     }
     @Override public void draw(Canvas c){
         Rect r=getBounds();
-        target.set(r.left,r.top+offset,r.right,Math.min(r.bottom-rise,r.top+offset+dp(160)));
-        if(mask!=null&&target.height()>0)c.drawBitmap(mask,null,target,p);
+        if(mask==null||r.isEmpty()||p.getAlpha()==0)return;
+        float scale=(float)r.width()/mask.getWidth();
+        float height=Math.min(mask.getHeight(),(r.height()-offset-rise)/scale);
+        if(height<=0)return;
+        if(height!=lastHeight){
+            // End the diffuse tail above the navigation bar. The feather is
+            // applied to the backdrop alone, leaving marks and labels intact.
+            transform.setScale(mask.getWidth()*.71f,height*.96f);
+            transform.postTranslate(mask.getWidth()*.57f,0);
+            feather.setLocalMatrix(transform);
+            lastHeight=height;
+        }
+        int save=c.save();
+        c.translate(r.left,r.top+offset);
+        c.scale(scale,scale);
+        c.drawRect(0,0,mask.getWidth(),height,p);
+        c.restoreToCount(save);
     }
     @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     @Override public void setAlpha(int value){p.setAlpha(value);}

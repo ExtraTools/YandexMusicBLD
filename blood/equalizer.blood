@@ -74,5 +74,5 @@ test "equalizer retains the whole chart when off and splits only short landscape
     assert dispatch("$a\nwidth\t390\neqArea\t638").contains("rsEq\tportrait\t390\t292\tВключить эквалайзер")
     assert dispatch("$a\nwidth\t320\neqArea\t371").contains("rsEq\tshort\t320\t117\tЭквалайзер")
     assert dispatch("$a\nwidth\t630\neqArea\t284\nequalizer\t1\npreset\tРок").contains("rsEq\tcolumns\t214\t160\tРок")
-    assert dispatch("$a\ntheme\tblood\nequalizer\t1").contains("bands\n")
+    assert dispatch("$a\ntheme\tblood\nequalizer\t1").contains("rsEq\t")
 }

@@ -245,23 +245,17 @@ fn catalogView(s:Map<str,str>) -> str {
         "stationDashboard"=>"Волны","findArtists"=>"Исполнители","findAlbums"=>"Альбомы",
         "findLists"=>"Плейлисты","artistBio"=>"Об исполнителе","shelfCards"=>val(s,"sectionTitle"),_=>nameOfEntry(kind),
     }
-    let rs=appearance(s)!="blood"
-    let visible=if rs {
-        match kind {
-            "playlists"=>"Плейлисты", "favoriteArtists"=>"Любимые исполнители",
-            "shelf"|"shelfRecent"=>"Моя полка", "dislikedArtists"|"dislikes"=>"Ваши дизлайки", "timeline"=>"История",
-            _=>name.clone(),
-        }
-    } else { name.clone() }
-    let hide=rs && (kind=="timeline" || kind=="dislikedArtists" || kind=="dislikes" || kind=="shelf" || kind=="shelfRecent" || kind=="favoriteAlbums" || kind=="favoriteArtists")
+    let visible=match kind {
+        "playlists"=>"Плейлисты", "favoriteArtists"=>"Любимые исполнители",
+        "shelf"|"shelfRecent"=>"Моя полка", "dislikedArtists"|"dislikes"=>"Ваши дизлайки", "timeline"=>"История",
+        _=>name.clone(),
+    }
+    let hide=(kind=="timeline" || kind=="dislikedArtists" || kind=="dislikes" || kind=="shelf" || kind=="shelfRecent" || kind=="favoriteAlbums" || kind=="favoriteArtists")
     let ui=head(visible,"back",if hide { "" } else { "search" })
-    if rs && kind=="playlists" {
+    if kind=="playlists" {
         ui.push("playlistTools\t")
         ui.push(playlistSort(val(s,"listSort")))
         ui.push("\n")
-    } else if kind=="playlists" {
-        ui.push(item("newList","Создать плейлист","Только для меня","plus"))
-        ui.push(item("playlistSort","Сортировка",playlistSort(val(s,"listSort")),"sort"))
     }
     if kind=="recentSearch" { ui.push(item("clearSearch","Очистить историю поиска","В аккаунте Яндекса","delete")) }
     ui.push("cards\n")
@@ -297,4 +291,3 @@ test "history takes full tracks and remembers missing models" {
     assert decode("history",sample)?.starts_with("@id\t4\n7\tTrack")
     assert dispatch("op\tevent\naction\tplaylists\n")=="browse\tplaylists"
 }
-

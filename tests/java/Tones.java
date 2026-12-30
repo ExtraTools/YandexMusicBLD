@@ -6,6 +6,8 @@ import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import java.io.*;
 import java.nio.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 // Deterministic generated WAV. This class and provider only exist in the QA variant.
 public final class Tones extends ContentProvider {
@@ -34,6 +36,51 @@ public final class Tones extends ContentProvider {
         }
         return cursor;
     }
+    static final java.util.concurrent.atomic.AtomicInteger opened=new java.util.concurrent.atomic.AtomicInteger();
+    static final java.util.concurrent.atomic.AtomicInteger cancelled=new java.util.concurrent.atomic.AtomicInteger();
+    static final class CoverProbe {
+        final String path="/qa-covers-"+android.os.SystemClock.elapsedRealtimeNanos()+"/";
+        final CountDownLatch opened=new CountDownLatch(2),cancelled=new CountDownLatch(2);
+        final CountDownLatch first=new CountDownLatch(1),second=new CountDownLatch(1),fresh=new CountDownLatch(1);
+        void read(String name,android.os.CancellationSignal signal){
+            if(signal==null||android.os.Looper.myLooper()==android.os.Looper.getMainLooper())return;
+            if("fresh".equals(name)){fresh.countDown();return;}
+            CountDownLatch gate="first".equals(name)?first:second;
+            signal.setOnCancelListener(gate::countDown);
+            opened.countDown();
+            try{
+                if(gate.await(5,TimeUnit.SECONDS)&&signal.isCanceled()){
+                    cancelled.countDown();
+                    signal.throwIfCanceled();
+                }
+            }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+            finally{signal.setOnCancelListener(null);}
+        }
+    }
+    static volatile CoverProbe coverProbe;
+    @Override public android.content.res.AssetFileDescriptor openTypedAssetFile(Uri uri,String type,
+            android.os.Bundle opts,android.os.CancellationSignal signal)throws FileNotFoundException{
+        CoverProbe probe=coverProbe;
+        if(probe!=null&&uri.getPath().startsWith(probe.path)){
+            probe.read(uri.getLastPathSegment(),signal);
+            return null; // No audio bytes or native decoder needed for the cover test.
+        }
+        // The metadata extractor can ask for the same URI while the audio
+        // source opens. Block only the two actual decoder requests.
+        if(uri.getLastPathSegment().startsWith("slow-")&&signal!=null&&
+                Thread.currentThread().getName().startsWith("bld-document-")){
+            opened.incrementAndGet();
+            long until=android.os.SystemClock.elapsedRealtime()+12000;
+            while(signal!=null&&!signal.isCanceled()&&android.os.SystemClock.elapsedRealtime()<until)
+                android.os.SystemClock.sleep(20);
+            if(signal!=null&&signal.isCanceled()){
+                cancelled.incrementAndGet();
+                signal.throwIfCanceled();
+            }
+            throw new FileNotFoundException("uncancelled");
+        }
+        return super.openTypedAssetFile(uri,type,opts,signal);
+    }
     public synchronized ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException{
         if("/diagnostics".equals(uri.getPath())&&"wt".equals(mode)){
             return ParcelFileDescriptor.open(new File(getContext().getFilesDir(),"qa-journal.txt"),
@@ -41,6 +88,7 @@ public final class Tones extends ContentProvider {
         }
         if(!"r".equals(mode))throw new FileNotFoundException();
         String codec=uri.getLastPathSegment();
+        if("absent-art".equals(codec))throw new FileNotFoundException("Missing local document");
         if("mp3".equals(codec)||"m4a".equals(codec)||"flac".equals(codec)){
             String name="test."+codec;
             File file=new File(getContext().getFilesDir(),name);

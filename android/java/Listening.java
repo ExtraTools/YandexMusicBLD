@@ -7,7 +7,7 @@ import java.util.concurrent.*;
 import static app.local.yandexmusicbld.Core.*;
 
 final class Listening {
-    private static final ExecutorService serial=Executors.newSingleThreadExecutor();
+    private static final ExecutorService serial=Workers.pool("history",1);
     private static String announced="";
     final Track track;
     final String id=UUID.randomUUID().toString(),start=Instant.now().toString(),session=get("session"),station=get("station");

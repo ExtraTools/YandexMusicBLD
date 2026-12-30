@@ -119,7 +119,7 @@ final class RsPrompt {
     Dialog create(){
         RsPanel p=new RsPanel(m,title==null?"":title.toString(),"Закрыть");
         if(cancelled!=null)p.dialog.setOnCancelListener(cancelled);
-        boolean signingOut=!blood&&"Выйти".contentEquals(labels[0]==null?"":labels[0])&&labels[1]!=null;
+        boolean signingOut="Выйти".contentEquals(labels[0]==null?"":labels[0])&&labels[1]!=null;
         if(signingOut){
             p.heading();
             p.label.setVisibility(View.GONE);
@@ -137,7 +137,7 @@ final class RsPrompt {
             action(p,p.content,0,false);
             p.content.getChildAt(p.content.getChildCount()-1).setBackground(rounded(PANEL,dp(26)));
             m.spacer(p.content,12);action(p,p.content,1,false);
-            p.prepare();p.dialog.setOnShowListener(ignored->p.size(true));return p.dialog;
+            p.prepare();return p.dialog;
         }
         if(!TextUtils.isEmpty(message)){
             TextView detail=m.add(p.content,m.txt(message.toString(),16,510,STRONG),F,W);
@@ -176,10 +176,8 @@ final class RsPrompt {
             });
             input.requestFocus();
         }
-        p.dialog.setOnShowListener(ignored->{
-            p.size(true);
-            if(input!=null)p.root.post(()->{if(p.dialog.isShowing())input.requestFocus();});
-        });
+        if(input!=null)p.dialog.setOnShowListener(ignored->
+            p.root.post(()->{if(p.dialog.isShowing())input.requestFocus();}));
         return p.dialog;
     }
     Dialog show(){

@@ -70,7 +70,7 @@ test "one count for the likes tab and the collection" {
 }
 fn listHeader(s:Map<str,str>) -> str {
     let count=n(s,"visible")
-    if val(s,"page")=="likes" && val(s,"theme")!="blood" { let label=songCount(count)
+    if val(s,"page")=="likes" { let label=songCount(count)
         return "rsLikeTools\t$label\n" }
     let minutes=n(s,"minutes")
     let time=if minutes>=60 { let h=minutes/60

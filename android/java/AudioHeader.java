@@ -48,6 +48,39 @@ final class AudioHeader {
             return kind;
         }
     }
+    // A direct MediaPlayer URL has no RangeFile. Inspect at most the first
+    // block and one targeted block (large ID3 tag or trailing MP4 index).
+    interface Block { byte[] read(long at)throws Exception; }
+    static AudioHeader probe(byte[] head,long size,Block source)throws Exception{
+        AudioHeader kind=read(head,head.length);
+        if(kind.hz>0)return kind;
+        int skip=tagEnd(head);
+        if(skip>0&&skip>head.length-4&&skip<=16*1024*1024&&skip<=size-12){
+            byte[] data=source.read(skip);
+            return read(data,data.length);
+        }
+        if(!"m4a".equals(kind.suffix)||size<=head.length)return kind;
+        for(int at=0;at<=head.length-8;){
+            long len=Integer.toUnsignedLong(value(head,at));
+            if(len==1){
+                if(at>head.length-16||value(head,at+8)!=0)break;
+                len=Integer.toUnsignedLong(value(head,at+12));
+                if(len<16)break;
+            }
+            if(len<8||len>size-at)break;
+            long next=at+len;
+            if(next>head.length-8){
+                // 'mdat' may end many megabytes beyond the first block.
+                if(value(head,at+4)==0x6d646174&&next<=size-48){
+                    byte[] data=source.read(next);
+                    return mp4(data,data.length);
+                }
+                break;
+            }
+            at=(int)next;
+        }
+        return kind;
+    }
     private static int tagEnd(byte[] b){
         if(b.length<10||value(b,0)>>>8!=0x494433)return 0;
         int n=0;
@@ -122,6 +155,7 @@ final class AudioHeader {
                 ((b[2]&1)<<2)|((b[3]>>>6)&3),0);
         }
         int start=tagEnd(b);
+        if(start>0&&start<=length-4&&value(b,start)==0x664c6143)return flac(b,length,start+4,false);
         if(start<=length-4&&mpeg(b,start)){
             int version=(b[start+1]>>>3)&3,index=(b[start+2]>>>2)&3;
             int hz=version==1||index>2?0:MP3_RATE[index]/(version==3?1:version==2?2:4);

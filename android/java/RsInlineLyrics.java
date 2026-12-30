@@ -2,7 +2,6 @@ package app.local.yandexmusicbld;
 
 import android.graphics.*;
 import android.view.*;
-import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.*;
 import static app.local.yandexmusicbld.Core.*;
 import static app.local.yandexmusicbld.Art.*;
@@ -19,6 +18,8 @@ final class RsInlineLyrics {
     private int ticket,epoch,last=-2,size;
     private boolean wanted,loading,failed,empty,plain;
     private Lyrics.Sheet sheet;
+    private MediaRequest lookup;
+    private TextView leaving,spare;
     private final Runnable tick=this::sync;
 
     RsInlineLyrics(Main main){host=main;}
@@ -54,15 +55,24 @@ final class RsInlineLyrics {
         reopen=false;
         if(same(current())&&canShow()&&host.lyricsPanel==null)host.showLyrics(song,sheet);
     }
-    boolean onCover(){return wanted&&canShow()&&!blood&&"player".equals(host.page);}
+    boolean onCover(){return wanted&&canShow()&&"player".equals(host.page);}
     private boolean canShow(){return current()!=null&&Net.signed()&&!on("offline")&&!current().local();}
     boolean unavailable(){return empty&&same(current());}
     private boolean same(Track t){
         return song!=null&&t!=null&&epoch==Net.epoch&&song.id.equals(t.id)&&plain==on("plainLyrics");
     }
     Lyrics.Sheet cached(Track t){return same(t)&&!empty?sheet:null;}
+    void destroy(){
+        cancel();stop();retire();spare=null;
+    }
+    private void cancel(){
+        if(lookup!=null){lookup.cancel();lookup=null;loading=false;ticket++;}
+    }
     void detach(){
-        stop();stage=null;group=null;last=-2;
+        stop();retire();spare=null;
+        if(group!=null)group.animate().cancel();
+        stage=null;group=null;last=-2;
+        if(!onCover()||!same(current()))cancel();
         if(!same(current())){
             ticket++;song=null;failed=empty=loading=false;sheet=null;
             if(epoch!=Net.epoch||current()==null)wanted=false;
@@ -74,9 +84,10 @@ final class RsInlineLyrics {
         // The first toggle after an account switch must belong to this session.
         // Never re-associate a cached sheet with a different account.
         if(epoch!=Net.epoch){detach();epoch=Net.epoch;}
-        wanted=!wanted;host.positions.remove("player");host.draw();
+        wanted=!wanted;
+        if(host.deck==null||!host.deck.toggleText())host.draw();
     }
-    void show(FrameLayout parent,int left,int top,int edge){
+    FrameLayout show(FrameLayout parent,int left,int top,int edge){
         song=current();epoch=Net.epoch;plain=on("plainLyrics");size=edge;
         stage=host.layer(parent,new FrameLayout(host),edge,edge,0,left,top);
         stage.setBackground(rounded(0x10ffffff,dp(Math.max(14,Math.min(26,edge*.075f)))));
@@ -84,6 +95,14 @@ final class RsInlineLyrics {
         if(sheet!=null)render();
         else if(failed)status(true);
         else request();
+        return stage;
+    }
+    void reveal(){
+        if(sheet!=null){
+            if(group==null)render();
+            else stage.post(this::sync);
+        }else if(failed)status(true);
+        else if(!loading)request();
     }
     private void status(boolean error){
         if(stage==null)return;
@@ -108,22 +127,27 @@ final class RsInlineLyrics {
         failed=false;status(false);if(loading)return;
         loading=true;
         int n=++ticket,e=epoch;Track track=song;
-        Net.async(e,()->{
+        MediaRequest read=lookup=new MediaRequest();
+        Net.async(e,read,()->{
             Lyrics.Sheet result=null;
             try{result=Net.lyrics(track);}
             catch(Net.Status error){
                 if(error.code==404)result=new Lyrics.Sheet();
                 else Journal.operation("api_error","lyrics",error.code);
             }catch(Exception error){Journal.operation("api_error","lyrics",-1);}
+            if(read.cancelled())return;
             Lyrics.Sheet received=result;
             host.h.post(()->{
-                if(ticket!=n||e!=Net.epoch||host.isDestroyed())return;
-                loading=false;
+                if(ticket!=n||e!=Net.epoch||host.isDestroyed()||lookup!=read)return;
+                lookup=null;loading=false;
                 if(!same(current()))return;
                 sheet=received;empty=sheet!=null&&sheet.lines.isEmpty();failed=sheet==null;
                 if(empty){
-                    wanted=false;
-                    if(stage!=null&&host.active){host.toast("У трека нет текста");host.changed();}
+                    boolean requested=wanted;wanted=false;
+                    if(stage!=null&&host.active){
+                        if(requested)host.toast("У трека нет текста");
+                        if(host.deck==null||!host.deck.toggleText())host.changed();
+                    }
                 }else if(stage!=null&&onCover()){
                     if(failed)status(true);else render();
                 }
@@ -144,10 +168,36 @@ final class RsInlineLyrics {
         int pad=24;
         group.setPadding(dp(pad),dp(40),dp(pad),0);
         stage.setContentDescription("Развернуть текст песни");
-        stage.setOnClickListener(v->{if(same(current())&&sheet!=null)host.showLyrics(current(),sheet);});
+        stage.setOnClickListener(v->{if(onCover()&&same(current())&&sheet!=null)host.showLyrics(current(),sheet);});
         Gestures.protect(stage);
         host.layer(stage,new Expand(host),48,48,Gravity.TOP|Gravity.RIGHT,0,4).setTranslationX(-dp(4));
         stage.post(this::sync);
+    }
+    private void retire(){
+        if(leaving==null)return;
+        TextView text=leaving;leaving=null;
+        text.animate().cancel();
+        if(text.getParent() instanceof ViewGroup)((ViewGroup)text.getParent()).removeView(text);
+        text.setTranslationY(0);text.setAlpha(1f);
+        text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        spare=text;
+    }
+    // Move the outgoing line outside the column for the duration of the
+    // slide. Existing wrapped lines keep their layouts and accessibility IDs.
+    private float slide(int duration){
+        TextView first=(TextView)group.getChildAt(0);
+        int height=first.getHeight();
+        if(height<=0||height>dp(size))return 0;
+        float start=Math.min(group.getTranslationY(),dp(size/4f));
+        FrameLayout.LayoutParams box=new FrameLayout.LayoutParams(first.getWidth(),height);
+        box.leftMargin=first.getLeft();box.topMargin=first.getTop();
+        Lyrics.color(first,first.getCurrentTextColor(),false);
+        group.removeViewAt(0);stage.addView(first,1,box);leaving=first;
+        first.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        first.setTranslationY(start);
+        first.animate().translationY(-height).alpha(0).setDuration(duration)
+            .setInterpolator(RsMotion.MOVE).withEndAction(()->{if(leaving==first)retire();}).start();
+        return height+start;
     }
     void sync(){
         stop();
@@ -157,29 +207,38 @@ final class RsInlineLyrics {
         if(row!=last){
             int start=Math.max(0,row);
             boolean transition=last>=0&&row==last+1&&RsStrip.effects()&&group.getChildCount()>0;
-            float offset=transition?group.getChildAt(0).getHeight():0;
-            group.animate().cancel();group.setTranslationY(0);
+            int duration=300;
+            if(transition&&row+1<sheet.lines.size()){
+                int remaining=sheet.lines.get(row+1).ms-pos;
+                duration=(int)Math.max(110,Math.min(300,(long)remaining*80/Math.max(1,number("speed",100))));
+            }
+            group.animate().cancel();retire();
+            float offset=transition?slide(duration):0;
+            group.setTranslationY(0);
             float font=Math.min(32,Math.max(19,size/11f));
             int gap=20;
             int count=Math.min(7,sheet.lines.size()-start);
             for(int i=0;i<count;i++){
                 TextView text;
                 if(i<group.getChildCount())text=(TextView)group.getChildAt(i);
-                else{
+                else if(spare!=null){
+                    text=host.add(group,spare,F,W);spare=null;
+                }else{
                     text=host.add(group,host.txt("",font,740,WHITE),F,W);
                     Typeface display=RsResources.type(700,true);if(display!=null)text.setTypeface(display);
                     text.setPadding(0,0,0,dp(gap));text.setGravity(Gravity.CENTER_HORIZONTAL);
                     text.setMaxLines(5);text.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 }
-                text.setText(sheet.lines.get(start+i).text);
+                String line=sheet.lines.get(start+i).text;
+                if(!line.contentEquals(text.getText()))text.setText(line);
                 if(i==0&&transition)Lyrics.color(text,0x9effffff,false);
                 Lyrics.color(text,row<0?WHITE:i==0?ACCENT:0x9effffff,i==0&&transition);
             }
             if(group.getChildCount()>count)group.removeViews(count,group.getChildCount()-count);
             last=row;
             if(offset>0){
-                group.setTranslationY(Math.min(offset,dp(size/2f)));
-                group.animate().translationY(0).setDuration(350).setInterpolator(new AccelerateDecelerateInterpolator()).start();
+                group.setTranslationY(offset);
+                group.animate().translationY(0).setDuration(duration).setInterpolator(RsMotion.MOVE).start();
             }
         }
         if(!sheet.synced()||!Playback.playing())return;

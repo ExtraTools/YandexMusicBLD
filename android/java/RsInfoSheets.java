@@ -90,7 +90,7 @@ final class RsInfoSheets {
             note.setPadding(0,dp(4),0,0);
             if(retry!=null)note.setOnClickListener(v->{v.setEnabled(false);retry.run();});
         }
-        if(sheet.dialog.isShowing())sheet.size(true);
+        if(sheet.dialog.isShowing())sheet.fit();
     }
     static boolean artists(Main host,List<Entry> performers){
         List<Entry> artists=new ArrayList<>();
@@ -177,7 +177,7 @@ final class RsInfoSheets {
                 if(position>=0&&position<entries.size())run(()->m.browse.edit(t,entries.get(position).id,false));
             });
         }
-        if(sheet.dialog.isShowing())sheet.size(true);
+        if(sheet.dialog.isShowing())sheet.fit();
     }
     private final class PlaylistRow extends LinearLayout {
         final ImageView art;

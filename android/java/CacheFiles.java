@@ -12,25 +12,42 @@ final class CacheFiles {
     static boolean fresh(File file,long now){
         return file.length()>0&&file.lastModified()>=now-STREAM_AGE;
     }
+    // Read modification times once. File.lastModified inside a comparator
+    // causes O(n log n) filesystem queries and a moving sort order on hits.
+    private static final class Entry implements Comparable<Entry>{
+        final File file;
+        final long time,size;
+        Entry(File f){file=f;time=f.lastModified();size=f.length();}
+        public int compareTo(Entry other){return Long.compare(time,other.time);}
+    }
     static void streams(File dir,long maximum,long now,Consumer<String> expired){
-        File[] files=dir.listFiles();if(files==null)return;
+        streams(dir,maximum,now,expired,null);
+    }
+    static boolean streams(File dir,long maximum,long now,Consumer<String> expired,File reserved){
+        File[] files=dir.listFiles();if(files==null)return false;
         long bytes=0;
-        List<File> remaining=new ArrayList<>();
+        boolean changed=false;
+        List<Entry> remaining=new ArrayList<>();
         for(File f:files){
-            if(!f.isFile())continue;
+            // A background reservation may run after the pending .part
+            // has already been published. Its size was subtracted up front.
+            if(f.equals(reserved)||!f.isFile())continue;
             String name=f.getName();
             if(name.endsWith(".part")&&f.lastModified()<now-PART_AGE){f.delete();continue;}
             if(!name.endsWith(".audio"))continue;
-            if(!fresh(f,now)&&f.delete()){expired.accept(name);continue;}
-            bytes+=f.length();remaining.add(f);
+            Entry e=new Entry(f);
+            if((e.size<=0||e.time<now-STREAM_AGE)&&f.delete()){
+                expired.accept(name);changed=true;continue;
+            }
+            bytes+=e.size;remaining.add(e);
         }
-        if(bytes<=maximum)return;
-        remaining.sort(Comparator.comparingLong(File::lastModified));
-        for(File f:remaining){
+        if(bytes<=maximum)return changed;
+        Collections.sort(remaining);
+        for(Entry e:remaining){
             if(bytes<=maximum)break;
-            long len=f.length();
-            if(f.delete()){expired.accept(f.getName());bytes-=len;}
+            if(e.file.delete()){expired.accept(e.file.getName());bytes-=e.size;changed=true;}
         }
+        return changed;
     }
     // Only completed downloads in the current private account directory.
     // Paused transfers keep their .part and .meta sidecars.
@@ -79,11 +96,12 @@ final class CacheFiles {
         private void shrink(File dir,long maximum,long target,File keep){
             List<File> items=inventory(dir);
             if(bytes<=maximum)return;
-            items.sort(Comparator.comparingLong(File::lastModified));
-            for(File f:items){
+            List<Entry> ordered=new ArrayList<>(items.size());
+            for(File f:items)if(!f.equals(keep))ordered.add(new Entry(f));
+            Collections.sort(ordered);
+            for(Entry e:ordered){
                 if(bytes<=target)break;
-                if(f.equals(keep))continue;
-                long length=f.length();if(f.delete())bytes-=length;
+                if(e.file.delete())bytes-=e.size;
             }
         }
         synchronized void clear(File dir){

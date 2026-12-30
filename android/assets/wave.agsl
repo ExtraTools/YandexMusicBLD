@@ -1,5 +1,6 @@
 // GPL-3.0. YandexMusicRS Android 2.3.1 wave.frag, adapted to Android AGSL.
 uniform float vTime;
+uniform float2 vDrift;
 uniform float2 vScreenSize;
 uniform float vSceneOffsetY;
 uniform float3 color0;
@@ -18,19 +19,24 @@ float3 spot(float2 uv) {
     p *= float2(3.72, 4.48);
 
     // Два изгиба общего поля вместо трёх независимых вращающихся пятен.
-    float2 drift = float2(sin(t * 0.73), cos(t * 0.58));
-    float2 q = p - 0.12 * drift;
+    float2 q = p - 0.12 * vDrift;
     q.y += 0.17 * sin(q.x * 4.8 + t * 1.18 + p.y * 1.1);
     q.x += 0.18 * sin(q.y * 4.3 - t * 1.37 + p.x);
     float fold = sin(5.2 * q.x - 3.5 * q.y + 0.9 * t);
-    float crest = dot(p, p) + 0.26 * fold + 0.08 * sin(p.x * 9.0 + p.y * 6.0 - t);
     float d = dot(q, q);
     float light = exp2(-1.65 * d - 0.44 * dot(p, p));
-    float inner = 1.0 - smoothstep(-0.13, 0.45, d + 0.19 * fold);
     float side = smoothstep(-0.74, 0.78, q.x - q.y * 0.52 + 0.38 * fold);
 
     // Оттенки задаёт настроение трека. У перемещающегося края мягкий блик.
     float3 outer = mix(color4, color1, side);
+    float fade = smoothstep(0.0, 0.16, 1.0 - uv.y) * smoothstep(0.36, 0.725, uv.y);
+    // При light <= 0.24 блик и примесь middle равны нулю. Для inner > 0
+    // нужно d < 0.64, тогда |p| <= |q| + |p - q| < 0.8 + 0.418 и light > 0.30.
+    if (light <= 0.24) {
+        return outer * (light * 1.1) * fade;
+    }
+    float crest = dot(p, p) + 0.26 * fold + 0.08 * sin(p.x * 9.0 + p.y * 6.0 - t);
+    float inner = 1.0 - smoothstep(-0.13, 0.45, d + 0.19 * fold);
     float3 middle = mix(color3, color0, side);
     float3 core = mix(color2, color5, side);
     float3 tint = mix(outer, middle, smoothstep(0.41, 1.05, light));
@@ -38,8 +44,7 @@ float3 spot(float2 uv) {
     float rim = 1.0 - smoothstep(0.0, 0.146, abs(crest - 0.46));
     rim *= smoothstep(0.24, 0.85, light) * smoothstep(-0.2, 0.6, q.y - 0.35 * fold);
     float3 color = tint * (light * 1.1 + 0.18 * inner) + rim * float3(0.29, 0.24, 0.18);
-    color *= smoothstep(0.0, 0.16, 1.0 - uv.y) * smoothstep(0.36, 0.725, uv.y);
-    return color;
+    return color * fade;
 }
 
 half4 main(float2 xy) {

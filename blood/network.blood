@@ -32,6 +32,7 @@ fn plan(s: Map<str,str>) -> str {
     let ext = collectionPlan(s)
     if ext != "" { return ext }
     if kind == "account" { return "GET\t/account/status" }
+    if kind=="accountAvatar" { return "GET\t/account/about" }
     if kind=="accountSettings" { return "GET\t/account/settings" }
     if kind=="reduceAi" && (q=="1" || q=="0") {
         let enabled=if q=="1" { "true" } else { "false" }
@@ -115,6 +116,14 @@ test "radio request contains a station" {
 }
 
 
+test "profile photo comes from account about, independent of status" {
+    assert dispatch("op\trequest\nkind\taccountAvatar\n")=="GET\t/account/about"
+    assert decode("accountAvatar",r#"{"result":{"publicName":"Atlas","avatarId":"987/a_b-42"}}"#)?=="987/a_b-42"
+    assert decode("accountAvatar",r#"{"avatarId":"87/other"}"#)?=="87/other"
+    assert decode("accountAvatar",r#"{"result":{"publicName":"Atlas"}}"#)?==""
+    assert decode("accountAvatar",r#"{"result":{"avatarId":"../../foo"}}"#)?==""
+    assert decode("accountAvatar",r#"{"result":{"avatarId":"https://example.com"}}"#)?==""
+}
 test "account recommendation setting must be an explicit boolean" {
     assert dispatch("op\trequest\nkind\treduceAi\nq\t1\n")=="POST\t/account/settings\taiContentReductionEnabled\ttrue"
     assert dispatch("op\trequest\nkind\treduceAi\nq\tunknown\n")==""

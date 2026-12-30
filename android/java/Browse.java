@@ -1,6 +1,5 @@
 package app.local.yandexmusicbld;
 
-import android.app.*;
 import android.text.*;
 import android.view.*;
 import android.widget.*;
@@ -13,6 +12,7 @@ import static app.local.yandexmusicbld.Main.W;
 
 final class Browse {
     final Main host;
+    final CatalogPages pages;
     String section="",title="",entity="",entityId="",owner="",term="";
     private List<Entry> cards=new ArrayList<>();
     int catalogTab;
@@ -60,9 +60,9 @@ final class Browse {
         Memory(Browse current){active=new Cursor(current,"");states=new HashMap<>(current.returnStates);}
     }
     void restore(Memory state){returnStates.putAll(state.states);state.active.apply(this);}
-    void invalidate(){revision++;}
+    void invalidate(){revision++;pages.cancel();}
     void clear(){
-        revision++;returnStates.clear();cards=Collections.emptyList();catalogTab=0;artist=null;record=null;
+        invalidate();returnStates.clear();cards=Collections.emptyList();catalogTab=0;artist=null;record=null;
         entity=entityId=title=owner=section=term="";
         results.clear();host.listQueries.remove("listing");
     }
@@ -70,6 +70,7 @@ final class Browse {
         invalidate();Cursor restore=returnStates.remove(depth);if(restore!=null)restore.apply(this);
     }
     private void enter(String destination){
+        pages.cancel();
         String previous=host.page;
         host.remember();
         if("search".equals(previous))host.hideKeyboard();
@@ -116,7 +117,7 @@ final class Browse {
             }else Artwork.card(picture,cover,size,round);
         }
     }
-    Browse(Main host){this.host=host;}
+    Browse(Main host){this.host=host;pages=new CatalogPages(host);}
     boolean unavailable(){
         if(!Net.signed()){host.login();return true;}
         if(on("offline")){host.toast("Включён офлайн-режим");return true;}
@@ -153,11 +154,8 @@ final class Browse {
     void browse(String kind,String q,String tab){
         if(unavailable())return;
         if(kind.startsWith("find")&&q.trim().isEmpty()){host.toast("Введи название в поиске");return;}
-        int ticket=++revision;
-        String before=host.page;
-        boolean standard=!blood;
-        host.fetch(kind,q,()->standard?RsCatalog.load(kind,q):read(kind,q),items->{
-            if(ticket!=revision||!before.equals(host.page))return;
+        revision++;
+        pages.shelf(kind,q,tab,items->{
             if(tab==null)enter("browse");else host.enterTab(tab,"browse");
             accept(kind,q,items);host.draw();
         });
@@ -168,19 +166,18 @@ final class Browse {
     }
     void reload(){
         int ticket=++revision;String kind=section,q=term;
-        boolean standard=!blood;
-        host.fetch(kind,q,()->standard?RsCatalog.load(kind,q):read(kind,q),items->{
+        host.fetch(kind,q,()->RsCatalog.load(kind,q),items->{
             if(ticket!=revision||!host.page.equals("browse"))return;
             RsFavorites.fromCollection(kind,items);
             cards=items;host.changed();
         });
     }
     void biography(String body){
-        revision++;enter("browse");
+        invalidate();enter("browse");
         accept("artistBio",body,Collections.emptyList());host.draw();
     }
     void showCards(List<Entry> list,String name){
-        revision++;enter("browse");cards=list;catalogTab=0;section="shelfCards";term=name;host.draw();
+        invalidate();enter("browse");cards=list;catalogTab=0;section="shelfCards";term=name;host.draw();
     }
     int rank(int i){
         if(!"browse".equals(host.page)||!section.equals("shelfCards")||i<0||i>=cards.size())return 0;
@@ -189,9 +186,9 @@ final class Browse {
     }
     void openEntry(Entry e){
         if(host.landing.open(e))return;
-        if(e.type.equals("station"))host.wave(e.id);
-        else if(e.type.equals("sharedList")&&e.scope.equals(Net.uid()))listing("playlist",e.id,"",e.title);
-        else listing(e.type,e.id,e.scope,e.title);
+        if(e.type.equals("station"))host.wave(e.id,e.title);
+        else if(e.type.equals("sharedList")&&e.scope.equals(Net.uid()))listing("playlist",e.id,"",e.title,null,false,e.cover);
+        else listing(e.type,e.id,e.scope,e.title,null,false,e.cover);
     }
     static List<Entry> ordered(List<Entry> source,int order){
         if(order!=1&&order!=2||source.size()<2)return source;
@@ -213,49 +210,7 @@ final class Browse {
         cards=kept;host.changed();
     }
     void render(){
-        if(!blood||onDislikes()||section.equals("timeline")||section.equals("artistBio")){new RsCatalog(host,this).render(cards);return;}
-        // Bind taps to the exact ordering which is visible in the list.
-        List<Entry> cards=section.equals("playlists")?ordered(this.cards,number("listSort",0)):this.cards;
-        if(cards.isEmpty()){
-            host.note(section.equals("playlists")?"Здесь появятся твои плейлисты.":"Здесь пока пусто");
-            return;
-        }
-        if(section.startsWith("find"))host.note("По запросу «"+term+"»");
-        if(section.equals("pins"))host.note("Удерживай строку, чтобы открепить");
-        if(section.equals("dislikedArtists"))host.note("Удерживай имя, чтобы вернуть исполнителя в рекомендации");
-        host.asList(false);
-        host.list.setAdapter(new BaseAdapter(){
-            public int getCount(){return cards.size();}
-            public Entry getItem(int i){return cards.get(i);}
-            public long getItemId(int i){return i;}
-            public View getView(int i,View previous,ViewGroup parent){
-                Entry entry=getItem(i);
-                LinearLayout row=(LinearLayout)previous;
-                if(row==null){
-                    row=host.row();host.inset(row,17,9);
-                    host.add(row,new CoverView(host),48,48);host.spacer(row,12);
-                    LinearLayout stack=host.add(row,host.col(),0,W,1);
-                    host.add(stack,host.one("",16,740,PAPER),F,24);
-                    host.add(stack,host.one("",13,520,DIM),F,20);
-                    host.add(row,new Art(host,"right",DIM,18),33,44);
-                }
-                entry.bind((ImageView)row.getChildAt(0),100);
-                LinearLayout words=(LinearLayout)row.getChildAt(2);
-                ((TextView)words.getChildAt(0)).setText(entry.title);
-                ((TextView)words.getChildAt(1)).setText(entry.sub);
-                return row;
-            }
-        });
-        host.list.setOnItemClickListener((parent,v,i,pos)->{
-            int index=i-host.list.getHeaderViewsCount();if(index<0||index>=cards.size())return;
-            Entry e=cards.get(index);
-            openEntry(e);
-        });
-        host.list.setOnItemLongClickListener((parent,v,i,pos)->{
-            int index=i-host.list.getHeaderViewsCount();if(index<0||index>=cards.size())return false;
-            Entry e=cards.get(index);
-            return extra(e);
-        });
+        new RsCatalog(host,this).render(cards);
     }
     boolean extra(Entry e){
             if(e.type.equals("station")&&!section.equals("pins")){
@@ -271,24 +226,32 @@ final class Browse {
     }
     void listing(String kind,String id,String scope,String label){listing(kind,id,scope,label,null);}
     void listing(String kind,String id,String scope,String label,String tab){
-        listing(kind,id,scope,label,tab,false);
+        listing(kind,id,scope,label,tab,false,"");
     }
     void allTracks(){
-        if(hasArtist())listing("artist",entityId,"",blood?title:"Все треки",null,true);
+        if(hasArtist())listing("artist",entityId,"","Все треки",null,true,"");
     }
-    private void listing(String kind,String id,String scope,String label,String tab,boolean all){
+    void album(Track track){
+        listing("album",track.albumId,"","Альбом",null,false,track.cover);
+    }
+    private void listing(String kind,String id,String scope,String label,String tab,boolean all,String thumbnail){
         if(unavailable())return;
         boolean profile=kind.equals("artist")&&!all;
         String before=host.page;
-        int ticket=++revision;
-        host.fetch(kind,id,()->profile?Net.batch("artistPage",id,"0"):Net.batch(kind,id,scope),batch->{
-            if(ticket!=revision||!before.equals(host.page))return;
+        revision++;
+        pages.open(kind,id,scope,tab,profile,label,(batch,data)->{
             if(tab!=null)host.enterTab(tab,"listing");
             else if(!before.equals("listing")||!entity.equals(kind)||!entityId.equals(id)||!owner.equals(scope)||hasArtist()!=profile)enter("listing");
             else host.remember();
             record=batch.record;
+            if(record!=null&&!thumbnail.isEmpty())record.thumbnail=thumbnail;
+            if(data!=null&&!thumbnail.isEmpty()&&data.profile.cover.isEmpty()){
+                Entry p=data.profile;
+                data.profile=new Entry(p.type,p.id,p.scope,p.title,p.sub,thumbnail);
+            }
             entity=kind;entityId=id;title=record==null?label:record.title;owner=scope;
-            artist=profile?new ArtistPage.Data(id,label,batch.tracks):null;
+            artist=data;
+            if(artist!=null&&!artist.profile.title.isEmpty())title=artist.profile.title;
             results.clear();results.addAll(batch.tracks);host.heading=title;host.draw();
             if(host.entityHero!=null)host.entityHero.loadMarks();
         });
@@ -320,7 +283,7 @@ final class Browse {
             boolean artist=entity.equals("artist");
             LinearLayout box=host.add(host.body,host.row(),F,62);host.inset(box,16,6);
             TextView radio=host.add(box,host.button("radio","Волна"),0,46,1);
-            radio.setOnClickListener(v->host.wave(entity+":"+entityId));
+            radio.setOnClickListener(v->host.wave(entity+":"+entityId,title));
             host.spacer(box,8);
             TextView favorite=host.add(box,host.button("likes","Коллекция"),0,46,1);favorite.setTextColor(PAPER);favorite.setBackground(rounded(PANEL,dp(22)));
             favorite.setOnClickListener(v->favorite(artist));
@@ -352,8 +315,7 @@ final class Browse {
     }
     private void refreshCards(){
         if(!"playlists".equals(section))return;
-        boolean standard=!blood;
-        host.fetch("playlists","",()->standard?RsCatalog.load("playlists",""):read("playlists",""),items->{
+        host.fetch("playlists","",()->RsCatalog.load("playlists",""),items->{
             if(!"playlists".equals(section))return;
             RsFavorites.fromCollection("playlists",items);
             cards=items;if("browse".equals(host.page))host.changed();
@@ -377,15 +339,7 @@ final class Browse {
     }
     void choose(Track t){
         if(unavailable())return;
-        if(!blood){RsInfoSheets.addToList(host,t);return;}
-        host.fetch("playlists","",()->read("playlists",""),items->{
-            List<Entry> rows=ordered(items,number("listSort",0));
-            String[] options=new String[1+rows.size()];options[0]="＋ Создать плейлист";
-            for(int i=0;i<rows.size();i++)options[i+1]=rows.get(i).title;
-            new RsPrompt(host).setTitle("Добавить в плейлист").setItems(options,(d,i)->{
-                if(i==0)create(t);else edit(t,rows.get(i-1).id,false);
-            }).show();
-        });
+        RsInfoSheets.addToList(host,t);
     }
     void edit(Track t,String id,boolean remove){
         if(unavailable())return;
@@ -425,7 +379,7 @@ final class Browse {
             for(int i=0;i<keys.length;i++)titles[i]=groups.get(keys[i]).get(0)[1];
             titles[keys.length]="Сбросить настройки";
             new RsPrompt(host).setTitle("Настроить волну").setItems(titles,(d,index)->{
-                if(index==keys.length){put("waveOptions","");host.wave("");return;}
+                if(index==keys.length){host.resetWave();return;}
                 List<String[]> values=groups.get(keys[index]);String[] names=new String[values.size()];
                 LinkedHashSet<String> selected=new LinkedHashSet<>(Arrays.asList(get("waveOptions").split(",")));
                 selected.remove("");int current=-1;
@@ -435,8 +389,15 @@ final class Browse {
                 }
                 new RsPrompt(host).setTitle(titles[index]).setSingleChoiceItems(names,current,(dia,which)->{
                     dia.dismiss();String seed=values.get(which)[3];
-                    if(keys[index].equals("station"))host.wave(seed);
-                    else{if(!seed.isEmpty())selected.add(seed);put("waveOptions",String.join(",",selected));host.wave("");}
+                    if(keys[index].equals("station"))host.wave(seed,names[which]);
+                    else{
+                        if(!seed.isEmpty())selected.add(seed);
+                        List<String> labels=new ArrayList<>();
+                        for(List<String[]> group:groups.values())for(String[] option:group)
+                            if(!option[3].isEmpty()&&selected.contains(option[3]))labels.add(option[2]);
+                        put("waveOptions",String.join(",",selected));
+                        host.wave("",String.join(" · ",labels));
+                    }
                 }).show();
             }).show();
         });

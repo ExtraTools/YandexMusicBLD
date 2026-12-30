@@ -76,7 +76,15 @@ final class RsEqualizer {
         styleChips();
         presets.setOnScrollChangeListener((v,x,y,oldX,oldY)->{if(v.isAttachedToWindow())m.eqScroll=x;});
         int saved=m.eqScroll;
-        presets.post(()->{if(presets.isAttachedToWindow())presets.scrollTo(saved,0);});
+        Gestures.firstLayout(presets,()->{
+            if(saved>=0){presets.scrollTo(saved,0);return;}
+            // Narrow sidebars can cut through the selected preset. Centre
+            // it on first entry only, keeping a deliberate scroll on return.
+            View chosen=chips.getChildAt(2*preset());
+            int width=presets.getWidth();
+            if(chosen!=null&&chosen.getRight()>width-dp(12))
+                presets.scrollTo(Math.max(0,(chosen.getLeft()+chosen.getRight()-width)/2),0);
+        });
         if(compact)reset(choices,92);
         LinearLayout area=columns?m.add(row,m.col(),0,plot+104,1):m.add(row,m.col(),F,plot+104);
         lp=(LinearLayout.LayoutParams)area.getLayoutParams();
@@ -111,7 +119,7 @@ final class RsEqualizer {
         String label=columns||compact?"Сбросить":"Вернуть ровный звук";
         TextView word=m.add(parent,m.one(label,16,760,MARK),width,compact?48:52);
         word.setGravity(Gravity.CENTER);
-        word.setOnClickListener(v->{m.eqScroll=0;select(m,1);});
+        word.setOnClickListener(v->{m.eqScroll=-1;select(m,1);});
     }
     private void styleChips(){
         int key=preset();

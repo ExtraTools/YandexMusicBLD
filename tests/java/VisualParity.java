@@ -12,7 +12,14 @@ import static app.local.yandexmusicbld.Art.*;
 /** Sources shared with the mobile RS reference renderer. Never built into
  * a network-capable APK. Draws Android views, including all their normal
  * measurement and ellipsis rules, at a requested logical viewport. */
-final class VisualParity {
+final class VisualParity implements ReleaseImages.Target {
+    private boolean coverLoaded,digitsLoaded;
+    @Override public void images(ReleaseImages value){
+        if(value.wave==null)return;
+        if(value.digits==null)coverLoaded=true;
+        else if(value.logo!=null)digitsLoaded=true;
+    }
+    boolean hasReleaseArt(){return coverLoaded&&digitsLoaded;}
     private static final String[] titles={"На другом берегу","Линии света","Между нами и холодными звёздами","Кино и танцы","Мимо облаков","Сквозь шум","Высота","Море внутри"};
     private static final String[] artists={"ATLAS","LUMI","Окна, Кипарис","Макс","Время","MOOD","SORA","Лето"};
     private static final int[][] colors={
@@ -60,9 +67,14 @@ final class VisualParity {
         String[] names={"Альтернатива, не как у всех","Назад к привычному","Бодрый подъём","Чиллаут","Вечеринка","Инди"};
         String[] rgb={"#209cca","#eb256a","#7c1fff"};
         for(int i=0;i<names.length;i++)stations.add(new String[]{"activity:trial"+(i+1),names[i],"","avatars.yandex.net/test/"+i+"/%%",rgb[i%3],"wave",""});
-        m.wheel.clear();m.positions.clear();m.offsets.clear();m.tab="likes";m.stack.clear();m.savedOnly=false;
+        m.wheel.clear();m.positions.clear();m.offsets.clear();m.tab="likes";m.stack.clear();
     }
-    private static Bitmap art(int n){
+    void stationIcons(){
+        stations.set(0,new String[]{"diversity:reshuffle","Встряхнуть Мою волну","","","#ffeb00","wave",""});
+        stations.set(1,new String[]{"activity:trial1","Альтернатива, не как у всех","","","#f5002e","wave",""});
+        stations.set(2,new String[]{"activity:run","Бегаю и не устаю","","","#4f6c9b","wave",""});
+    }
+    static Bitmap art(int n){
         Bitmap b=Bitmap.createBitmap(384,384,Bitmap.Config.ARGB_8888);
         int[] rgb=colors[n];
         Canvas c=new Canvas(b);Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -83,6 +95,14 @@ final class VisualParity {
         m.root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
         m.root.layout(0,0,w,h);
+    }
+    Bitmap visibleFrame(){
+        measure();measure();
+        Bitmap frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(frame);
+        canvas.scale((float)width/m.root.getWidth(),(float)height/m.root.getHeight());
+        m.root.draw(canvas);
+        return frame;
     }
     private void bindCovers(View v){
         if(v instanceof TrackName&&v.getWidth()>70&&v.getHeight()>10&&v.getVisibility()==View.VISIBLE){
@@ -117,7 +137,14 @@ final class VisualParity {
                 String label=String.valueOf(((View)parent).getContentDescription());
                 for(int j=0;j<stations.size();j++)if(stations.get(j)[1].equals(label))i=j+1;
             }
+            // The player mirrors a resolved album cover into its station tile.
+            // Settle any real crossfade before substituting a fixture frame.
+            if(face instanceof CoverView)((CoverView)face).resetBinding();
             face.setScaleType(ImageView.ScaleType.CENTER_CROP);face.setImageBitmap(covers[i%6]);
+            // These bitmap fixtures stand in for the completed asynchronous
+            // cover load. Capture the settled frame rather than t=0 of a fade.
+            if(face.getAlpha()==0f){face.animate().cancel();face.setAlpha(1f);}
+            if(face.getImageAlpha()!=255)throw new AssertionError("image opacity lost on bind");
         }
         if(v instanceof ViewGroup){
             ViewGroup group=(ViewGroup)v;
@@ -126,18 +153,77 @@ final class VisualParity {
     }
     static List<News.Entry> bulletins(){
         try{
-            return News.parse("{\"enabled\":true,\"items\":[{\"id\":\"local-one\",\"kind\":\"info\",\"title\":\"Поиск без сети\",\"action\":\"updates\",\"body\":\"Скачанные треки можно найти даже в дороге. Откройте «Мне нравится» и выберите «Скачанные».\"},{\"id\":\"local-two\",\"kind\":\"news\",\"title\":\"Подборки\"}]}",true);
+            return News.parse("{\"enabled\":true,\"items\":[{\"id\":\"local-one\",\"kind\":\"info\",\"title\":\"Поиск без сети\",\"action\":\"updates\",\"body\":\"Скачанные треки можно найти даже в дороге. Откройте «Мне нравится». Без сети останутся только скачанные треки.\"},{\"id\":\"local-two\",\"kind\":\"news\",\"title\":\"Подборки\"}]}",true);
         }catch(Exception e){throw new AssertionError(e);}
     }
     Bitmap frame(String label,int w,int h){
-        if(label.equals("notice")||label.equals("notice-open")){
+        if(label.equals("wave-likes")||label.equals("wave-custom")||label.equals("wave-default")){
+            String seed=get("station"),source=get("origin"),wave=get("wave");
+            boolean likes=label.equals("wave-likes"),custom=label.equals("wave-custom");
+            try{
+                put("wave",likes?"0":"1");
+                put("station",custom||likes?"activity:trial1":"");
+                put("origin",likes?call("origin","page","likes"):call("origin","radio",1,
+                    "station",get("station"),"heading",custom?"Альтернатива, не как у всех":""));
+                Bitmap result=render("wave",w,h);
+                View start=Smoke.described(m.body,"Включить Мою волну");
+                View reset=Smoke.described(m.body,"Сбросить и включить Мою волну");
+                if(likes!=(start!=null&&start.isClickable())||custom!=(reset!=null&&reset.isClickable())||
+                    custom&&reset.getHeight()<dp(47)||!likes&&Smoke.described(m.body,"Текущая волна · ")==null)
+                    throw new AssertionError("home radio action "+label);
+                return result;
+            }finally{put("station",seed);put("origin",source);put("wave",wave);}
+        }
+        if(label.equals("player-error-light")||label.equals("files-error-light")){
+            String before=Playback.error;
+            try{
+                Playback.error=Net.explain(new java.net.UnknownHostException());
+                boolean deck=label.startsWith("player");
+                Bitmap frame=render(deck?"player-light":"files-light",w,h);
+                if(!Art.light)throw new AssertionError("expected light theme");
+                if(deck){
+                    if(m.body.getChildCount()==0||!(m.body.getChildAt(0) instanceof TextView)||
+                        ((TextView)m.body.getChildAt(0)).getCurrentTextColor()!=Color.WHITE)
+                        throw new AssertionError("player error on a dark backdrop");
+                }
+                View control=Smoke.described(deck?RsMini.build(m,w,true):m.root,
+                    deck?"Вернуться к плееру. ":"Открыть плеер. ");
+                if(control==null||!control.getContentDescription().toString().contains(Playback.error))
+                    throw new AssertionError("missing accessible playback error");
+                if(!deck){
+                    TextView detail=(TextView)Smoke.find(control,"Нет связи");
+                    if(detail==null)detail=(TextView)Smoke.find(control,Playback.error);
+                    if(detail==null||detail.getLayout()==null||detail.getLayout().getEllipsisCount(0)!=0)
+                        throw new AssertionError("network error truncated in mini player");
+                }
+                return frame;
+            }finally{Playback.error=before;}
+        }
+        if(label.startsWith("player-fan")){
+            String before=get("quality"),motion=get("transitions");
+            try{
+                put("quality",label.endsWith("-auto")?"high":label.endsWith("-balance")?"normal":
+                    label.endsWith("-low")?"low":"lossless");
+                put("transitions","0");
+                return render("player-fan",w,h);
+            }finally{
+                if(m.fan!=null)m.fan.dismiss(false);
+                put("quality",before);put("transitions",motion);
+            }
+        }
+        if(label.endsWith("-noart")){
+            String prior=get("covers");put("covers","0");
+            try{return render(label.substring(0,label.length()-6),w,h);}
+            finally{put("covers",prior);}
+        }
+        if(label.equals("notice")||label.equals("notice-open")||label.equals("wave-bell")){
             News.Memory keep=new News.Memory(m.news);
             String read=get("readNews"),muted=get("hideNews"),enabled=get("announcements");
             try{
                 boolean open=label.endsWith("-open");
                 put("readNews",open?"local-one,local-two":"");put("hideNews","");put("announcements","1");
                 List<News.Entry> demo=bulletins();m.news.accept(demo);
-                Bitmap frame=render("wave",w,h);
+                Bitmap frame=render(label.equals("wave-bell")?"wave-ready":"wave",w,h);
                 if(demo.size()!=2||m.root.findViewWithTag("news-bell")==null||m.news.unread()==open)
                     throw new AssertionError("home bell state");
                 if(!open)return frame;
@@ -179,6 +265,7 @@ final class VisualParity {
             try{put("fade","6");return render(label,w,h);}finally{put("fade",before);}
         }
         if(!label.startsWith("upgrade"))return render(label,w,h);
+        String oldName=Updates.version;
         List<Updates.Release> keep=new ArrayList<>(Updates.entries);
         Updates.Release prior=Updates.next;
         int previous=Updates.selected;
@@ -186,13 +273,22 @@ final class VisualParity {
         int oldProgress=Updates.percent;
         String oldPolicy=get("fullUpdate");
         try{
-            Updates.Release release=new Updates.Release("0.4.0",Updates.build()+1,"Улучшена работа очереди. • Исправлено отображение обложек при переходе из поиска.");
+            String number="0.4.0";
+            switch(label){
+                case "upgrade-one":Updates.version="2.0.1";number="2.0.2";break;
+                case "upgrade-two":Updates.version="2.0.0";number="2.1.1";break;
+                case "upgrade-major":Updates.version="1.0.0";number="2.0.0";break;
+                case "upgrade-ten":Updates.version="2.0.9";number="2.0.10";break;
+            }
+            Updates.Release release=new Updates.Release(number,Updates.build()+1,"Улучшена работа очереди. • Исправлено отображение обложек при переходе из поиска.");
             release.available=true;release.bytes=2420000;release.delta=890000;
             release.patchDigest=String.format(Locale.ROOT,"%064d",0);
             Updates.entries.add(0,release);Updates.next=release;Updates.checked=true;put("fullUpdate","0");
             boolean download=label.endsWith("-progress");
             Updates.staging=download;Updates.cancellable=download;Updates.percent=61;
-            Bitmap frame=render(label,w,h);
+            Bitmap frame=render(download?label:"upgrade",w,h);
+            if(m.alpha==null||!m.alpha.loaded()||!number.equals(m.alpha.version)||!m.alpha.available)
+                throw new AssertionError("incorrect version art "+number);
             if(!download){
                 View apk=m.dock.findViewWithTag("release-apk");
                 View patch=m.dock.findViewWithTag("release-patch");
@@ -206,6 +302,7 @@ final class VisualParity {
             }
             return frame;
         }finally{
+            Updates.version=oldName;
             Updates.entries.clear();Updates.entries.addAll(keep);Updates.next=prior;
             Updates.selected=previous;Updates.checked=oldCheck;Updates.staging=oldStage;Updates.cancellable=oldCancel;
             Updates.percent=oldProgress;put("fullUpdate",oldPolicy);
@@ -251,8 +348,10 @@ final class VisualParity {
                 dialog=m.options;break;
             }
             case "list-menu":case "saved-menu":
+                String origin="saved-menu".equals(name)?"downloads":"likes";
+                if(!origin.equals(m.page))throw new AssertionError(name+" started on "+m.page);
                 m.menu(current());dialog=m.options;
-                if(dialog==null||!m.page.equals("likes"))throw new AssertionError("list options unavailable");
+                if(dialog==null||!origin.equals(m.page))throw new AssertionError(name+" unavailable on "+m.page);
                 break;
             case "player-menu":
                 m.menu(current());dialog=m.options;
@@ -392,8 +491,11 @@ final class VisualParity {
             for(int i=0;i<5;i++)g.items.add(new Browse.Entry("album",songs.get(i).id,"",titles[i],artists[i]));
             page.groups.add(g);data.pages.put("search",page);m.landing.restore(data);return;
         }
-        m.query="Зеркала";m.searchPanel.pages=1;m.searchPanel.next=1;
-        if(name.equals("search-blank"))return;
+        // Search merges recent plays with the supplied results. "Зеркала"
+        // can already be in the fixture history, even after a library reset.
+        boolean blank=name.equals("search-blank");
+        m.query=blank?"Лунный маяк":"Зеркала";m.searchPanel.pages=1;m.searchPanel.next=1;
+        if(blank)return;
         m.matches.addAll(songs.subList(0,2));
         StringBuilder rows=new StringBuilder("@section\tИсполнители\n");
         for(int i=0;i<4;i++)rows.append("artist\t").append(songs.get(i).id).append("\t\t").append(artists[i]).append("\t\n");
@@ -401,7 +503,9 @@ final class VisualParity {
         for(int i=0;i<4;i++)rows.append("album\t").append(songs.get(i).id).append("\t\t").append(titles[i]).append("\t").append(artists[i]).append("\n");
         m.searchPanel.sections=rows.toString();
     }
-    private Bitmap render(String label,int w,int h){
+    private Bitmap render(String requestedLabel,int w,int h){
+        boolean offset=requestedLabel.endsWith("-offset");
+        String label=offset?requestedLabel.substring(0,requestedLabel.length()-7):requestedLabel;
         width=w;height=h;bright=label.equals("player-bright");
         int inset=24;
         m.transitions.stop();m.root.setPadding(0,dp(inset),0,0);
@@ -420,14 +524,13 @@ final class VisualParity {
             return frame;
         }
         m.stack.clear();
-        m.savedOnly=label.equals("saved-menu")||label.equals("files")||label.equals("files-dark")||label.equals("minilong");
         boolean light=label.endsWith("-light")||label.equals("files");
         if(!m.news.available())put("announcements","releaseSettings".equals(label)?"1":"0");
         put("theme",light?"light":"dark");put("equalizer",label.equals("equalizer-on")?"1":"0");
         put("amoled",label.endsWith("-oled")?"1":"0");
         String page=label.replace("-dark","").replace("-light","").replace("-oled","");
         switch(page){
-            case "wave":case "wave-new":case "long":page="home";break;
+            case "wave":case "wave-new":case "wave-ready":case "wave-wait":case "long":page="home";break;
             case "editorial":case "vibes":case "release-cards":page="overview";break;
             case "collection-month":{
                 page="collection";m.rsLibrary.begin();
@@ -437,10 +540,14 @@ final class VisualParity {
                 break;
             }
             case "search-blank":case "search-results":case "search-start":searchState(label);page="search";break;
-            case "files":case "minilong":case "list-menu":case "saved-menu":page="likes";break;
-            case "settings-fade":case "settings-playback":case "settings-downloads":case "settings-recommend":case "settings-appearance":
-                page="settings";break;
+            case "files":case "minilong":case "saved-menu":page="downloads";break;
+            case "list-menu":page="likes";break;
+            case "settings-fade":case "settings-playback":page="soundPrefs";break;
+            case "settings-downloads":page="filePrefs";break;
+            case "settings-recommend":page="tastePrefs";break;
+            case "settings-appearance":page="appearance";break;
             case "lyrics-full":case "player-menu":case "devices":case "quality-sheet":case "timer":
+            case "player-fan":case "player-scroll":case "player-credit":
             case "lyrics-inline":case "player-modes":case "player-long":case "player-paused":case "player-bright":page="player";break;
             case "equalizer-on":page="equalizer";break;
             case "list-sort":catalog("playlists");page="browse";break;
@@ -458,7 +565,8 @@ final class VisualParity {
         if(label.equals("opt")||label.equals("opt-oled")){
             put("limit","1");put("fps","45");put("eco","1");put("saveArt","1");put("saveMotion","1");put("motion","1");
         }else{put("limit","0");put("eco","0");put("motion","0");}
-        boolean album=label.equals("album"),list=label.equals("playlist"),podcast=label.startsWith("podcast");
+        boolean single=label.equals("album-single");
+        boolean album=single||label.equals("album"),list=label.equals("playlist"),podcast=label.startsWith("podcast");
         boolean artist=label.equals("artist");
         if(artist){
             page="listing";Browse b=m.browse;
@@ -472,10 +580,10 @@ final class VisualParity {
             for(Landing.Def def:b.artist.blocks)def.complete=true;
         }else if(album||list||podcast){
             page="listing";Browse b=m.browse;
-            results.clear();results.addAll(songs);
+            results.clear();results.addAll(single?songs.subList(0,1):songs);
             b.artist=null;b.entity=list?"sharedList":"album";b.entityId="205";b.owner="99321";
             b.title=m.heading=podcast?"Между звёзд":list?"С ночи до утра":"Горизонт";
-            String type=podcast?"Подкаст":list?"Плейлист":"Альбом";
+            String type=podcast?"Подкаст":list?"Плейлист":single?"Сингл":"Альбом";
             b.record=new RecordCard(new String[]{"@record",b.title,type,type+" · 2026","ATLAS",list?"":"105","","Космос и его звуки.","Издатели: Студия, Орбита","Возрастное ограничение: 18+"});
             b.record.showAbout=label.endsWith("-about");
         }else{m.browse.record=null;m.browse.artist=null;m.browse.entity="";results.clear();}
@@ -485,7 +593,8 @@ final class VisualParity {
         if(label.contains("long"))a=new Track(a.id,"Незаметно исчезающие воспоминания о лете",
             "Луна, Слушатель, LUMI, Beyoncé · Una noche más",a.source,"",a.format,a.ms,a.albumId,a.artistId,a.type,"",-1,1,a.style);
         else if("wave".equals(label))a=new Track(a.id,a.title,a.artist,a.source,"",a.format,a.ms,a.albumId,a.artistId,a.type,"",-1,1,a.style);
-        put("elapsed",label.equals("player-long")||label.equals("minilong")?"177000":"76000");
+        put("elapsed",label.startsWith("wave-ready")||label.equals("wave-wait")?"0":
+            label.equals("player-long")||label.equals("minilong")?"177000":"76000");
         queue.set(0,a);index=label.equals("wave-new")?-1:0;
         boolean inline=label.startsWith("lyrics-"),modes="player-modes".equals(label);
         Lyrics.Sheet words=null;
@@ -502,14 +611,15 @@ final class VisualParity {
             for(Track song:songs)likes.add(song.id);
         }
         put("shuffle",modes?"1":"0");put("repeat",modes?"one":"off");Playback.sleepEnd=modes;
-        if("quality".equals(page)||"quality-sheet".equals(label)){
+        if("quality".equals(page)||"quality-sheet".equals(label)||"wave".equals(label)){
             Deck currentSource=new Deck(null,a,0);
             currentSource.label="FLAC · 44,1 кГц · ≈ 1030 кбит/с";
-            currentSource.medium="cache";currentSource.channels=2;currentSource.bits=24;currentSource.measured=true;
+            currentSource.medium="wave".equals(label)?"stream":"cache";currentSource.channels=2;currentSource.bits=24;currentSource.measured=true;
             Playback.remember(currentSource);
         }else Playback.remember(null);
         boolean catalogue=page.equals("overview")||page.equals("concerts");
-        put("tabs",catalogue?"home,overview,concerts,collection,likes":"");
+        put("tabs",catalogue?"home,overview,concerts,collection,likes":
+            label.startsWith("wave-ready")||label.equals("wave-wait")?"likes,home,collection":"");
         if(label.equals("more-tabs"))put("tabs","home,overview,concerts,collection,likes,playlists,favoriteAlbums,history,favoriteArtists,blocked");
         if(label.equals("editorial")||label.equals("vibes")||label.equals("release-cards"))discovery(label);
         else if(catalogue)shelves(page.equals("concerts"));
@@ -521,28 +631,63 @@ final class VisualParity {
         finally{Updates.checked=checked;}
         if("journal".equals(page)){
             m.prefPanel.bindLog(2400000,m.issuesOnly?
-                "16:03:18   Загрузки · Нет подключения к сети\n16:02:24   Коллекция · Не удалось обновить список. Повторите попытку, когда появится соединение.":
+                journalLabels("16:03:18 api_error tracks 429\n16:02:24 frames_slow player 131\n"):
                 "16:03:17   Плеер · Пауза\n16:03:12   Медиатека · Обновлён список\n16:03:10   Обложки · Загрузка из кэша");
         }
-        if("home".equals(page)&&m.wheel.carousel!=null)m.wheel.carousel.bind(stations,false);
+        if("home".equals(page)&&m.wheel.carousel!=null&&!label.equals("wave-wait"))m.wheel.carousel.bind(stations,false);
         measure();measure();
-        if(label.startsWith("settings-")&&!light){
-            int offset=label.endsWith("playback")||label.endsWith("fade")?111:label.endsWith("downloads")?364:label.endsWith("recommend")?762:998;
-            m.scroll.scrollTo(0,dp(offset));measure();
-            if(Math.abs(m.scroll.getScrollY()-dp(offset))>1)throw new AssertionError("invalid scroll range: "+label);
-        }
+        if(label.startsWith("settings-")&&!light&&m.body.getChildCount()==0)throw new AssertionError("empty settings section: "+label);
         if(inline){m.words.sync();measure();if(!m.words.onCover())throw new AssertionError("lyrics not shown");}
         if(m.search!=null){m.search.requestFocus();m.search.setCursorVisible(false);measure();}
+        if(label.equals("search-blank")){
+            View empty=Smoke.find(m.list,"По запросу «"+m.query+"» ничего не нашлось");
+            if(!m.visible.isEmpty()||empty==null||empty.getHeight()==0||!m.query.contentEquals(m.search.getText()))
+                throw new AssertionError("missing empty search result");
+        }
+        if(label.equals("logs-issue")){
+            TextView rows=m.body.findViewWithTag("rs-journal-preview");
+            View filter=Smoke.described(m.body,"Проблемы");
+            if(filter==null||!filter.isSelected()||rows==null||!rows.getText().toString().contains("HTTP 429")
+                    ||!rows.getText().toString().contains("131 мс"))throw new AssertionError("missing journal issues");
+            // ScrollView clamps to the measured end, including wrapped rows.
+            m.scroll.scrollTo(0,m.body.getHeight());
+            Rect data=new Rect(),window=new Rect();
+            rows.getDrawingRect(data);m.scroll.offsetDescendantRectToMyCoords(rows,data);
+            m.scroll.getDrawingRect(window);
+            if(m.scroll.canScrollVertically(-1))window.top+=dp(19);
+            if(data.isEmpty()||!window.contains(data))throw new AssertionError("journal rows clipped: "+data+" in "+window);
+        }
         if(page.equals("home")||page.equals("updates")||page.equals("listing")){
             View last=m.chrome.getChildAt(m.chrome.getChildCount()-1);
             int bottom=m.chrome.getHeight()-m.chrome.getPaddingBottom();
             if(Math.abs(last.getBottom()-bottom)>1)
                 throw new AssertionError("bottom bar moved with the top inset: "+label+" "+last.getBottom()+" / "+bottom);
         }
+        if(w>=600&&w>h&&h>=320&&h<=480&&"listing".equals(page)){
+            View play=m.body.findViewWithTag("entity-listen");
+            if(play==null)throw new AssertionError("no main action: "+label);
+            Rect r=new Rect();
+            play.getDrawingRect(r);m.root.offsetDescendantRectToMyCoords(play,r);
+            View viewport=m.list==null?m.scroll:m.list;
+            Rect visible=new Rect();
+            viewport.getDrawingRect(visible);m.root.offsetDescendantRectToMyCoords(viewport,visible);
+            if(!visible.contains(r)||r.height()<dp(44)||r.width()<dp(44))
+                throw new AssertionError("main action clipped: "+label+" "+w+"x"+h+" "+r+" in "+visible);
+        }
         if(artist&&(!m.browse.hasArtist()||m.entityHero==null))throw new AssertionError("artist missing");
         if(!artist&&"listing".equals(page)){
             if(m.entityHero==null||m.browse.record==null||m.browse.record.showAbout!=(m.list==null))throw new AssertionError("album header or track list");
             if(podcast&&m.body.findViewWithTag("series-content")==null)throw new AssertionError("missing podcast tabs");
+        }
+        if(("player".equals(page)||m.immersiveQueue())&&w>=320){
+            View source=Smoke.described(m.header,"Открыть источник · ");
+            View quality=Smoke.described(m.header,"Качество звука · ");
+            if(source==null||quality==null)throw new AssertionError("missing player header action");
+            Rect sourceRect=new Rect(),qualityRect=new Rect();
+            source.getDrawingRect(sourceRect);m.header.offsetDescendantRectToMyCoords(source,sourceRect);
+            quality.getDrawingRect(qualityRect);m.header.offsetDescendantRectToMyCoords(quality,qualityRect);
+            if(Math.min(sourceRect.height(),qualityRect.height())<dp(32)||Math.min(sourceRect.width(),qualityRect.width())<dp(44)||Rect.intersects(sourceRect,qualityRect))
+                throw new AssertionError("player header tap geometry "+label+" "+sourceRect+" "+qualityRect);
         }
         if("player".equals(page)&&!inline&&m.albumArt==null)throw new AssertionError("missing artwork");
         if("home".equals(page)&&w>=320){
@@ -550,7 +695,51 @@ final class VisualParity {
             if(rail==null||rail.slots()<5||rail.slots()>24)throw new AssertionError("station slots");
             if(w==390&&Math.abs(rail.position()-1)>.05f)throw new AssertionError("station offset "+rail.position());
         }
+        if(offset){
+            if(m.list!=null)m.list.scrollListBy(dp(116));else m.scroll.scrollTo(0,dp(116));
+            measure();
+            if(label.startsWith("likes")&&(m.list==null||!(m.list.getForeground() instanceof ScrollShade)
+                    ||!m.list.canScrollVertically(-1)))throw new AssertionError("likes fade missing on scroll");
+        }
         bindCovers(m.root);
+        if(label.equals("player-fan")){
+            View trigger=Smoke.described(m.body,"Качество звука");
+            if(trigger==null||!trigger.performClick()||m.fan==null)throw new AssertionError("quality fan not shown");
+            measure();measure();
+            Rect[] rects=new Rect[4];
+            for(int i=0;i<4;i++){
+                View target=m.fan.getChildAt(i);
+                Rect bounds=rects[i]=new Rect(target.getLeft(),target.getTop(),target.getRight(),target.getBottom());
+                if(bounds.left<0||bounds.top<0||bounds.right>m.fan.getWidth()||bounds.bottom>m.fan.getHeight()
+                        ||bounds.height()<dp(47)||i>0&&bounds.top<=rects[0].top)
+                    throw new AssertionError("quality fan bounds "+i+" "+bounds);
+                for(int j=0;j<i;j++)if(Rect.intersects(rects[j],bounds))throw new AssertionError("quality fan overlap "+i+" "+j);
+            }
+        }
+        if(label.equals("player-scroll")||label.equals("player-credit")){
+            View address=Smoke.described(m.root,"Моя волна по треку");
+            if(!(address instanceof ViewGroup))throw new AssertionError("track station missing");
+            ViewGroup station=(ViewGroup)address;
+            View tail=station.getChildAt(station.getChildCount()-1);
+            if(!(tail instanceof CoverView))throw new AssertionError("station thumbnail slot missing");
+            ImageView photo=(ImageView)tail;
+            // Deliver the main cover late. Its thumbnail must match it without
+            // another request, including tracks with a missing initial URL.
+            ((ImageView)m.albumArt).setImageBitmap(covers[1]);
+            if(!(photo.getDrawable() instanceof android.graphics.drawable.BitmapDrawable)||
+                ((android.graphics.drawable.BitmapDrawable)photo.getDrawable()).getBitmap()!=covers[1])
+                throw new AssertionError("stale track station thumbnail");
+            ((CoverView)photo).resetBinding();
+            if(photo.getImageAlpha()!=255)throw new AssertionError("invisible station thumbnail");
+            View credit=Smoke.described(m.root,"Исполнитель · ");
+            if(credit==null||credit.getForeground()!=null)throw new AssertionError("wrong artist feedback");
+            if(label.equals("player-credit"))credit.setPressed(true);
+            if(label.equals("player-scroll")){
+                m.scroll.scrollTo(0,dp(110));
+                if(m.scroll.getScrollY()==0)throw new AssertionError("player did not scroll");
+                if(m.header.getBackground()!=null)throw new AssertionError("solid bar over backdrop");
+            }
+        }
         Bitmap frame=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         Canvas canvas=new Canvas(frame);
         canvas.scale((float)w/m.root.getWidth(),(float)h/m.root.getHeight());

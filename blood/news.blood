@@ -15,7 +15,9 @@ fn notice(s:Map<str,str>) -> str {
     if n(s,"begin")>time || time>=n(s,"end") { return "" }
     let min=val(s,"minVersion")
     let max=val(s,"maxVersion")
-    let version=alphaVersion(val(s,"version"))
+    let installed=val(s,"version")
+    if installedRank(installed)==0 { return "" }
+    let version=alphaVersion(installed.split("cbt")[0])
     if version==0 { return "" }
     if min!="" && (alphaVersion(min)==0 || version<alphaVersion(min)) { return "" }
     if max!="" && (alphaVersion(max)==0 || version>alphaVersion(max)) { return "" }
@@ -33,6 +35,8 @@ fn notice(s:Map<str,str>) -> str {
 test "Alpha news honors dismissed ids, time, build and platform" {
     let a="op\tnotice\nid\twave-1\nversion\t0.1.0\nbuild\t2\nmaxBuild\t2\nnow\t300\nbegin\t300\nend\t340\nkind\tnews\nenabled\t1\ntitle\tВолна\n"
     assert dispatch(a)=="close\tПонятно"
+    assert dispatch(a.replace("0.1.0","0.1.1cbt6"))=="close\tПонятно"
+    assert dispatch(a.replace("0.1.0","0.1.1cbtX"))==""
     assert dispatch("$a\nminVersion\t0.1.0\naction\tupdates\n").starts_with("updates")
     assert dispatch("$a\nplatform\twindows\n")==""
     assert dispatch("$a\nend\t300\n")==""

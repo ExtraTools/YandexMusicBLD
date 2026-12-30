@@ -43,36 +43,19 @@ final class RsTrackSheet {
         GradientDrawable bg=new GradientDrawable();bg.setColor(SHEET);
         int r=dp(28);
         bg.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});root.setBackground(bg);
-        View handle=m.add(root,new FrameLayout(m),F,28);
-        View bar=m.layer((FrameLayout)handle,new View(m),40,4,Gravity.CENTER_HORIZONTAL,0,8);
+        View handle=m.add(root,new FrameLayout(m),F,40);
+        View bar=m.layer((FrameLayout)handle,new View(m),40,4,Gravity.CENTER_HORIZONTAL,0,12);
         bar.setBackground(rounded(Main.mix(SHEET,PAPER,.24f),dp(2)));
         handle.setContentDescription("Закрыть меню трека");
         handle.setOnClickListener(v->dialog.dismiss());
-        handle.setOnTouchListener(new Pull());
+        handle.setOnTouchListener(new SheetPull(root,64,dialog::dismiss));
         scroll=m.add(root,new ScrollView(m),F,W,1);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setForeground(new ScrollShade(scroll,SHEET,true));
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         list=m.col();scroll.addView(list,new ScrollView.LayoutParams(F,W));
     }
 
-    private final class Pull implements View.OnTouchListener {
-        private float start;
-        @Override public boolean onTouch(View v,MotionEvent event){
-            float delta=Math.max(0,event.getRawY()-start);
-            switch(event.getActionMasked()){
-                case MotionEvent.ACTION_DOWN:
-                    root.animate().cancel();start=event.getRawY();return true;
-                case MotionEvent.ACTION_MOVE:
-                    root.setTranslationY(delta);return true;
-                case MotionEvent.ACTION_UP:
-                    if(delta>=Math.min(dp(64),root.getHeight()*.25f)||delta<dp(5)){v.performClick();return true;}
-                    break;
-                case MotionEvent.ACTION_CANCEL:break;
-                default:return true;
-            }
-            root.animate().translationY(0).setDuration(on("motion")?145:0).start();return true;
-        }
-    }
 
     private boolean currentScreen(){
         return ticket==Net.epoch&&m.active&&!m.isDestroyed()&&!m.isFinishing()&&m.page.equals(page)&&(!playerMenu||current()==song);
@@ -112,41 +95,53 @@ final class RsTrackSheet {
         if(playerMenu)artistLine();
     }
     private void artistLine(){
-        m.spacer(list,16);
-        LinearLayout row=m.add(list,m.row(),F,36);m.inset(row,16,0);
-        if(Artwork.visible()){
+        m.spacer(list,10);
+        LinearLayout row=m.add(list,new RsDeck.Credit(m),F,48);m.inset(row,16,0);
+        if(Artwork.visible()&&!song.look(2).isEmpty()){
             CoverView face=m.add(row,new CoverView(m),36,36);
             Artwork.card(face,song.look(2),dp(54),true);
             m.spacer(row,8);
         }
         m.add(row,m.one(song.artist,17,400,STRONG),0,F,1);
         if(!song.artistId.isEmpty()&&!on("offline")){
-            m.hit(row,"","Перейти к исполнителю");
+            row.setContentDescription("Перейти к исполнителю · "+song.artist);
+            row.setFocusable(true);
             row.setOnClickListener(v->pick("artist"));
         }
     }
     private void radio(String[] line){
-        m.spacer(list,playerMenu?24:18);
+        m.spacer(list,18);
         LinearLayout box=m.add(list,m.row(),F,72);m.inset(box,16,0);
         LinearLayout wave=m.add(box,m.row(),F,F);
         wave.setBackground(rounded(PANEL,dp(20)));m.inset(wave,12,0);
         Art mark=m.add(wave,new Art(m,"burst",ON_ACCENT,24),44,44);
         mark.setBackground(rounded(ACCENT,dp(22)));m.spacer(wave,12);
         LinearLayout words=m.add(wave,m.col(),0,W,1);
-        m.add(words,m.one(line[1],13,540,DIM),F,20);
+        TextView caption=m.add(words,m.one(line[1],13,540,DIM),F,20);
+        caption.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
         m.add(words,m.one(song.title,18,800,PAPER),F,26);
+        int span=width-32;
+        if(Artwork.visible()&&span>=240){
+            int size=span<302?40:48;
+            m.spacer(wave,8);
+            CoverView art=m.add(wave,new CoverView(m),size,size);
+            art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // Share the menu header's request, including an in-flight decode.
+            m.artwork(art,song,200);
+            art.setBackground(rounded(PANEL,dp(11)));art.setClipToOutline(true);
+        }
         button(wave,line);Gestures.protect(wave);
     }
     private void row(String[] line){
         String id=line[0];
         boolean negative=id.equals("dislike")||id.equals("undislike")||id.equals("erase");
-        if(negative){
+        if(negative&&!id.equals("erase")){
             m.spacer(list,playerMenu?17:12);
             View bar=m.add(list,new View(m),F,1);bar.setBackgroundColor(LINE);
             ((LinearLayout.LayoutParams)bar.getLayoutParams()).setMargins(dp(16),0,dp(16),0);
             m.spacer(list,7);
         }
-        int ink=negative?DIM:STRONG;
+        int ink=id.equals("erase")?(light?0xffb02537:0xffff8189):negative?DIM:STRONG;
         LinearLayout row=m.add(list,m.row(),F,48);m.inset(row,16,0);m.spacer(row,6);
         m.add(row,new Art(m,line[2],ink,24),24,24);m.spacer(row,14);
         m.add(row,m.one(line[1],17,520,ink),0,F,1);button(row,line);
@@ -199,6 +194,6 @@ final class RsTrackSheet {
         int maximum=dp(Math.max(177,m.viewport(true)));
         root.measure(View.MeasureSpec.makeMeasureSpec(dp(width),View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(maximum,View.MeasureSpec.AT_MOST));
-        RsPanel.motion(dialog.getWindow());dialog.show();window.setLayout(dp(width),Math.min(maximum,root.getMeasuredHeight()));
+        RsPanel.motion(window);window.setLayout(dp(width),Math.min(maximum,root.getMeasuredHeight()));dialog.show();
     }
 }

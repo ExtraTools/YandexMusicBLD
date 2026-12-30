@@ -55,17 +55,25 @@ final class Lyrics extends Dialog {
     private int selected=-1;
     private final boolean immersive;
     private final RsMini.Overlay controls=new RsMini.Overlay();
-    private LinearLayout foot;
+    private LinearLayout foot,playerRoot;
+    private TextView signalText;
+    private int headerHeight,signalRevision;
     private int span;
     private final Runnable progress=this::transportProgress;
     private void transportProgress(){
         if(!isShowing()||!host.active||!hasFocus()||foot==null)return;
         if(!currentTrack()){dismiss();return;}
+        if(signalText!=null&&signalRevision!=Playback.signalRevision){
+            signalRevision=Playback.signalRevision;
+            String value=SignalCapsule.caption(current());
+            signalText.setText(value);
+            ((View)signalText.getParent()).setContentDescription("Качество звука · "+value);
+        }
         bindTransport();
         if(Playback.playing())h.postDelayed(progress,on("eco")?980:430);
     }
     private void bindTransport(){
-        if(controls.button==null||controls.liked!=likes.contains(track.id)){
+        if(controls.button==null){
             foot.removeAllViews();
             host.add(foot,RsMini.build(host,span,true,this::dismiss,controls),span,64);
         }
@@ -84,9 +92,9 @@ final class Lyrics extends Dialog {
         }
         int from=v.getCurrentTextColor();
         if(from==to)return;
-        if(!fade||!v.isAttachedToWindow()){v.setTextColor(to);return;}
+        if(!fade||!v.isAttachedToWindow()||!RsStrip.effects()){v.setTextColor(to);return;}
         android.animation.ValueAnimator a=android.animation.ValueAnimator.ofArgb(from,to);
-        a.setDuration(280);
+        a.setDuration(250);a.setInterpolator(RsStrip.EASE);
         a.addUpdateListener(value->{
             if(v.getTag()==a&&v.isAttachedToWindow())v.setTextColor((Integer)value.getAnimatedValue());
             else value.cancel();
@@ -125,7 +133,7 @@ final class Lyrics extends Dialog {
         }
     };
     Lyrics(Main activity,Track t,Sheet data){
-        super(activity,light&&(blood||current()!=t)?android.R.style.Theme_Material_Light_NoActionBar:android.R.style.Theme_Material_NoActionBar);host=activity;track=t;sheet=data;immersive=!blood&&current()==t;
+        super(activity,light&&current()!=t?android.R.style.Theme_Material_Light_NoActionBar:android.R.style.Theme_Material_NoActionBar);host=activity;track=t;sheet=data;immersive=current()==t;
     }
     private boolean currentTrack(){return current()!=null&&current().id.equals(track.id);}
     void positionChanged(){
@@ -136,7 +144,7 @@ final class Lyrics extends Dialog {
         if(selected<0||scrolling)return;
         int row=selected+content.getHeaderViewsCount();
         int offset=immersive?topOffset():Math.max(dp(40),content.getHeight()/3);
-        if(immersive?RsStrip.effects():on("motion")&&!on("eco"))content.smoothScrollToPositionFromTop(row,offset,350);
+        if(immersive?RsStrip.effects():on("motion")&&RsStrip.animationsAllowed())content.smoothScrollToPositionFromTop(row,offset,350);
         else content.setSelectionFromTop(row,offset);
     }
     private int topOffset(){
@@ -174,8 +182,10 @@ final class Lyrics extends Dialog {
             }
             boolean manual=manualUntil>SystemClock.uptimeMillis()||scrolling;
             if(caption!=null){
-                caption.setText(!usable?"Сейчас играет другой трек":manual?"К текущей строке":"Нажми на строку для перехода");
-                caption.setTextColor(manual&&usable?MARK:DIM);
+                String instruction=!usable?"Сейчас играет другой трек":manual?"К текущей строке":"Нажми на строку для перехода";
+                int tint=manual&&usable?MARK:DIM;
+                if(!instruction.contentEquals(caption.getText()))caption.setText(instruction);
+                if(caption.getCurrentTextColor()!=tint)caption.setTextColor(tint);
             }
             if((changed||returnToLine)&&!manual&&usable){returnToLine=false;follow();}
             int upcoming=row+1<sheet.lines.size()?sheet.lines.get(row+1).ms:0;
@@ -196,6 +206,8 @@ final class Lyrics extends Dialog {
         if(focus){returnToLine=true;h.post(sync);}
     }
     @Override public void onStop(){
+        if(playerRoot!=null&&host.capsule!=null&&host.capsule.getParent()==playerRoot.getParent())
+            host.capsule.dismiss(false);
         h.removeCallbacksAndMessages(null);
         if(content!=null)updateVisibleLines(false);
         super.onStop();
@@ -213,14 +225,17 @@ final class Lyrics extends Dialog {
         control=transport(bar,Playback.playing()?"pause":"play");
         }
         content=host.add(root,new Gestures.Songs(host),-1,0,1);content.setDivider(null);
-        content.setVerticalFadingEdgeEnabled(!immersive);content.setFadingEdgeLength(dp(32));
+        // Native edge masking keeps the sloping cover colours visible
+        // through a partially scrolled lyric instead of cutting the glyphs.
+        content.setVerticalFadingEdgeEnabled(true);
+        content.setFadingEdgeLength(dp(immersive?26:32));
         content.setVerticalScrollBarEnabled(false);
         if(immersive){
             // Put the lead-in and tail in the scrolling content. Padding causes
             // ListView to push the last line to the bottom on taller phones.
             content.setPadding(0,0,0,0);
             content.addHeaderView(gap(topOffset()),null,false);
-            int tail=sheet.synced()?Math.max(dp(32),dp(host.viewport(true)-56-88)-topOffset()-dp(48)):dp(24);
+            int tail=sheet.synced()?Math.max(dp(32),dp(host.viewport(true)-headerHeight-88)-topOffset()-dp(48)):dp(24);
             content.addFooterView(gap(tail),null,false);
         }else{
             content.setClipToPadding(false);content.setPadding(0,dp(8),0,dp(148));
@@ -260,23 +275,24 @@ final class Lyrics extends Dialog {
             bindTransport();
         }
     }
+    void bindSignal(View target,TextView detail){
+        signalText=detail;signalRevision=Playback.signalRevision;
+        host.hit(target,"","Качество звука · "+detail.getText());
+        target.setOnClickListener(v->{
+            if(currentTrack())SignalCapsule.toggle(host,current(),null,playerRoot);
+        });
+    }
     private void playerHeader(LinearLayout root){
-        LinearLayout bar=host.add(root,host.row(),-1,56);
-        int side=Math.max(33,Math.min(48,(host.viewport(false)-122)/4));
-        Art back=host.add(bar,new Art(host,"collapse",0xe6ffffff,22),side,48);
+        playerRoot=root;
+        int width=host.viewport(false);
+        headerHeight=RsDeck.headerHeight(width,host.viewport(true));
+        LinearLayout bar=host.add(root,host.row(),-1,headerHeight);
+        int side=RsDeck.buttonWidth(width);
+        Art back=host.add(bar,new Art(host,"collapse",WHITE,22),side,48);
         back.setOnClickListener(v->dismiss());back.setContentDescription("Свернуть текст");
-        host.add(bar,host.icon("share","shareTrack","Поделиться треком",WHITE,21),side,48);
-        LinearLayout labels=host.add(bar,host.col(),0,Main.W,1);
+        host.add(bar,host.icon("share","shareTrack","Поделиться треком",WHITE,20),side,48);
         String title=NowPlaying.origin()[3];
-        TextView name=host.add(labels,host.one(title.isEmpty()?"Сейчас играет":title,14,550,WHITE),Main.F,19);
-        name.setGravity(Gravity.CENTER);
-        String fmt=RsHome.signal(track);
-        if(!fmt.isEmpty()){
-            LinearLayout signal=host.add(labels,host.row(),Main.F,20);signal.setGravity(Gravity.CENTER);
-            if(host.viewport(false)>=342){host.add(signal,new SignalMark(host,ACCENT),13,13);host.spacer(signal,5);}
-            host.add(signal,host.one(fmt,13,710,ACCENT),Main.W,20);
-        }
-        labels.setOnClickListener(v->{dismiss();host.act("openSource");});
+        RsDeck.headerLabels(host,bar,width,side,headerHeight==48,title.isEmpty()?"Сейчас играет":title,false,this);
         host.add(bar,host.icon("devices","devices","Устройства",WHITE,21),side,48);
         Art next=host.add(bar,new Art(host,"queue",WHITE,22),side,48);
         next.setContentDescription("Очередь");

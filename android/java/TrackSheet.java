@@ -1,6 +1,5 @@
 package app.local.yandexmusicbld;
 
-import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 import java.util.function.Consumer;
@@ -23,49 +22,10 @@ final class TrackSheet {
     }
     static void open(Main h,Track song,String data,Consumer<String> pick){
         if(!h.active||h.isFinishing()||data.isEmpty())return;
-        if(!blood){new RsTrackSheet(h,song,pick).show(data);return;}
-        ChoiceSheet.Frame frame=new ChoiceSheet.Frame(h,"Действия с треком");
-        heading(h,frame,song);
-        LinearLayout strip=h.add(frame.list,h.row(),F,90);h.inset(strip,1,7);
-        boolean destructive=false;
-        for(String row:data.split("\n")){
-            String[] fields=row.split("\t",-1);
-            if(fields.length<3)continue;
-            String id=fields[0],caption=fields[1],glyph=fields[2];
-            boolean danger="delete".equals(glyph);
-            int tint=danger||"liked".equals(glyph)?MARK:PAPER;
-            LinearLayout button;
-            if(fields.length==4){
-                if(strip.getChildCount()>0)h.spacer(strip,5);
-                button=h.add(strip,h.col(),0,F,1);button.setGravity(Gravity.CENTER);
-                button.setBackground(rounded(tint==MARK?SELECTED:INK,dp(16)));
-                h.add(button,new Art(h,glyph,tint,23),37,36);
-                TextView text=h.add(button,h.one(fields[3],12,740,tint),F,22);
-                text.setGravity(Gravity.CENTER);h.inset(text,2,0);
-                text.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,TypedValue.COMPLEX_UNIT_SP);
-            }else{
-                if(danger&&!destructive){
-                    h.spacer(frame.list,7);
-                    View rule=h.add(frame.list,new View(h),F,1);rule.setBackgroundColor(light?0x16000000:0x18ffffff);
-                    destructive=true;h.spacer(frame.list,5);
-                }
-                button=h.add(frame.list,h.row(),F,W);button.setMinimumHeight(dp(50));h.inset(button,9,7);
-                h.add(button,new Art(h,glyph,danger?MARK:DIM,20),30,30);h.spacer(button,12);
-                h.add(button,h.txt(caption,15,640,tint),0,W,1);
-            }
-            button.setFocusable(true);
-            for(int i=0;i<button.getChildCount();i++)
-                button.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            h.hit(button,"",caption);
-            button.setOnClickListener(v->{
-                if(!frame.current()||!frame.dialog.isShowing())return;
-                frame.dialog.dismiss();pick.accept(id);
-            });
-        }
-        frame.present(null);
+        new RsTrackSheet(h,song,pick).show(data);
     }
     static void about(Main h,Track song){
-        if(!blood&&!song.local()&&!on("offline")&&Net.signed()){
+        if(!song.local()&&!on("offline")&&Net.signed()){
             RsInfoSheets.about(h,song);return;
         }
         metadata(h,song);

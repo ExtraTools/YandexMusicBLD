@@ -3,12 +3,8 @@ namespace bld
 // Semantic colors of mobile RS 2.3.2 (android/ui/common.slint, global T).
 // text, muted, mark, panel, canvas, highlighted row, primary, on-primary,
 // mini player, raised, destructive, sheet, separator and strong text.
-// Blood is a separate choice, never selected implicitly by night mode.
 fn palette(s:Map<str,str>) -> str {
     let v=appearance(s)
-    if v=="blood" {
-        return "blood fffafd bdb7c0 ff314d 19171b 060406 330c17 ff314d fffafd 251d23 41333b ff8796 19171b 24ffffff f8e9ee"
-    }
     if v=="amoled" {
         return "amoled fafafa b4b4bf ffeb00 0c0c0e 000000 282406 ffeb00 141419 111113 1a1a1d ff8e95 000000 20ffffff e6e6e6"
     }
@@ -17,18 +13,18 @@ fn palette(s:Map<str,str>) -> str {
     }
     "dark fafafa b4b4bf ffeb00 17171b 000000 302d19 ffeb00 141419 232328 303037 ff8e95 1e1e23 14ffffff e6e6e6"
 }
-test "RS starts in dark mode and Blood is an independent fifth theme" {
+test "four themes and safe fallback for retired settings" {
     let plan="op\tpalette\n"
     assert dispatch(plan).starts_with("dark fafafa b4b4bf ffeb00 17171b 000000")
-    assert dispatch("$plan\ntheme\tblood\nday\t1").starts_with("blood fffafd bdb7c0 ff314d")
+    assert dispatch("$plan\ntheme\tblood\nday\t1").starts_with("dark fafafa")
     assert dispatch("$plan\ntheme\tsystem\nday\t1").starts_with("light 141419")
     assert dispatch("$plan\ntheme\tsystem\nday\t0").starts_with("dark fafafa")
     assert dispatch("$plan\ntheme\tsystem\namoled\t1").starts_with("amoled fafafa")
-    assert dispatch("op\tevent\naction\ttheme:blood")=="theme\tblood"
+    assert dispatch("op\tevent\naction\ttheme:blood")==""
     let page=dispatch("op\tui\npage\tappearance\ntheme\tblood")
-    assert page.contains("theme:blood\tBlood\tКрасный шёлк и хром\tcheck")
+    assert !page.contains("theme:blood") && page.contains("Графитовые панели и жёлтый акцент\tcheck")
     assert page.contains("theme:amoled\tAMOLED")
-    for key in ["dark","light","blood","amoled","system"] {
+    for key in ["dark","light","amoled","system"] {
         assert dispatch("$plan\ntheme\t$key").split(" ").len()==15
     }
 }
@@ -42,14 +38,16 @@ fn rsWave(s:Map<str,str>) -> str {
     let available=capDp(n(s,"height"),210,8192)
     let top=std.num.min(n(s,"top"),132u64)
     let wide=yes(s,"wide") || !yes(s,"safe") && w>=540 && w>available
-    let h=std.num.max(available,if wide { 254u64 } else { 350u64 })
+    let h=std.num.max(available,if wide { 254u64 } else { 304u64 })
     let playing=yes(s,"current")
     let col=if wide { std.num.min(600u64,(w*52+50)/100) } else { std.num.min(560u64,w) }
     let left=if wide { 0u64 } else { (w-col)/2 }
     let edge=if playing { capDp((std.num.max(col,284u64)-284)*10/34,10,32) } else { capDp(col*76/1000,12,32) }
     let wheel=if wide { std.num.max(lowered(76,top),lowered((h+top-176)/2,top)) }
-        else { std.num.max(242u64,h-capDp((h*26+50)/100,142,202)) }
-    let pad=if playing && wheel>=284 { 106u64 } else { 68u64 }
+        else { std.num.min(h-108,std.num.max(242u64,h-capDp((h*26+50)/100,142,202))) }
+    // Let the extra 38 dp grow into the free space. A one-pixel resize
+    // must not move the transport back up to make room for a signal badge.
+    let pad=if playing { capDp(lowered(wheel,178),68,106) } else { 68u64 }
     let track=if wide { std.num.min(std.num.max(184u64,lowered(((h+top)*64+50)/100,top)),h-66) }
         else { std.num.min(h-66,wheel-capDp((h*16+50)/100,pad,138)) }
     let size=capDp(std.num.max(track,130u64)-130,48,96)
@@ -84,6 +82,18 @@ test "short displays retain the controls, wide mode puts the wheel to the right"
     let noArt=dispatch("op\trsWave\nwidth\t390\nheight\t754\ncurrent\t1\nhideArt\t1").split("\t")
     assert noArt[7]=="359" && noArt[8]=="64"
     assert dispatch("op\trsWave\nwidth\t390\nheight\t754").split("\t")[10]=="no"
+}
+test "one dp of extra space never kicks the transport up when the format appears" {
+    let last=0u64
+    for h in 304..520 {
+        let line=dispatch("op\trsWave\nwidth\t320\nheight\t$h\ncurrent\t1").split("\t")
+        let y=std.num.parse_u64(line[6]) ?? 0
+        let cards=std.num.parse_u64(line[12]) ?? 0
+        assert y>=last && (last==0 || y<=last+1)
+        assert y+68<=cards
+        assert (line[10]=="yes") == (y+106<=cards)
+        last=y
+    }
 }
 
 // RS colour stations, emitted in shader order. The per-track seed keeps the
@@ -122,7 +132,7 @@ fn rsPlayer(s:Map<str,str>) -> str {
     let body=std.num.min(w,if split {1040u64} else {600u64})
     let left=(w-body)/2
     let edge=capDp((w*55+500)/1000,16,24)
-    let top=if split {52u64} else {capDp((lowered(display,600)*32+50)/100,60,104)}
+    let top=if split {52u64} else {capDp((lowered(display,600)*32+50)/100,64,104)}
     let room=h-top
     let fits=room>=394
     let size=if split {
@@ -167,6 +177,8 @@ test "player copies RS portrait and short landscape anchors" {
         let w=std.num.parse_u64(x) ?? 0
         let h=std.num.parse_u64(y) ?? 0
         assert box+side<=w && side>=102
+        let photoY=std.num.parse_u64(f[5]) ?? 0
+        if w<440 || w<=h { assert photoY>=64 } else { assert photoY>=48 }
         let mainX=std.num.parse_u64(f[7]) ?? 0
         let mainY=std.num.parse_u64(f[8]) ?? 0
         let base=std.num.parse_u64(f[17]) ?? 0
@@ -207,10 +219,10 @@ fn rsChrome(s:Map<str,str>) -> str {
     let rail=w>=600 && h+std.num.min(n(s,"insets"),256u64)>=300
     let pane=if rail { w-88 } else { w }
     let space=lowered(h,56)
-    let device=page=="likes" && yes(s,"saved")
+    let device=page=="downloads"
     let tabs=!rail && (page=="home" || !yes(s,"typing") && space>=if device { 300u64 } else { 144u64 })
     let need=if device { 220u64 }
-        else if page=="testing" || page=="updates" { 254u64 }
+        else if page=="updates" { 254u64 }
         else if page=="equalizer" { if pane>=488 { 214u64 } else { 342u64 } }
         else { 80u64 }
     let base=if tabs { 148u64 } else { 84u64 }
@@ -222,14 +234,14 @@ test "rail and compact page bar follow the RS reference breakpoints" {
     let base="op\trsChrome\ntrack\t1\n"
     let rail="$base\nwidth\t720\nheight\t316\n"
     assert dispatch("$rail\npage\thome")=="r"
-    assert dispatch("$rail\npage\tlikes\nsaved\t1")=="r"
-    assert dispatch("$rail\npage\ttesting")=="r"
+    assert dispatch("$rail\npage\tdownloads")=="r"
+    assert dispatch("$rail\npage\tupdates")=="r"
     assert dispatch("$rail\npage\tsettings")=="rm"
     assert dispatch("$rail\npage\tequalizer")=="r"
     assert dispatch("$rail\npage\tqueue")==""
     assert dispatch("$rail\npage\tabout")==""
     assert dispatch("$base\nwidth\t390\nheight\t818\npage\tabout")==""
-    let compact="$base\nwidth\t390\npage\tlikes\nsaved\t1\n"
+    let compact="$base\nwidth\t390\npage\tdownloads\n"
     assert dispatch("$compact\nheight\t355")==""
     assert dispatch("$compact\nheight\t356")=="t"
     assert dispatch("$compact\nheight\t423")=="t"

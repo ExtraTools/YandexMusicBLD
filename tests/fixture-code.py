@@ -10,9 +10,14 @@ def replace_method(start,stop,body):
     a=net.index(start)
     b=net.index(stop,a)
     net=net[:net.index("{",a)+1]+"\n        "+body+"\n    }\n"+net[b:]
-replace_method("    static int transport(","    static synchronized String deviceId(","return Fixtures.network;")
+replace_method("    static int transport(","    static boolean likesOnline(","return Fixtures.network;")
+replace_method("    static boolean likesOnline(","    static synchronized String deviceId(","return Fixtures.network!=0;")
 replace_method("    static byte[] sendWithMethod(","    static JSONObject oauth(","return Fixtures.send(address,token,post,json,oauth).getBytes(StandardCharsets.UTF_8);")
-replace_method("    static HttpsURLConnection range(","    static Lyrics.Sheet lyrics(","return Fixtures.range(link,position);")
+# Keep the production limits, timeouts, redirect logic and Range headers.
+# Replace only the physical connection so tests cannot reach a real host.
+connect="HttpsURLConnection c=(HttpsURLConnection)u.openConnection();"
+assert net.count(connect)==1 and net.index(connect)>net.index("private static HttpsURLConnection open(")
+net=net.replace(connect,"HttpsURLConnection c=Fixtures.range(u.toString(),position,last);")
 (out/"gen"/"ApiConfig.java").write_text("""
 package app.local.yandexmusicbld;
 final class ApiConfig {

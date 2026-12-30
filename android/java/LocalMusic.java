@@ -17,7 +17,7 @@ import static app.local.yandexmusicbld.Core.*;
 
 final class LocalMusic {
     static final int FILES=8, FOLDER=9, AUDIO=10, MAX=20000;
-    private static final ExecutorService scanner=Executors.newSingleThreadExecutor();
+    private static final ExecutorService scanner=Workers.pool("scan",1);
     private static final String PERMISSION=Build.VERSION.SDK_INT>=33?"android.permission.READ_MEDIA_AUDIO":"android.permission.READ_EXTERNAL_STORAGE";
     private final Main host;
     private final AtomicBoolean cancelled=new AtomicBoolean();
@@ -104,7 +104,7 @@ final class LocalMusic {
                 int added=library.size()-before;
                 Journal.event("imported",added);
                 host.toast("Найдено · "+found.size()+"   Новых · "+added+(issue.isEmpty()?"":"\n"+issue));
-                if(host.active&&!host.page.equals("local")&&!("likes".equals(host.page)&&host.savedOnly))host.go("local");
+                if(host.active&&!host.page.equals("local")&&!host.rsSaved.enabled())host.go("local");
                 Offline.refresh();update();
             });
         });

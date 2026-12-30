@@ -1,7 +1,8 @@
 namespace bld
 
-// A single alarm near the end of the track replaces polling for an overlap.
-// "prime" is a request to prepare the next media source, not a play event.
+// Use one alarm at a time. After the current song stabilizes, keep a
+// bounded network prefix, or prepare a saved song directly. The second
+// stage owns one decoder and never records a play event before handoff.
 fn transition(s:Map<str,str>) -> str {
     if !yes(s,"playing") || !yes(s,"autonext") || yes(s,"seeking") || yes(s,"buffering") { return "" }
     if yes(s,"sleepEnd") || yes(s,"episode") || val(s,"repeat")=="one" { return "" }
@@ -17,12 +18,35 @@ fn transition(s:Map<str,str>) -> str {
     let fade=std.num.min(requested,half)
     if fade==0 && !yes(s,"preload") { return "" }
     if !yes(s,"local") && (yes(s,"offline") || !yes(s,"preload")) { return "" }
-    let guard=if yes(s,"local") { if fade>=5000 { 9000u64 } else { 4500u64 } } else { 14000u64 }
+    // Allow time for one more request on the final item in a wave batch.
+    // Once its metadata arrives, use the normal one-decoder lookahead.
+    let cost=std.num.min(n(s,"prepareMs"),24000)
+    let guard=if yes(s,"tailBatch") { std.num.max(20000,cost+12000) }
+              else if yes(s,"local") { if fade>=5000 { 9000u64 } else { 4500u64 } }
+              // On mobile keep the small prefix for longer. Avoid a full
+              // decoder and its read-ahead for most of a short song. Leave
+              // the requested overlap intact even with a slow last open.
+              else if yes(s,"metered") {
+                  if yes(s,"prefixReady") { std.num.min(8000,3000+cost/3) }
+                  else { std.num.max(5000,cost+2500) }
+              }
+              else { std.num.max(14000,cost+8000) }
     if !yes(s,"primed") {
         if yes(s,"pending") || remaining<380 { return "" }
-        if remaining>fade+guard { let delay=remaining-fade-guard
-             return "alarm\t$delay" }
-        return "prime"
+        if remaining<=fade+guard { return "prime" }
+        let delay=remaining-fade-guard
+        // Do not chase skipped items or spend bytes fighting a rebuffer.
+        // On very long entries wait until the URL will still be fresh.
+        if yes(s,"early") && yes(s,"preload") && !yes(s,"tailBatch") && delay>1000 {
+            let stable=if yes(s,"local") { 900u64 } else { 1800+std.num.min(cost/3,3000) }
+            let wait=if pos<stable { stable-pos } else { 0u64 }
+            let expiry=if remaining>240000 && !yes(s,"local") { remaining-240000 } else { 0u64 }
+            let until=std.num.min(delay,std.num.max(wait,expiry))
+            if until>0 { return "alarm\t$until" }
+            if yes(s,"local") { return "prime" }
+            return "prefix"
+        }
+        return "alarm\t$delay"
     }
     if fade==0 { return "" }
     if remaining>fade { let delay=remaining-fade
@@ -32,23 +56,64 @@ fn transition(s:Map<str,str>) -> str {
 }
 fn playbackOptions(s:Map<str,str>) -> str {
     let ui=head("Воспроизведение","back","")
-    ui.push(group("Между треками"))
-    ui.push(item("fadeTime","Плавный переход",val(s,"fadeLabel"),"wave"))
-    ui.push(opt(s,"preload","Готовить первый и следующий треки","download"))
-    if yes(s,"preload") { ui.push(text("Для Моей волны заранее получаем список и ссылку на первый трек. Музыка заиграет после нажатия.")) }
+    ui.push(group("Очередь"))
+    ui.push(opt(s,"preload","Предзагрузка треков","download"))
+    if yes(s,"preload") { ui.push(text("BLD заранее готовит начало следующего трека. Если музыка уже скачана, она играет с устройства.")) }
     if !yes(s,"preload") { ui.push(text("Без предзагрузки плавный переход доступен для файлов на устройстве.")) }
     if yes(s,"eco") && !yes(s,"savePrefetch") { ui.push(text("Предзагрузка приостановлена для экономии заряда.")) }
-    ui.push(group("Управление"))
-    ui.push(item("tempo","Скорость",val(s,"speedLabel"),"speed"))
     ui.push(opt(s,"autonext","Играть следующий трек","next"))
     if yes(s,"autonext") { ui.push(opt(s,"autowave","После очереди включать Мою волну","wave")) }
-    ui.push(opt(s,"addToEnd","Добавлять треки в конец плейлиста","queue"))
+    ui.push(group("Управление"))
+    ui.push(item("tempo","Скорость",val(s,"speedLabel"),"speed"))
     ui.push(opt(s,"resume","Запоминать позицию","clock"))
     ui.push(opt(s,"plainLyrics","Текст без синхронизации","queue"))
     ui.push(group("История"))
     ui.push(opt(s,"private","Приватное прослушивание","profile"))
     ui.push(text("В приватном режиме BLD не пополняет историю и не отправляет события прослушивания. Сервис по-прежнему получает запросы на музыку."))
     ui
+}
+test "one wave continuation is scheduled before decoder preparation" {
+    let tail="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\ntailBatch\t1\nduration\t90000\nposition\t30000\n"
+    assert dispatch(tail)==""
+    let warm="${tail}preload\t1\n"
+    assert dispatch(warm)=="alarm\t40000"
+    assert dispatch("${warm}position\t72000\n")=="prime"
+    assert dispatch("${warm}sleepEnd\t1\n")==""
+    assert dispatch("${warm}offline\t1\n")==""
+    assert dispatch("${warm}eco\t1\n")==""
+    assert dispatch("${warm}episode\t1\n")==""
+    assert dispatch("${warm}pending\t1\n")==""
+    assert dispatch("${warm}repeat\tone\n")==""
+}
+test "smart preload waits for stable audio, uses one prefix and adapts to slow sources" {
+    let a="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\nduration\t160000\npreload\t1\n"
+    let b="${a}early\t1\n"
+    assert dispatch(b)=="alarm\t1800"
+    assert dispatch("${b}position\t1900")=="prefix"
+    assert dispatch("${b}position\t1900\nlocal\t1")=="prime"
+    assert dispatch("${b}position\t135000\nprepareMs\t18000")=="prime"
+    assert dispatch("${b}position\t2000\nprepareMs\t18000")=="alarm\t2800"
+    assert dispatch("${a}position\t2000")=="alarm\t144000"
+    assert dispatch("${b}position\t2000\npending\t1")==""
+    assert dispatch("${b}position\t2000\noffline\t1")==""
+    assert dispatch("${b}position\t2000\neco\t1")==""
+    assert dispatch("${b}position\t2000\nnextEpisode\t1")==""
+    assert dispatch("${b}position\t2000\nrepeat\tone")==""
+    assert dispatch("${b}position\t2000\nsleepEnd\t1")==""
+    assert dispatch("${b}position\t2000\ntailBatch\t1")=="alarm\t138000"
+    assert dispatch("${b}position\t2000\nbuffering\t1")==""
+}
+test "metered streams keep the prefix until the final decoder window" {
+    let m="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\nduration\t14000\npreload\t1\nmetered\t1\n"
+    assert dispatch("${m}early\t1\n")=="alarm\t1800"
+    assert dispatch("${m}early\t1\nposition\t2000\n")=="prefix"
+    assert dispatch("${m}position\t2000\n")=="alarm\t7000"
+    assert dispatch("${m}position\t9000\nprefixReady\t1\n")=="alarm\t2000"
+    assert dispatch("${m}position\t11000\nprefixReady\t1\n")=="prime"
+    assert dispatch("${m}position\t5000\nprefixReady\t1\nfade\t6\n")=="prime"
+    assert dispatch("${m}position\t5000\nprepareMs\t12000\n")=="prime"
+    assert dispatch("${m}position\t5000\nlocal\t1\nearly\t1\n")=="prime"
+    assert dispatch("${m}position\t11000\neco\t1\n")==""
 }
 test "fade waits for the next prepared song and protects podcasts" {
     let start="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\nfade\t6\nduration\t132000\nposition\t126000\n"

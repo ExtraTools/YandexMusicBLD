@@ -15,14 +15,22 @@ import static app.local.yandexmusicbld.Core.*;
 // Android owns TLS, device secrets, sockets and storage. Routing, field
 // selection, queue transitions and the authorization state machine are Blood.
 final class Net {
-    static final ExecutorService io=Executors.newFixedThreadPool(3);
+    static final ExecutorService io=Workers.pool("api",3);
+    // Library synchronization, artist pages and device login may all block.
+    // The requested station and its continuation have their own bounded lane.
+    private static final ExecutorService stations=Workers.pool("wave",2);
+    static void station(int expected,MediaRequest request,Runnable work){
+        stations.execute(()->run(expected,()->request.run(work)));
+    }
     static final Handler ui=new Handler(Looper.getMainLooper());
     static final String API="https://api.music.yandex.net",OAUTH="https://oauth.yandex.ru";
     static volatile int epoch;
     private static final Object sessions=new Object();
     private static final ThreadLocal<Integer> requestedEpoch=new ThreadLocal<>();
+    private static String lastWaveOptions;
+    private static long optionsUntil;
     static int invalidate(){
-        synchronized(sessions){return ++epoch;}
+        synchronized(sessions){lastWaveOptions=null;return ++epoch;}
     }
     static void run(int expected,Runnable work){
         if(expected!=epoch)return;
@@ -30,7 +38,11 @@ final class Net {
         try{work.run();}finally{requestedEpoch.remove();}
     }
     static void async(int expected,Runnable work){io.execute(()->run(expected,work));}
+    static void async(int expected,MediaRequest request,Runnable work){
+        async(expected,()->request.run(work));
+    }
     static void guard()throws InterruptedIOException{
+        MediaRequest.check();
         Integer e=requestedEpoch.get();
         if((e!=null&&e!=epoch)||on("offline"))throw new InterruptedIOException();
     }
@@ -40,6 +52,15 @@ final class Net {
         android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
         if(caps==null||!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET))return 0;
         return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)?2:1;
+    }
+    static boolean likesOnline(){
+        try{
+            android.net.ConnectivityManager cm=app.getSystemService(android.net.ConnectivityManager.class);
+            if(cm==null)return true;
+            android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return caps!=null&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                &&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        }catch(SecurityException unavailable){return true;}
     }
     static synchronized String deviceId(){
         String value=get("device");
@@ -113,13 +134,7 @@ final class Net {
         return new String(readBytes(is,max),StandardCharsets.UTF_8);
     }
     private static byte[] readBytes(InputStream is,int max)throws Exception{
-        try(InputStream input=is;ByteArrayOutputStream out=new ByteArrayOutputStream()){
-            if(input==null)throw new IOException();
-            byte[] buf=new byte[16384];
-            int n;
-            while((n=input.read(buf))!=-1){if(n+out.size()>max)throw new IOException();out.write(buf,0,n);}
-            return out.toByteArray();
-        }
+        return BoundedBody.read(is,-1,max,null);
     }
     static byte[] send(String address,String token,String post,boolean json,boolean oauth)throws Exception{
         return sendWithMethod(address,token,post,json,oauth,post==null?"GET":"POST");
@@ -130,6 +145,7 @@ final class Net {
         if(!dest.getHost().equals(oauth?"oauth.yandex.ru":"api.music.yandex.net"))throw new IOException();
         HttpsURLConnection cn=(HttpsURLConnection)dest.openConnection();
         try{
+            if(!oauth)MediaRequest.watch(cn);
             cn.setInstanceFollowRedirects(false);cn.setUseCaches(false);
             cn.setConnectTimeout(12000);cn.setReadTimeout(18000);
             cn.setRequestProperty("Accept-Language","ru");
@@ -151,8 +167,9 @@ final class Net {
             int rc=cn.getResponseCode();
             if(oauth&&rc==400)return readBytes(cn.getErrorStream(),262144);
             if(rc<200||rc>=300)throw new Status(rc,cn);
-            return readBytes(cn.getInputStream(),oauth?262144:4*1024*1024);
-        }finally{cn.disconnect();}
+            long bytes=cn.getContentEncoding()==null?cn.getContentLengthLong():-1;
+            return BoundedBody.read(cn.getInputStream(),bytes,oauth?262144:4*1024*1024,null);
+        }finally{MediaRequest.detach(cn);cn.disconnect();}
     }
     static JSONObject oauth(String path,String... params)throws Exception{
         long begin=Journal.now();
@@ -361,6 +378,28 @@ final class Net {
         }
         return batch("wave",station,"");
     }
+    // Repeated "new wave" taps do not need a second round-trip for the
+    // account's default filters. Never cache tracks or sessions here.
+    private static String stationOptions()throws Exception{
+        if(prefs.contains("waveOptions"))return get("waveOptions");
+        int owner=epoch;
+        guard();
+        synchronized(sessions){
+            if(owner==epoch&&lastWaveOptions!=null&&SystemClock.elapsedRealtime()<optionsUntil)
+                return lastWaveOptions;
+        }
+        String defaults;
+        try{defaults=decode("stationLast",bytes("stationLast","",""));}
+        catch(Status s){
+            if(!"restart".equals(call("waveFallback","code",s.code)))throw s;
+            return "";
+        }
+        guard();
+        synchronized(sessions){
+            if(owner==epoch){lastWaveOptions=defaults;optionsUntil=SystemClock.elapsedRealtime()+60000;}
+        }
+        return defaults;
+    }
     static Batch batch(String type,String id,String q)throws Exception{
         if(type.equals("artist")){
             Batch all=new Batch();Set<String> seen=new HashSet<>();
@@ -373,9 +412,7 @@ final class Net {
             return all;
         }
         if(type.equals("wave")&&id.isEmpty()&&q.isEmpty()){
-            q=get("waveOptions");
-            if(!prefs.contains("waveOptions"))try{q=decode("stationLast",bytes("stationLast","",""));}
-            catch(Status s){if(!"restart".equals(call("waveFallback","code",s.code)))throw s;}
+            q=stationOptions();
         }
         byte[] raw=bytes(type,id,q);
         Batch b=new Batch();
@@ -388,6 +425,7 @@ final class Net {
         LinkedHashMap<String,Track> models=new LinkedHashMap<>();
         boolean ordered=type.equals("sharedList")||type.equals("playlist")||type.equals("uuidList");
         ArrayList<String> order=new ArrayList<>();
+        boolean family=on("family")&&(type.equals("wave")||type.equals("more"));
         for(String line:decoded.split("\n")){
             String[] parts=line.split("\t",-1);
             if((parts.length==8||parts.length==10||parts.length==11)&&parts[0].equals("@record")){b.record=new RecordCard(parts);continue;}
@@ -396,7 +434,7 @@ final class Net {
             if(parts.length==2&&parts[0].equals("@id")){if(!models.containsKey(parts[1]))models.put(parts[1],null);if(ordered)order.add(parts[1]);continue;}
             if(parts.length<8||parts.length>10)continue;
             Track t=readTrack(parts,b.batch);
-            if(on("family")&&(type.equals("wave")||type.equals("more"))&&t.explicit)continue;
+            if(family&&t.explicit)continue;
             if(ordered){order.add(t.id);models.put(t.id,t);}
             else if(type.equals("history")||type.equals("familiar"))models.put(t.id,t);else b.tracks.add(t);
         }
@@ -415,19 +453,43 @@ final class Net {
     }
     static HttpsURLConnection publicData(String link)throws Exception{return range(link,-1);}
     static HttpsURLConnection range(String link,long position)throws Exception{
+        return range(link,position,-1);
+    }
+    static HttpsURLConnection imageData(String link)throws Exception{
+        return open(link,-1,-1,true,false);
+    }
+    static HttpsURLConnection range(String link,long position,long last)throws Exception{
+        if(last>=0&&(position<0||last<position||last-position>=RangeFile.PREFIX))throw new IOException("header range");
+        return open(link,position,last,false,false);
+    }
+    // Audio previews have a separate, fixed budget. A resumed transfer may
+    // only request the remaining suffix, never a new window at that offset.
+    static HttpsURLConnection prefix(String link,long position,int limit)throws Exception{
+        if((limit!=RangeFile.BLOCK&&limit!=2*RangeFile.BLOCK)||position<0||position>=limit)
+            throw new IOException("audio prefix");
+        return open(link,position,limit-1L,false,true);
+    }
+    private static HttpsURLConnection open(String link,long position,long last,boolean image,boolean preview)throws Exception{
         URL u=url(link);
         for(int i=0;i<4;i++){
             HttpsURLConnection c=(HttpsURLConnection)u.openConnection();
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(25000);
-            if(position>=0){c.setRequestProperty("Range","bytes="+position+"-");c.setRequestProperty("Accept-Encoding","identity");}
+            if(preview){c.setConnectTimeout(6500);c.setReadTimeout(8000);}
+            else if(last>=0){c.setConnectTimeout(3500);c.setReadTimeout(3500);}
+            else if(image){c.setConnectTimeout(4500);c.setReadTimeout(6500);}
+            if(position>=0){
+                c.setRequestProperty("Range","bytes="+position+"-"+(last>=0?Long.toString(last):""));
+                c.setRequestProperty("Accept-Encoding","identity");
+            }
             boolean keep=false;
             try{
+                MediaRequest.watch(c);
                 int status=c.getResponseCode();
                 if(status==200||(status==206&&position>=0)){keep=true;return c;}
                 String next=c.getHeaderField("Location");
                 if(status<300||status>=400||next==null)throw new Status(status,c);
                 u=url(new URL(u,next).toString());
-            }finally{if(!keep)c.disconnect();}
+            }finally{MediaRequest.detach(c);if(!keep)MediaRequest.release(c);}
         }
         throw new IOException();
     }

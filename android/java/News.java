@@ -26,7 +26,7 @@ import static app.local.yandexmusicbld.Main.W;
 final class News {
     private static final String FEED="https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/main/announcement-v2.json";
     private static final String WINDOWS="https://github.com/ExtraTools/YandexMusicRS/releases/latest";
-    private static final ExecutorService serial=Executors.newSingleThreadExecutor();
+    private static final ExecutorService serial=Workers.pool("news",1);
     private static final long MAX_AGE=7L*24*60*60*1000;
     private long next;
     private boolean fetching;
@@ -228,7 +228,7 @@ final class News {
     void step(int direction){
         if(pop==null||items.size()<2)return;
         index=(index+direction+items.size())%items.size();
-        bind();
+        RsMotion.reveal(bind(),dp(direction*12),0);
     }
     void follow(String action){
         if(pop!=null)pop.dismiss();
@@ -258,19 +258,17 @@ final class News {
         });
         Window w=d.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         w.setDimAmount(.659f);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        w.setWindowAnimations(RsStrip.effects()?R.style.RsModalMotion:0);
         bind();d.show();
-        if(RsStrip.effects()&&on("motion")){
-            View frame=w.getDecorView();frame.setAlpha(0);frame.setTranslationY(dp(28));
-            frame.animate().alpha(1).translationY(0).setDuration(320).setInterpolator(RsStrip.EASE).start();
-        }
     }
-    private void bind(){
+    private RsNews.Card bind(){
         Entry entry=items.get(index);
         remember("readNews",entry.id);
         int width=host.viewport(false),height=host.viewport(true);
         RsNews.Card page=new RsNews.Card(host,entry,index,count(),fromUpdates,width,height,()->{if(pop!=null)pop.dismiss();});
         pop.setContentView(page);
         pop.getWindow().setLayout(dp(page.width),W);
+        return page;
     }
     Dialog dialog(){return pop;}
     static final class Memory {

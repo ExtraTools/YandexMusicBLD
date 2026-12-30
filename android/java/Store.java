@@ -9,7 +9,7 @@ import static app.local.yandexmusicbld.Core.*;
 // Track lists are separate from small settings. I/O is ordered, bounded, and
 // atomic so killing the process during a save leaves the previous list intact.
 final class Store {
-    private static final ExecutorService disk=Executors.newSingleThreadExecutor();
+    private static final ExecutorService disk=Workers.pool("state",1);
     private static final Map<String,List<Track>> latest=new HashMap<>();
     private static final int SHADED=0x424c4405,MARKED=0x424c4404,ORDERED=0x424c4403,MAGIC=0x424c4402,LEGACY=0x424c4401,MAX_TRACKS=150000;
     private static AtomicFile file(String name){
@@ -17,7 +17,11 @@ final class Store {
         return new AtomicFile(new File(app.getFilesDir(),name+".list"));
     }
     static void write(String key,List<Track> data){
-        List<Track> snap=new ArrayList<>(data);
+        writeSnapshot(key,new ArrayList<>(data));
+    }
+    // Ownership is transferred to the serial writer. Never pass a live
+    // queue, library, sub-list or caller-owned collection to this method.
+    static void writeSnapshot(String key,List<Track> snap){
         synchronized(latest){latest.put(key,snap);}
         disk.execute(()->{
             synchronized(latest){if(latest.get(key)!=snap)return;}
@@ -73,7 +77,7 @@ final class Store {
     static void saveLibrary(){
         ArrayList<Track> device=new ArrayList<>(),cloud=new ArrayList<>();
         for(Track t:library)(t.local()?device:cloud).add(t);
-        write("device",device);
-        if(Net.signed())writeUser("library",cloud);
+        writeSnapshot("device",device);
+        if(Net.signed())writeSnapshot(userKey("library"),cloud);
     }
 }

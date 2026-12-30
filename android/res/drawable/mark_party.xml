@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="64dp" android:height="64dp" android:viewportWidth="100" android:viewportHeight="100">
+    <group android:translateX="-6" android:translateY="3.96">
+        <path android:pathData="M10,15 L90,15 Q88,30 67,40 Q55,48 55,61 Q78,65 81,85 L15,85 Q18,68 42,61 Q43,47 28,39 Q12,31 10,15 Z" android:fillColor="#0b6dffe4"/>
+    </group>
+    <group android:translateX="-4" android:translateY="2.64">
+        <path android:pathData="M10,15 L90,15 Q88,30 67,40 Q55,48 55,61 Q78,65 81,85 L15,85 Q18,68 42,61 Q43,47 28,39 Q12,31 10,15 Z" android:fillColor="#156dffe4"/>
+    </group>
+    <group android:translateX="-2" android:translateY="1.32">
+        <path android:pathData="M10,15 L90,15 Q88,30 67,40 Q55,48 55,61 Q78,65 81,85 L15,85 Q18,68 42,61 Q43,47 28,39 Q12,31 10,15 Z" android:fillColor="#276dffe4"/>
+    </group>
+    <path android:pathData="M10,15 L90,15 Q88,30 67,40 Q55,48 55,61 Q78,65 81,85 L15,85 Q18,68 42,61 Q43,47 28,39 Q12,31 10,15 Z" android:strokeWidth="0.9" android:strokeColor="#b6c4ffe7">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="19" android:startY="12" android:endX="65" android:endY="84">
+                <item android:offset="0" android:color="#31efcf"/>
+                <item android:offset="0.24" android:color="#007570"/>
+                <item android:offset="0.44" android:color="#24dac0"/>
+                <item android:offset="0.63" android:color="#057870"/>
+                <item android:offset="0.89" android:color="#68fbe0"/>
+                <item android:offset="1" android:color="#119f9c"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M21,25 L80,24 L56,42 Q41,28 21,25 Z" android:fillColor="#68baffed"/>
+    <path android:pathData="M13,16 L88,16 M15,85 H81" android:strokeColor="#aff6ffff" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</vector>

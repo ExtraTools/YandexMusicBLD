@@ -3,58 +3,46 @@ namespace bld
 fn appearance(s:Map<str,str>) -> str {
     if yes(s,"amoled") { return "amoled" }
     match val(s,"theme") {
-        "light"=>"light", "system"=>"system", "blood"=>"blood", "amoled"=>"amoled", _=>"dark",
+        "light"=>"light", "system"=>"system", "amoled"=>"amoled", _=>"dark",
     }
 }
 fn themeTitle(key:str) -> str {
     match key {
-        "light"=>"Светлая", "system"=>"Системная", "amoled"=>"AMOLED", "blood"=>"Blood", _=>"Тёмная",
+        "light"=>"Светлая", "system"=>"Системная", "amoled"=>"AMOLED", _=>"Тёмная",
     }
 }
 fn appearancePage(s:Map<str,str>) -> str {
     let ui=head("Оформление","back","")
     ui.push(group("Тема"))
     let current=appearance(s)
-    for id in "system,light,dark,amoled,blood".split(",") {
+    for id in "system,light,dark,amoled".split(",") {
         let icon=if current==id { "check" } else { "picture" }
         let hint=match id {
             "system"=>"Как на устройстве", "light"=>"Светлые панели и жёлтый акцент",
-            "amoled"=>"Чистый чёрный фон", "blood"=>"Красный шёлк и хром", _=>"Тёмное оформление RS",
+            "amoled"=>"Чистый чёрный фон", _=>"Графитовые панели и жёлтый акцент",
         }
         ui.push(item("theme:$id",themeTitle(id),hint,icon))
     }
     ui.push(group("Управление"))
     ui.push(item("navigation","Нижняя панель","Разделы и их порядок","sort"))
-    ui.push(item("opt","Оптимизация","Обложки, анимации и частота кадров","speed"))
     ui
 }
 fn aboutPage(s:Map<str,str>) -> str {
     let ui=head("О приложении","back","")
     ui.push("brand\n")
-    if appearance(s)!="blood" {
-        ui.push(group("Что нового"))
-        ui.push("feature\tburst\tНа экране обновлений появилась живая волна и история версий. Коснись номера, чтобы раскрыть изменения.\n")
-        ui.push("feature\tdownload\tПатч и полный APK можно сравнить по размеру и скачать прямо над мини-плеером.\n")
-        ui.push("feature\tbolt\tАвтообновление и установка из файла теперь под шестерёнкой на экране обновлений.\n")
-        ui.push(item("site:release","Выпуски на GitHub","","external"))
-        ui.push(item("licenses","Компоненты и лицензия","YandexMusicBLD · GPL-3.0-only","folder"))
-        ui.push(group("Документы сервиса"))
-        ui.push(item("site:terms","Соглашение сервиса","","external"))
-        ui.push(item("site:privacy","Политика конфиденциальности","","external"))
-        ui.push(item("site:recommendations","Правила рекомендаций","","external"))
-        ui.push(text("Это неофициальный клиент Яндекс Музыки. Название и логотип сервиса принадлежат правообладателю. Сервис может содержать материалы для взрослых."))
-        ui.push("prefAction\tsite:help\tСправка Яндекс Музыки\n")
-        return ui
-    }
-    ui.push(group("YandexMusicBLD"))
-    ui.push(text("Независимый клиент Яндекс Музыки для Android. Эта версия работает отдельно от RS. Для музыки из каталога нужны аккаунт и доступ к сервису."))
-    ui.push(item("updates","Обновления",val(s,"version"),"refresh"))
-    ui.push(item("licenses","Компоненты и лицензии","Blood, Android, Manrope и другие","folder"))
-    ui.push(item("site:help","Справка Яндекс Музыки","","right"))
-    ui.push(item("site:terms","Соглашение сервиса","","right"))
-    ui.push(item("site:privacy","Политика конфиденциальности","","right"))
-    ui.push(item("site:recommendations","Правила рекомендаций","","right"))
-    ui
+    ui.push(group("Что нового"))
+    ui.push("feature\tburst\tПлеер можно потянуть вниз и вернуть на место одним движением.\n")
+    ui.push("feature\tpicture\tПока загружается обложка альбома, на экране остаётся миниатюра из списка.\n")
+    ui.push("feature\tbolt\tПри переключении треков плеер использует уже начатую предзагрузку.\n")
+    ui.push(item("site:release","Выпуски на GitHub","","external"))
+    ui.push(item("licenses","Компоненты и лицензия","YandexMusicBLD · GPL-3.0-only","folder"))
+    ui.push(group("Документы сервиса"))
+    ui.push(item("site:terms","Соглашение сервиса","","external"))
+    ui.push(item("site:privacy","Политика конфиденциальности","","external"))
+    ui.push(item("site:recommendations","Правила рекомендаций","","external"))
+    ui.push(text("Это неофициальный клиент Яндекс Музыки. Название и логотип сервиса принадлежат правообладателю. Сервис может содержать материалы для взрослых."))
+    ui.push("prefAction\tsite:help\tСправка Яндекс Музыки\n")
+    return ui
 }
 fn publicSite(key:str) -> str {
     match key {
@@ -72,7 +60,7 @@ fn publicSite(key:str) -> str {
 fn profileEvent(action:str) -> str {
     if action.starts_with("theme:") {
         let value=action.split(":").get(1) ?? ""
-        if value=="blood" || value=="dark" || value=="light" || value=="amoled" || value=="system" { return "theme\t$value" }
+        if value=="dark" || value=="light" || value=="amoled" || value=="system" { return "theme\t$value" }
     }
     if action.starts_with("site:") {
         let dest=publicSite(action.split(":").get(1) ?? "")

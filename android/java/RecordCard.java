@@ -12,10 +12,18 @@ import static app.local.yandexmusicbld.Main.W;
 final class RecordCard {
     final String title,label,line,credit,artist,cover,description,publisher,restriction,likeCount;
     boolean showAbout;
+    // Keep only the address of the tapped card. The normal bounded image
+    // cache owns the bitmap and can release it under memory pressure.
+    String thumbnail="";
     RecordCard(String[] parts){
         title=parts[1];label=parts[2];line=parts[3];credit=parts[4];
         artist=parts[5];cover=parts[6];description=parts[7];publisher=parts.length>8?parts[8]:"";restriction=parts.length>9?parts[9]:"";
         likeCount=parts.length>10?parts[10]:"";
+    }
+    RecordCard(RecordCard source){
+        title=source.title;label=source.label;line=source.line;credit=source.credit;
+        artist=source.artist;cover=source.cover;description=source.description;
+        publisher=source.publisher;restriction=source.restriction;likeCount=source.likeCount;
     }
     boolean spoken(){return label.equals("Подкаст")||label.equals("Сказка")||label.equals("Аудиокнига");}
     String about(){
@@ -32,10 +40,27 @@ final class RecordCard {
         return lines.isEmpty()?"Описания пока нет.":TextUtils.join("\n\n",lines);
     }
     void art(Main h,ImageView image,int size){
-        String address=cover;
-        if(address.isEmpty()&&!results.isEmpty())address=results.get(0).cover;
         Browse b=h.browse;
+        Track match=null;
+        if("album".equals(b.entity)&&Artwork.visible()&&!results.isEmpty()){
+            Track now=current();
+            for(Track entry:results){
+                if(now!=null&&now.id.equals(entry.id)&&!now.cover.isEmpty()){match=now;break;}
+                if(match==null&&!entry.cover.isEmpty())match=entry;
+            }
+        }
+        // The mini-player, the album header and the radio tile normally
+        // refer to the same picture. Keep the same cache and disk identity.
+        if(match!=null&&(cover.isEmpty()||ArtKey.family(cover).equals(ArtKey.family(match.cover)))){
+            Artwork.show(image,match,size);
+            if(!thumbnail.isEmpty())Artwork.preview(image,thumbnail);
+            return;
+        }
+        String address=cover.isEmpty()?thumbnail:cover;
+        if(address.isEmpty()&&!results.isEmpty())address=results.get(0).cover;
         new Browse.Entry(b.entity,b.entityId,b.owner,title,credit,address).bind(image,size);
+        if(!thumbnail.isEmpty())Artwork.preview(image,thumbnail);
+        if(match!=null)Artwork.preview(image,match);
     }
     void details(Main h){
         ChoiceSheet.Frame sheet=new ChoiceSheet.Frame(h,title);
@@ -91,7 +116,7 @@ final class RecordCard {
                     String seed=b.entity.equals("album")?"album:"+b.entityId:
                         "playlist:"+(b.ownList()?Net.uid():b.owner)+":"+b.entityId;
                     TextView wave=h.add(shelf,h.button("",title),0,44,1);
-                    wave.setTextSize(14);wave.setOnClickListener(t->h.wave(seed));h.spacer(shelf,5);
+                    wave.setTextSize(14);wave.setOnClickListener(t->h.wave(seed,b.title));h.spacer(shelf,5);
                     break;
                 }
                 case "details":{

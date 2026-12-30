@@ -6,6 +6,9 @@ import tempfile, hashlib, subprocess, sys, os, re, zipfile
 ROOT=Path(__file__).resolve().parents[1]
 TOOLS=Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0"
 
+PREVIOUS={1:"0.1.0",2:"0.1.0",13:"0.1.1cbt10p1",
+          **{n+2:f"0.1.1cbt{n}" for n in (1,2,3,4,6,7,8,9,10)}}
+
 def check(valid, note):
     if not valid: raise SystemExit("FAIL: "+note)
     print("PASS:",note)
@@ -27,19 +30,18 @@ def verify(apk, prior=None):
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='2' versionName='0.1.0'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='14' versionName='0.1.1'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.1.0 (2), BLD application ID, SDK 26/35, ARM64")
+        "0.1.1 (14), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
-        prototype="name='app.local.yandexmusicbld' versionCode='1' versionName='0.1.0'" in old
-        published="name='app.local.yandexmusicbld' versionCode='2' versionName='0.1.0'" in old
-        check(prototype or published,"previous APK is a compatible BLD 0.1.0 package")
-        check(signed(prior)==original,"matches the signing certificate of the "+("prototype" if prototype else "published APK"))
-        if published:
-            check(hashlib.sha256(apk.read_bytes()).digest()!=hashlib.sha256(prior.read_bytes()).digest(),
-                  "same version code, different APK bytes")
+        check(any(f"name='app.local.yandexmusicbld' versionCode='{code}' versionName='{name}'" in old
+                  for code,name in PREVIOUS.items()),"previous APK is a compatible BLD 0.1.0 or 0.1.1 preview")
+        check(signed(prior)==original,"matches the signing certificate of the previous APK")
+        def code(badging):
+            return int(re.search(r"versionCode='(\d+)'",badging).group(1))
+        check(code(current)>code(old),"version code increases for in-place update")
     xml=android("aapt","dump","xmltree",apk,"AndroidManifest.xml")
     checks=["android.permission.INTERNET","android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
             "android.permission.FOREGROUND_SERVICE_DATA_SYNC","android.permission.POST_NOTIFICATIONS"]
@@ -51,7 +53,43 @@ def verify(apk, prior=None):
     with zipfile.ZipFile(apk) as z, tempfile.TemporaryDirectory() as work:
         check(z.testzip() is None and len(z.namelist())==len(set(z.namelist())),"archive structure and CRC")
         check(all(entry.date_time==(1980,1,1,0,0,0) for entry in z.infolist()),"fixed ZIP timestamps for repeatable builds")
+        notes=[row.split("\t") for row in z.read("assets/release-notes.txt").decode("utf-8").splitlines()]
+        expected=[("0.1.1",14)]+[(PREVIOUS[n],n) for n in sorted(PREVIOUS,reverse=True) if n>1]
+        check([(name,int(code)) for name,code,_ in notes]==expected and
+              all(0<len(note.encode())<=3000 for _,_,note in notes) and
+              "Номер CBT5 пропущен" in next(note for name,_,note in notes if name=="0.1.1cbt6"),
+              "offline history includes all nine betas, P1 and both stable versions, newest first")
         names=z.namelist()
+        chrome={f"assets/update/{material}/{d}.webp" for d in range(10)
+                for material in ("yellow","green","red","green-pulse","red-pulse")}
+        chrome.update({"assets/update/yellow/dot.webp","assets/update/yellow/alpha-star.webp"})
+        check({p for p in names if p.startswith("assets/update/")}==chrome
+              and "assets/update-chrome.webp" not in names,"mobile version artwork and no obsolete atlas")
+        check("assets/update-silk.png" in names and "res/drawable/alpha.webp" not in names,
+              "pre-rendered gold update background and no obsolete launcher")
+        marks=[p for p in names if p.startswith("res/drawable-nodpi") and p.endswith("/alpha_bld.webp")]
+        check(len(marks)==1 and z.read(marks[0])!=z.read("assets/update/yellow/alpha-star.webp"),
+              "separate home and updates alpha-star marks")
+        for image in ("bld_logo.png","bld_sun.webp"):
+            check(sum(p.startswith("res/drawable-nodpi") and p.endswith("/"+image) for p in names)==1,
+                  "BLD Sun 06 "+image)
+        check(not any(p.endswith("/ic_bld_foreground.png") for p in names),
+              "no obsolete reduced-size launcher copies")
+        resources=android("aapt2","dump","resources",apk)
+        def drawable(name):
+            match=re.search(r"resource (0x[0-9a-f]+) drawable/"+name+r"\b",resources)
+            check(match,"launcher drawable "+name)
+            return "@"+match[1]
+        mark=drawable("launcher_mark")
+        base=drawable("launcher_ground")
+        inset=android("aapt","dump","xmltree",apk,"res/drawable/launcher_mark.xml")
+        check(drawable("bld_sun") in inset and "android:inset" in inset,
+              "adaptive foreground uses the shared transparent Sun 06")
+        for sdk in (26,33):
+            icon=android("aapt","dump","xmltree",apk,f"res/mipmap-anydpi-v{sdk}/launcher.xml")
+            check("E: adaptive-icon" in icon and "E: background" in icon and base in icon
+                  and "E: foreground" in icon and icon.count(mark)==(2 if sdk==33 else 1)
+                  and ("E: monochrome" in icon)==(sdk==33), f"adaptive layers on API {sdk}")
         png=[p for p in names if p.startswith("assets/test.") or p.lower().endswith((".key",".jks",".p12",".keystore",".rs",".slint",".m4a",".flac",".mp3"))]
         check(not png,"no signing stores, test media or old client sources")
         dex=z.read("classes.dex")
@@ -72,6 +110,6 @@ def verify(apk, prior=None):
                   not (set(deps)-safe), "AArch64 ELF, dependencies and 16 KiB segments · "+path.name)
     print("SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),apk.name)
 if __name__=="__main__":
-    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.0-arm64-v8a.apk",
+    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.1-arm64-v8a.apk",
            Path(sys.argv[2]) if len(sys.argv)>2 else None)
 

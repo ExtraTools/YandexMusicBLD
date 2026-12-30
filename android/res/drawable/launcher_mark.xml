@@ -1,2 +1,2 @@
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/alpha" android:inset="24%" />
+    android:drawable="@drawable/bld_sun" android:inset="15%" />

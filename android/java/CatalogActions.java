@@ -14,6 +14,7 @@ final class CatalogActions {
     private final Main host;
     private LinearLayout chips;
     private int sequence;
+    private MediaRequest suggestionsTask;
     private String previous="";
     private List<String> options=Collections.emptyList();
     CatalogActions(Main parent){host=parent;}
@@ -34,11 +35,7 @@ final class CatalogActions {
         if(host.browse.unavailable())return;
         switch(action){
             case "blocked":
-                if(!blood){host.browse.browse("dislikes","");break;}
-                new Menu("Не рекомендовать")
-                    .item("Скрытые треки",()->host.listing("dislikedTracks","","Скрытые треки"))
-                    .item("Скрытые исполнители",()->host.browse.browse("dislikedArtists","")).open();
-                break;
+                host.browse.browse("dislikes","");break;
             case "podcastMenu":
                 new Menu("Подкасты и книги")
                     .item("Продолжить слушать",()->host.act("shelfRecent"))
@@ -98,7 +95,7 @@ final class CatalogActions {
     }
     void biography(){
         if(host.browse.unavailable())return;
-        if(!blood&&host.browse.hasArtist()&&!host.browse.artist.bio.isEmpty()){
+        if(host.browse.hasArtist()&&!host.browse.artist.bio.isEmpty()){
             host.browse.biography(host.browse.artist.bio);return;
         }
         String id=host.browse.entityId,name=host.browse.title;
@@ -159,7 +156,7 @@ final class CatalogActions {
         boolean list=kind.equals("playlist")||kind.equals("sharedList");
         String scope=list?(kind.equals("playlist")?Net.uid():owner):kind;
         if("artist".equals(kind)){
-            menu.item("Волна по исполнителю",()->host.wave("artist:"+id));
+            menu.item("Волна по исполнителю",()->host.wave("artist:"+id,name));
             menu.item("Об исполнителе",this::biography)
                 .item("Дискография",()->b.browse("discography",id))
                 .item("Альбомы",()->b.browse("artistAlbums",id))
@@ -169,12 +166,12 @@ final class CatalogActions {
                 .item("Не рекомендовать",()->mutate("dislikeArtist",id,"","Исполнитель скрыт из рекомендаций"))
                 .item("Вернуть в рекомендации",()->allowArtist(id));
         }
-        if(kind.equals("album"))menu.item("Волна по альбому",()->host.wave("album:"+id));
-        if(kind.equals("playlist"))menu.item("Волна по плейлисту",()->host.wave("playlist:"+scope+":"+id));
+        if(kind.equals("album"))menu.item("Волна по альбому",()->host.wave("album:"+id,name));
+        if(kind.equals("playlist"))menu.item("Волна по плейлисту",()->host.wave("playlist:"+scope+":"+id,name));
         if("sharedList".equals(kind)&&Store.numeric(scope)){
             menu.item("Добавить в коллекцию",()->mutate("likeList",id,scope,"Добавлено в коллекцию"))
                 .item("Убрать из коллекции",()->mutate("unlikeList",id,scope,"Убрано из коллекции"))
-                .item("Волна по плейлисту",()->host.wave("playlist:"+scope+":"+id));
+                .item("Волна по плейлисту",()->host.wave("playlist:"+scope+":"+id,name));
         }
         if((!list&&!kind.equals("uuidList"))||Store.numeric(scope)){
             menu.item("Трейлер",this::trailer)
@@ -204,7 +201,7 @@ final class CatalogActions {
         host.fetch("people",t.id,()->performers(t),people->{
             if(!host.active||ticket!=peopleRequest||!from.equals(host.page))return;
             if(people.isEmpty()){host.toast("Нет сведений об исполнителях");return;}
-            if(!blood&&RsInfoSheets.artists(host,people))return;
+            if(RsInfoSheets.artists(host,people))return;
             ScrollView scroll=new ScrollView(host);LinearLayout content=host.col();
             host.inset(content,10,9);scroll.addView(content);
             android.app.Dialog dialog=new RsPrompt(host).setTitle(t.title).setView(scroll).setNegativeButton("Закрыть",null).create();
@@ -242,7 +239,7 @@ final class CatalogActions {
             menu.item(part[1],()->{
                 switch(task){
                     case "open":host.browse.openEntry(person);break;
-                    case "station":host.wave(person.type+":"+person.id);break;
+                    case "station":host.wave(person.type+":"+person.id,person.title);break;
                     case "discography":case "artistFriends":host.browse.browse(task,person.id);break;
                     case "likeArtist":case "likeAlbum":mutate(task,person.id,"","В коллекции");break;
                     case "unlikeArtist":case "unlikeAlbum":mutate(task,person.id,"","Убрано из коллекции");break;
@@ -264,7 +261,10 @@ final class CatalogActions {
             return info.isEmpty()?credits:"Описание\t"+info+"\n"+credits;
         },s->details(t.title,s));
     }
-    void detachSuggestions(){chips=null;sequence++;}
+    void stopSuggestions(){
+        if(suggestionsTask!=null){suggestionsTask.cancel();suggestionsTask=null;sequence++;}
+    }
+    void detachSuggestions(){chips=null;stopSuggestions();}
     void reset(){detachSuggestions();previous="";options=Collections.emptyList();}
     void suggestionList(LinearLayout view){
         chips=view;
@@ -274,20 +274,27 @@ final class CatalogActions {
         if(text.isEmpty())suggest(text);
     }
     void suggest(String term){
-        if(!Net.signed()||on("offline")||on("private")||chips==null||term.length()>200||term.contains("://")||(!blood&&!term.isEmpty()))return;
+        if(!Net.signed()||on("offline")||on("private")||chips==null||!term.isEmpty())return;
         if(previous.equals(term)&&!options.isEmpty()){drawSuggestions(options);return;}
+        if(suggestionsTask!=null)return;
         int request=++sequence,e=Net.epoch;
-        Net.async(e,()->{
+        MediaRequest task=suggestionsTask=new MediaRequest();
+        Net.async(e,task,()->{
             try{
-                String kind=term.isEmpty()?"queries":"queriesFor";
-                String data=Net.decode(kind,Net.bytes(kind,"",term));
+                String data=Net.decode("queries",Net.bytes("queries","",""));
                 LinkedHashSet<String> unique=new LinkedHashSet<>();
-                for(String item:data.split("\n"))if(!item.trim().isEmpty()&&!item.trim().equalsIgnoreCase(term)&&unique.size()<9)unique.add(item.trim());
+                for(String item:data.split("\n"))if(!item.trim().isEmpty()&&unique.size()<9)unique.add(item.trim());
                 Net.ui.post(()->{
-                    if(e!=Net.epoch||host.isDestroyed()||!host.page.equals("search")||!term.equals(host.query.trim())||sequence!=request||on("private"))return;
+                    if(sequence!=request)return;
+                    suggestionsTask=null;
+                    if(e!=Net.epoch||host.isDestroyed()||!host.page.equals("search")||!term.equals(host.query.trim())||on("private"))return;
                     suggestions(term,new ArrayList<>(unique));
                 });
-            }catch(Exception ex){Journal.event("suggest_error",1);}
+            }catch(Exception ex){
+                if(task.cancelled())return;
+                Journal.event("suggest_error",1);
+                Net.ui.post(()->{if(sequence==request)suggestionsTask=null;});
+            }
         });
     }
     void suggestions(String term,List<String> items){
@@ -299,26 +306,18 @@ final class CatalogActions {
         View scroller=(View)chips.getParent();
         scroller.setVisibility(labels.isEmpty()?View.GONE:View.VISIBLE);scroller.scrollTo(0,0);
         for(String value:labels){
-            TextView v;
-            if(blood){
-                v=host.add(chips,host.one(value,14,610,DIM),W,42);host.inset(v,10,2);
-                v.setMaxWidth(dp(230));
-            }else{
-                boolean first=chips.getChildCount()==0;
-                View rule=host.add(chips,new View(host),1,48);
-                if(!first)rule.setBackgroundColor((PAPER&0xffffff)|0x14000000);
-                v=host.add(chips,host.txt(value,17,500,PAPER),207,72);
-                v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                v.setGravity(Gravity.TOP|Gravity.START);v.setPadding(dp(11),dp(12),dp(4),dp(12));
-                host.spacer(chips,12);
-            }
+            boolean first=chips.getChildCount()==0;
+            View rule=host.add(chips,new View(host),1,48);
+            if(!first)rule.setBackgroundColor((PAPER&0xffffff)|0x14000000);
+            TextView v=host.add(chips,host.txt(value,17,500,PAPER),207,host.lineBox(48)+24);
+            v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            v.setGravity(Gravity.TOP|Gravity.START);v.setPadding(dp(11),dp(12),dp(4),dp(12));
+            host.spacer(chips,12);
             v.setOnClickListener(t->{
                 if(host.search==null||!host.page.equals("search"))return;
                 host.search.setText(value);host.search.setSelection(host.search.length());
-                if(!blood){
-                    host.hideKeyboard();host.h.removeCallbacks(host.searchRequest);
-                    host.searchRequest.run();
-                }
+                host.hideKeyboard();host.h.removeCallbacks(host.searchRequest);
+                host.searchRequest.run();
             });
         }
     }

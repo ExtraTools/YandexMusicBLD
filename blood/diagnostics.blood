@@ -13,20 +13,9 @@ fn opCode(raw:str) -> str {
     name.clone()
 }
 fn journalPage(s:Map<str,str>) -> str {
-    if val(s,"theme")!="blood" {
-        let page=head("Журнал событий","back","")
-        page.push("rsJournal\n")
-        return page
-    }
-    let ui=head("Журнал событий","back","")
-    ui.push(opt(s,"diagnostics","Журнал работы","queue"))
-    ui.push(text("До 100 МБ на устройстве. Сохраняются действия в приложении, время отклика, работа плеера, сети и загрузок. Логины, пароли, поисковые запросы и названия треков в журнал не попадают."))
-    ui.push(item("export","Сохранить журнал","Текстовый файл · без автоотправки","download"))
-    ui.push(item("clearLog","Очистить журнал","","delete"))
-    ui.push(group("Последние события"))
-    ui.push("logFilter\n")
-    ui.push("logPreview\n")
-    ui
+    let page=head("Журнал событий","back","")
+    page.push("rsJournal\n")
+    return page
 }
 test "journal action names cannot include user-provided arguments" {
     assert opCode("toggle:musicCache")=="toggle"
@@ -42,6 +31,7 @@ test "journal action names cannot include user-provided arguments" {
 // entry. A failed parse is never displayed as a successful operation.
 fn journalFailure(tag:str) -> bool {
     tag=="crash" || tag=="likes_partial" || tag=="slow_draw" || tag.ends_with("_blocked") || tag.ends_with("_error") || tag.ends_with("_failed") ||
+    tag.ends_with("_slow") || tag.ends_with("_stalled") || tag=="prefix_miss" ||
     tag.ends_with("_unavailable") || tag.ends_with("_invalid") ||
     tag.ends_with("_fallback") || tag.ends_with("_retry") || tag.ends_with("_missing")
 }
@@ -70,6 +60,19 @@ fn logName(key:str) -> str {
         "home" | "wave" => "Моя волна",
         "likes" | "liked" => "Мне нравится",
         "collection" => "Коллекция",
+        "listing" => "Список треков",
+        "browse" => "Каталог",
+        "overview" => "Обзор",
+        "concerts" => "Концерты",
+        "landing" => "Подборка",
+        "tag" => "Категория",
+        "recent" => "Недавно слушали",
+        "downloads" => "Скачанные",
+        "blocked" => "Дизлайки",
+        "navigation" => "Нижняя панель",
+        "profileLinks" => "Ссылки",
+        "other" => "Другой экран",
+        "restart" => "С начала трека",
         "journal" => "Журнал событий",
         "profile" => "Профиль",
         "updates" => "Обновления",
@@ -95,7 +98,14 @@ fn logName(key:str) -> str {
         "stream" => "Поток",
         "cache" => "Кэш",
         "pause" => "Пауза",
-        "resume" => "Продолжить",
+        "resume" => "Возобновление",
+        "select" | "start" => "Запуск",
+        "auto" => "Автопереход",
+        "gain" => "Возврат звука",
+        "retry" => "Повторный запуск",
+        "soundPrefs" => "Звук",
+        "filePrefs" => "Загрузки",
+        "tastePrefs" => "Рекомендации",
         "play" => "Воспроизвести",
         "next" => "Следующий трек",
         "prev" => "Предыдущий трек",
@@ -132,14 +142,51 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "preference" => if value=="1" { "Включено · $name" } else { "Выключено · $name" },
         "player_start" => "Плеер · Запуск",
         "audio_source" => "Источник · $name",
-        "audio_ready" => "Плеер · Трек готов",
+        "audio_ready" => "Подготовка трека · $value мс",
+        "play_request" => "Плеер · $name",
+        "play_failed" => "Не удалось запустить трек",
+        "stall_interrupted" => "Ожидание звука прервано · $value мс",
+        "play_source" => "Декодер назначен · $value мс",
+        "pause_ms" => "Пауза · $value мс",
+        "pause_error" => "Не удалось поставить на паузу",
+        "play_start_ms" => "Команда плееру · $value мс",
+        "play_move_ms" => "$name · $value мс",
+        "play_slow" => "Задержка · $name · $value мс",
+        "play_stalled" | "clock_stalled" => "Звук остановился · $value мс",
+        "clock_resumed" => "Звук восстановлен · $value мс",
+        "play_interrupted" => "Запуск отменён · $value мс",
+        "seek_ms" => "Перемотка · $value мс",
+        "screen_ready_ms" => "Экран · $name · $value мс",
+        "screen_slow" => "Задержка экрана · $name · $value мс",
+        "frames" => "$name · Кадров $value",
+        "frames_slow" => "$name · Кадр до $value мс",
+        "art_ready_ms" => "Обложка · $value мс",
+        "stream_resolved_ms" => "Ссылка · $value мс",
+        "document_open_ms" => "Открытие файла · $value мс",
+        "stream_open_ms" => "Поток · $value мс",
+        "stream_direct" => "Поток через системный плеер",
+        "stream_range_ms" => "Продолжение потока · $value мс",
+        "stream_first_bytes" => "Первые данные · $value Б",
+        "stream_slow" => "Ожидание данных · $value мс",
+        "stream_stats" => "Поток · Получено $value Б",
+        "stream_to_local" => "Офлайн · Переход на файл",
+        "prefix_requested" => "Предзагрузка · Запрос $value Б",
+        "next_prefix" => "Предзагрузка · $value мс",
+        "prefix_reused" => "Использована предзагрузка",
+        "prefix_miss" => "Предзагрузка недоступна",
+        "reuse_next" => "Трек из очереди",
+        "wave_start_ms" => "Запуск волны · $value мс",
+        "load_track" => "Открытие трека",
+        "stream_cache_fallback" => "Поток без буфера",
+        "audio_focus_blocked" => "Android ограничил воспроизведение",
         "playing" => "Плеер · Воспроизведение",
         "paused" => "Плеер · Пауза",
         "media_command" | "queue_step" => "Плеер · $name",
         "queue_changed" => "Очередь · Треков $value",
         "seek" => "Плеер · Перемотка",
         "buffer_start" => "Плеер · Буферизация",
-        "buffer_end" => "Плеер · Буфер заполнен",
+        "buffer_end" => "Буферизация · $value мс",
+        "buffer_slow" => "Долгая буферизация · $value мс",
         "audio_unplug" => "Звук · Устройство отключено",
         "audio_focus" => "Звук · Аудиофокус $value",
         "timer_minutes" => if value=="-1" {"Таймер · До конца трека"} else if value=="0" {"Таймер · Выключен"} else {"Таймер · $value мин"},
@@ -151,7 +198,7 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "library_rows" => "Медиатека · Прочитано $value",
         "library_saved" => "Медиатека · Сохранено $value",
         "api_start" => "Запрос · $name",
-        "api_response" => "Ответ · $name · $value Б",
+        "api_response" => "Ответ · $name · $value мс",
         "api_success_ms" => "Сеть · $name · $value мс",
         "request_error" | "api_error" => if value=="-1" { "Сеть · Ошибка · $name" } else { "Сеть · $name · HTTP $value" },
         "likes_snapshot" => "Лайки · Найдено треков $value",
@@ -164,13 +211,15 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "news_result" => "Объявлений · $value",
         "download_enqueue" => "Загрузки · Добавлено $value",
         "download_start" => "Загрузки · Попытка $value",
-        "download_bytes" => "Загрузки · Получено $value Б",
+        "download_bytes" => "Скачивание · $value мс",
         "download_command" => "Загрузки · $name",
         "download_error" => "Загрузки · Ошибка $value",
         "download_finish" => "Загрузки · Осталось $value",
+        "download_interrupted" => "Загрузка прервана · $value мс",
         "media_error" => "Плеер · Сбой декодера $value",
         "decoder_retry" => "Плеер · Перезапуск декодера",
-        "crash" | "process_exit_error" => "Сбой приложения · Код $value",
+        "crash" => "Сбой приложения",
+        "process_exit_error" => "Аварийное завершение · Код $value",
         "process_exit" => "Завершение · Код $value",
         _ => if journalFailure(tag) { "Проблема · $tag · $value" } else { "$tag · $value" }
     }
@@ -193,6 +242,8 @@ test "journal screen and localized events preserve errors without raw arguments"
     let labels=dispatch("op\tlogLabels\n18:34:12 api_error tracks 403\n18:34:51 paused 1\n18:35:12 timer_minutes -1\n")
     assert labels.contains("18:34:12   Сеть · Треки · HTTP 403") && labels.contains("Плеер · Пауза")
     assert labels.contains("До конца трека")
+    let times=dispatch("op\tlogLabels\n18:34:12 pause_ms 6\n18:34:15 play_move_ms restart 76\n18:36:20 screen_ready_ms landing 30\n")
+    assert times.contains("Пауза · 6 мс") && times.contains("С начала трека · 76 мс") && times.contains("Подборка · 30 мс")
     assert dispatch("op\tui\npage\tjournal\ntheme\tdark\n").contains("rsJournal")
-    assert dispatch("op\tui\npage\tjournal\ntheme\tblood\n").contains("logPreview")
+    assert dispatch("op\tui\npage\tjournal\ntheme\tblood\n").contains("rsJournal")
 }

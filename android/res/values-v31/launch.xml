@@ -1,6 +1,6 @@
 <resources>
-    <style name="BloodBoot" parent="@style/RsDark">
-        <item name="android:windowSplashScreenBackground">#000000</item>
+    <style name="RsBoot" parent="@style/RsDark">
+        <item name="android:windowSplashScreenBackground">#090A12</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/launcher_mark</item>
     </style>
 </resources>

@@ -39,9 +39,10 @@ final class RsPanel {
         label.setAutoSizeTextTypeUniformWithConfiguration(13,19,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
         collapse=m.layer(top,new Art(m,"collapse",PAPER,22),48,48,Gravity.START,width-54,18);
         collapse.setContentDescription(close);collapse.setOnClickListener(v->dialog.cancel());
-        top.setOnTouchListener(new Pull());
+        top.setOnTouchListener(new SheetPull(root,120,dialog::cancel));
         scroll=m.add(root,new ScrollView(m),F,W,1);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setForeground(new ScrollShade(scroll,SHEET,true));
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         content=m.col();scroll.addView(content,new ScrollView.LayoutParams(F,W));
         content.setPadding(dp(12),0,dp(12),dp(20));
@@ -49,15 +50,19 @@ final class RsPanel {
     // The title-only variant is used by SaveSheet, PickSheet and SortSheet.
     void heading(){
         collapse.setVisibility(View.GONE);
-        View top=(View)label.getParent();
+        FrameLayout top=(FrameLayout)label.getParent();
         top.getLayoutParams().height=dp(65);
-        label.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
-        label.setTypeface(type(700));label.setTextSize(22);
+        label.setTypeface(type(700));
+        label.setAutoSizeTextTypeUniformWithConfiguration(14,22,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)label.getLayoutParams();
         lp.width=dp(width-32);lp.height=dp(34);lp.topMargin=dp(29);
         label.setLayoutParams(lp);
-        handle.setContentDescription("Закрыть");
-        handle.setOnClickListener(v->dialog.cancel());
+        // The visible grip is just 4 dp high. Make it easy to tap and
+        // let the same region start a drag, without stealing title taps.
+        View grip=m.layer(top,new View(m),112,36,Gravity.CENTER_HORIZONTAL,0,0);
+        grip.setContentDescription("Закрыть");
+        grip.setOnClickListener(v->dialog.cancel());
+        grip.setOnTouchListener(new SheetPull(root,120,dialog::cancel));
     }
     void headingLeft(){
         heading();
@@ -66,45 +71,29 @@ final class RsPanel {
         if(face!=null)label.setTypeface(face);
     }
     void present(){
-        prepare();dialog.show();size(true);
+        prepare();dialog.show();
     }
     void prepare(){
         dialog.setContentView(root);
         Window w=dialog.getWindow();
         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.setDimAmount(.60f);
         w.setGravity(Gravity.BOTTOM);
-        motion(w);size(false);
-        w.setLayout(dp(width),WindowManager.LayoutParams.WRAP_CONTENT);
+        // Attach the window at its final size. A wrap-content surface first
+        // followed by a resize is visible during the slide on slow devices.
+        motion(w);fit();
     }
     static void motion(Window w){
         w.setWindowAnimations(RsStrip.effects()?R.style.RsSheetMotion:0);
     }
-    void size(boolean attached){
+    void fit(){
         int height=m.viewport(true);
         int max=dp(Math.max(144,height));
         root.measure(View.MeasureSpec.makeMeasureSpec(dp(width),View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(max,View.MeasureSpec.AT_MOST));
-        if(attached)dialog.getWindow().setLayout(dp(width),Math.min(max,root.getMeasuredHeight()));
+        Window window=dialog.getWindow();
+        int w=dp(width),h=Math.min(max,root.getMeasuredHeight());
+        WindowManager.LayoutParams current=window.getAttributes();
+        if(current.width!=w||current.height!=h)window.setLayout(w,h);
     }
-    private final class Pull implements View.OnTouchListener {
-        private float start;
-        @Override public boolean onTouch(View v,MotionEvent event){
-            float delta=Math.max(0,event.getRawY()-start);
-            switch(event.getActionMasked()){
-                case MotionEvent.ACTION_DOWN:
-                    root.animate().cancel();start=event.getRawY();return true;
-                case MotionEvent.ACTION_MOVE:
-                    root.setTranslationY(delta);return true;
-                case MotionEvent.ACTION_UP:
-                    if(delta>=Math.min(dp(120),root.getHeight()*.25f)){dialog.cancel();return true;}
-                    if(Math.abs(event.getRawY()-start)<dp(5)&&v.hasOnClickListeners()){v.performClick();return true;}
-                    break;
-                case MotionEvent.ACTION_CANCEL:break;
-                default:return true;
-            }
-            if(RsStrip.effects())root.animate().translationY(0).setDuration(200).setInterpolator(RsStrip.EASE).start();
-            else root.setTranslationY(0);
-            return true;
-        }
-    }
+
 }

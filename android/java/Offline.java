@@ -9,12 +9,12 @@ import static app.local.yandexmusicbld.Core.*;
 // Only the index decides visibility. Playback rechecks individual files so the
 // OS reclaiming cache space cannot leave the player using a stale path.
 final class Offline {
-    private static final ExecutorService io=Executors.newSingleThreadExecutor();
-    private static final AtomicInteger generation=new AtomicInteger();
+    private static final ExecutorService io=Workers.pool("size",1);
+    private static final AtomicInteger generation=new AtomicInteger(),streamGeneration=new AtomicInteger();
     private static final class Snapshot {
         String owner="";
         long audio,stream,art;
-        final Set<String> cached=new HashSet<>();
+        final Set<String> cached=new HashSet<>(),formats=new HashSet<>();
         final Map<String,Long> saved=new HashMap<>();
         final Map<String,String> exports=new HashMap<>();
         void put(String id,long bytes){
@@ -35,6 +35,7 @@ final class Offline {
         void scan(File folder,boolean permanent){
             File[] files=folder.listFiles();
             if(files==null)return;
+            long now=System.currentTimeMillis();
             for(File f:files){
                 String name=f.getName();
                 if(!name.endsWith(permanent?".data":".audio"))continue;
@@ -42,14 +43,16 @@ final class Offline {
                 if(end<=0)continue;
                 String id=permanent?TrackKey.completed(name):name.substring(0,end);
                 long bytes=f.length();
-                if(!Store.trackKey(id)||bytes<=0||!permanent&&!CacheFiles.fresh(f,System.currentTimeMillis()))continue;
+                if(!Store.trackKey(id)||bytes<=0||!permanent&&!CacheFiles.fresh(f,now))continue;
                 if(permanent)put(id,bytes);
-                else{cached.add(id);stream+=bytes;}
+                else{cached.add(id);formats.add(name);stream+=bytes;}
             }
         }
-        boolean same(Snapshot other){
-            return owner.equals(other.owner)&&audio==other.audio&&stream==other.stream&&art==other.art&&
-                saved.equals(other.saved)&&cached.equals(other.cached)&&exports.equals(other.exports);
+        boolean sameLibrary(Snapshot other){
+            return owner.equals(other.owner)&&audio==other.audio&&saved.equals(other.saved)&&exports.equals(other.exports);
+        }
+        boolean sameStreams(Snapshot other){
+            return stream==other.stream&&cached.equals(other.cached)&&formats.equals(other.formats);
         }
     }
     private static volatile Snapshot latest=new Snapshot();
@@ -64,30 +67,71 @@ final class Offline {
         }
         additions.put(id,bytes);
         latest.put(id,bytes);
+        Playback.downloaded(id);
         update();
+    }
+    // No directory walk over permanent downloads, exported MediaStore rows
+    // or the artwork cache just because another stream finished. Full scans
+    // and stream-only scans run on a serial queue and publish in that order.
+    static void streamChanged(){
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()){
+            Net.ui.post(Offline::streamChanged);return;
+        }
+        String user=Net.uid();
+        if(!latest.owner.equals(user)){refresh();return;}
+        int ticket=streamGeneration.incrementAndGet();
+        io.execute(()->{
+            if(ticket!=streamGeneration.get())return;
+            Snapshot next=new Snapshot();
+            if(!user.isEmpty())next.scan(StreamCache.folder(user),false);
+            Net.ui.post(()->{
+                if(ticket!=streamGeneration.get()||!user.equals(Net.uid())||!user.equals(latest.owner))return;
+                if(latest.sameStreams(next))return;
+                latest.cached.clear();latest.cached.addAll(next.cached);latest.stream=next.stream;
+                latest.formats.clear();latest.formats.addAll(next.formats);
+                updateSizes();
+            });
+        });
+    }
+    private static long lastScan=-1;
+    static void foreground(){
+        // One resume may follow another within the same permission flow.
+        // Changes to downloads, account and storage always call refresh()
+        // directly, independent of this short window.
+        if(lastScan>=0&&android.os.SystemClock.elapsedRealtime()-lastScan<2000&&latest.owner.equals(Net.uid()))return;
+        refresh();
     }
     static void refresh(){
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()){
             Net.ui.post(Offline::refresh);return;
         }
+        lastScan=android.os.SystemClock.elapsedRealtime();
         String user=Net.uid();int ticket=generation.incrementAndGet();
-        File download=Transfers.folder(),cache=StreamCache.folder(),covers=Artwork.folder();
+        streamGeneration.incrementAndGet();
         additions.clear();if(!latest.owner.equals(user)){latest=new Snapshot();latest.owner=user;}
         io.execute(()->{
             if(ticket!=generation.get())return;
             Snapshot next=new Snapshot();next.owner=user;
             if(!user.isEmpty()){
-                next.scan(download,true);next.exports();
-                next.scan(cache,false);
+                next.scan(Transfers.folder(user),true);next.exports();
+                next.scan(StreamCache.folder(user),false);
             }
-            next.art=Artwork.size(covers);
+            next.art=Artwork.size(Artwork.folder());
             Net.ui.post(()->{
                 if(ticket!=generation.get()||!user.equals(Net.uid()))return;
                 for(Map.Entry<String,Long> delta:additions.entrySet()){
                     next.put(delta.getKey(),delta.getValue());
                 }
                 additions.clear();
-                if(!latest.same(next)){latest=next;update();}
+                if(!latest.sameLibrary(next)){
+                    Snapshot previous=latest;
+                    latest=next;
+                    // A partial bulk erase can remove a queued download
+                    // even though another file could not be deleted.
+                    if(!previous.saved.isEmpty())Playback.reconcileDownloads(previous.saved.keySet());
+                    update();
+                }
+                else if(!latest.sameStreams(next)||latest.art!=next.art){latest=next;updateSizes();}
             });
         });
     }
@@ -136,6 +180,36 @@ final class Offline {
         return totals;
     }
     static boolean playable(Track t){return t.local()||saved(t)||(on("musicCache")&&latest.cached.contains(t.id));}
+    // Offline can fall back to any complete format. A speculative decoder
+    // while online must not silently switch a local plan to the network.
+    static boolean localSource(Track t){
+        if(t.local())return true;
+        if(!latest.owner.equals(Net.uid()))return false;
+        if(saved(t))return true;
+        if(!on("musicCache")||!latest.cached.contains(t.id))return false;
+        if(on("offline"))return true;
+        String quality=get("quality");
+        if(!"lossless".equals(quality)&&!"normal".equals(quality)&&!"high".equals(quality)&&!"low".equals(quality))quality="normal";
+        return latest.formats.contains(t.id+"-"+quality+".audio");
+    }
+    static long bytes(Track t){return t.local()?0:latest.saved.getOrDefault(t.id,0L);}
+    // The disk operation has succeeded. Publish the exact change before
+    // starting the reconciliation scan, so ticks disappear immediately.
+    static void removed(String owner,String id){
+        if(!owner.equals(Net.uid()))return;
+        // Playback may have opened a file before the first index scan for
+        // this account. Still notify it and reconcile the current account.
+        if(owner.equals(latest.owner)){
+            if(id.isEmpty()){
+                latest.saved.clear();latest.audio=0;
+            }else{
+                Long bytes=latest.saved.remove(id);
+                if(bytes!=null)latest.audio-=bytes;
+            }
+        }
+        refresh();
+        Playback.removedDownload(id);update();
+    }
     static long audio(){return latest.audio;}
     static long stream(){return latest.stream;}
     static long art(){return latest.art;}

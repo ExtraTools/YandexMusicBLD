@@ -135,17 +135,26 @@ final class RsCatalog {
         Section(String name){title=name;}
     }
     static void empty(Main host,LinearLayout parent,boolean search,String text){
-        LinearLayout block=host.add(parent,host.col(),F,196);
+        LinearLayout block=host.add(parent,host.col(),F,W);
+        block.setMinimumHeight(dp(196));
         block.setGravity(Gravity.CENTER_HORIZONTAL);host.inset(block,24,0);
         host.spacer(block,32);
         Art icon=host.add(block,new Art(host,search?"search":"collection",DIM,30),68,68);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         icon.setBackground(rounded(PANEL,dp(34)));host.spacer(block,16);
-        TextView label=host.add(block,host.txt(text,16,400,DIM),F,74);
+        TextView label=host.add(block,host.txt("",16,400,DIM),F,W);
+        label.setMinHeight(dp(74));
         label.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);
-        label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setMaxLines(3);
+        if(search){
+            // The editable field already contains the full query. Avoid
+            // repeating a long paste before announcing that nothing matched.
+            label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            if(label.getPaint().measureText(text)>3f*dp(host.contentWidth()-48))text="Ничего не найдено";
+        }
+        label.setText(text);
     }
     void rows(LinearLayout parent,List<Entry> items){
-        for(Entry item:items)m.add(parent,new Cell(false,56),F,76).bind(item);
+        for(Entry item:items)m.add(parent,new Cell(false,56),F,cellHeight(false,56)).bind(item);
     }
     void tagGrid(List<Entry> data){
         if(m.list!=null)return;
@@ -178,8 +187,11 @@ final class RsCatalog {
             for(Section s:sections)names.add(s.title);
             chips(m,m.body,names,browser.catalogTab,i->{
                 if(!m.page.equals("browse")||!browser.section.equals(kind)||browser.catalogTab==i)return;
+                int direction=i>browser.catalogTab?1:-1;
                 browser.catalogTab=i;m.positions.remove("browse");m.offsets.remove("browse");m.draw();
+                if(m.list!=null)RsMotion.reveal(m.list,dp(9)*direction,0);
             });
+            m.spacer(m.body,10);
         }
         List<Entry> cards=sections.isEmpty()?Collections.emptyList():sections.get(browser.catalogTab).items;
         if(kind.equals("playlists"))cards=Browse.ordered(cards,number("listSort",0));
@@ -221,7 +233,7 @@ final class RsCatalog {
             tab.setBackground(rounded(pick?STRONG:PANEL,dp(24)));tab.setSelected(pick);
             m.hit(tab,"",name+(pick?". Выбрано":""));
             tab.setOnClickListener(v->{if(!pick&&tab.isAttachedToWindow())listener.accept(index);});
-            if(pick)bar.post(()->{
+            if(pick)Gestures.firstLayout(bar,()->{
                 if(bar.isAttachedToWindow()&&tab.getRight()>bar.getWidth()-dp(16))
                     bar.scrollTo(Math.max(0,tab.getLeft()-(bar.getWidth()-tab.getWidth())/2),0);
             });
@@ -234,7 +246,11 @@ final class RsCatalog {
         final List<Entry> entries;
         final boolean grid;
         final int columns,edge;
+        final java.util.Map<String,String> dates;
+        final java.time.LocalDate today;
         Cards(List<Entry> list,boolean layout){
+            dates=kind.equals("timeline")?new java.util.HashMap<>():null;
+            today=dates==null?null:java.time.LocalDate.now();
             entries=list;grid=layout;
             String[] size=call("coverGrid","width",m.contentWidth()).split("\t");
             columns=grid?Integer.parseInt(size[0]):1;edge=grid?Integer.parseInt(size[1]):56;
@@ -249,9 +265,16 @@ final class RsCatalog {
                 ((AlbumFeed)entries).nearEnd(m,this);
             LinearLayout row=(LinearLayout)recycled;
             if(getItemViewType(i)==1){
-                if(row==null)row=m.col();
-                else row.removeAllViews();
-                new RsShelves(m).heading(row,entries.get(i).title,null);
+                String raw=entries.get(i).title;
+                String label=dates.computeIfAbsent(raw,value->{
+                    String day=Track.episodeDay(value,today,java.time.ZoneId.systemDefault());
+                    return day.isEmpty()?value:day;
+                });
+                if(row==null){
+                    row=m.col();
+                    LinearLayout heading=new RsShelves(m).heading(row,label,null);
+                    row.setTag(heading.getChildAt(0));
+                }else ((TextView)row.getTag()).setText(label);
                 return row;
             }
             if(row==null){
@@ -259,7 +282,7 @@ final class RsCatalog {
                 if(grid)row.setPadding(dp(16),0,dp(16),dp(8));
                 for(int j=0;j<columns;j++){
                     if(j!=0)m.spacer(row,12);
-                    m.add(row,new Cell(grid,edge),0,grid?edge+56:76,1);
+                    m.add(row,new Cell(grid,edge),0,cellHeight(grid,edge),1);
                 }
             }
             for(int j=0;j<columns;j++){
@@ -270,6 +293,9 @@ final class RsCatalog {
             return row;
         }
     }
+    private int cellHeight(boolean grid,int edge){
+        return grid?edge+16+2*m.lineBox(20):Math.max(76,20+m.lineBox(24)+m.lineBox(20));
+    }
     private final class Cell extends FrameLayout {
         final CoverView art;
         final TextView label,detail;
@@ -279,11 +305,13 @@ final class RsCatalog {
         Cell(boolean large,int size){
             super(m);grid=large;edge=size;
             boolean show=Artwork.visible();
-            art=m.layer(this,new CoverView(m),large?F:56,size,0,large?0:16,large?0:10);
+            int height=cellHeight(large,size),main=m.lineBox(large?20:24),sub=m.lineBox(20);
+            int start=large?size+8:(height-main-sub)/2;
+            art=m.layer(this,new CoverView(m),large?F:56,size,0,large?0:16,large?0:(height-size)/2);
             art.setVisibility(show?VISIBLE:INVISIBLE);
             int left=large?0:show?84:16;
-            label=m.layer(this,m.one("",large?15:17,500,PAPER),F,large?20:24,0,left,large?size+8:16);
-            detail=m.layer(this,m.one("",large?13:14,400,DIM),F,20,0,left,large?size+28:40);
+            label=m.layer(this,m.one("",large?15:17,500,PAPER),F,main,0,left,start);
+            detail=m.layer(this,m.one("",large?13:14,400,DIM),F,sub,0,left,start+main);
             for(TextView v:new TextView[]{label,detail}){
                 v.setLetterSpacing(0);
                 if(!large)v.setPadding(0,0,dp(16),0);
