@@ -191,7 +191,10 @@ final class Core {
     }
     static final IndexedLibrary library=new IndexedLibrary();
     static final List<Track> history=new ArrayList<>(), queue=new ArrayList<>(), results=new ArrayList<>();
-    static final Set<String> likes=new LinkedHashSet<>();
+    // The main looper owns this set. Startup and sync can hand over a complete
+    // ordered set once their worker has finished with it. Never retain this
+    // reference across callbacks or pass the live collection to a worker.
+    static Set<String> likes=new LinkedHashSet<>();
     static SharedPreferences prefs;
     static Context app;
     static int index=-1;

@@ -78,13 +78,15 @@ final class RangeTest {
         }
         System.out.println("PASS memory stream: single transfer, warm head/tail, 1500 seeks, 7 interruption boundaries, no file");
     }
-    private static void follower(byte[] data)throws Exception{
+    private static void follower(byte[] data,Path dir,boolean disk)throws Exception{
         AtomicInteger opens=new AtomicInteger();
         ExecutorService worker=Executors.newSingleThreadExecutor();
-        try(RangeFile file=new RangeFile(data.length,at->{
+        RangeFile.Source source=at->{
             opens.incrementAndGet();
             return new ByteArrayInputStream(data,(int)at,data.length-(int)at);
-        })){
+        };
+        File part=dir.resolve("follower.part").toFile(),dest=dir.resolve("follower.audio").toFile();
+        try(RangeFile file=disk?new RangeFile(part,dest,data.length,source):new RangeFile(data.length,source)){
             byte[] play=new byte[128],copy=new byte[128];
             int frontier=RangeFile.PREFIX;
             expect(file.readAt(0,play,0,play.length)==play.length);
@@ -100,10 +102,11 @@ final class RangeTest {
             expect(file.readAt(frontier,play,0,play.length)==play.length);
             expect(waiting.get(1,TimeUnit.SECONDS)==copy.length);
             expect(opens.get()==1&&Arrays.equals(play,copy));
+            expect(file.peek(2*frontier,copy,0,1)==-1);
             file.cancel();
             expect(file.follow(frontier*2L,copy,0,copy.length)==-1);
         }finally{worker.shutdownNow();}
-        System.out.println("PASS: analyser follows a pending page without taking over playback");
+        expect(!part.exists()&&!dest.exists());
     }
     private static void lookAhead()throws Exception{
         byte[] pcm=new byte[5*1024*1024+5031],block=new byte[RangeFile.BLOCK];
@@ -170,6 +173,13 @@ final class RangeTest {
                     expect(reader.readAt(source.length-1,copy,0,1)==1);
                     expect(reader.readAt(wanted-9,copy,0,9)==9);
                     expect(Arrays.equals(source,wanted-9,wanted,copy,0,9));
+                    if(wanted%block!=0){
+                        // The first decoder read beyond a partial handoff
+                        // needs one page, even in the second disk block.
+                        expect(reader.readAt(wanted-9,copy,0,512)==512);
+                        expect(Arrays.equals(source,wanted-9,wanted+503,copy,0,512));
+                        expect(bytes.get()==wanted+77+page&&reader.peek(wanted+page,copy,0,1)==-1);
+                    }
                     Arrays.fill(copy,(byte)0);
                     for(int i=0;i<copy.length;)i+=reader.readAt(i,copy,i,Math.min(3901,copy.length-i));
                     expect(Arrays.equals(copy,source)&&reader.published()==disk);
@@ -212,8 +222,10 @@ final class RangeTest {
         byte[] reference=new byte[RangeFile.BLOCK*11+529];
         new Random(247).nextBytes(reference);
         streaming(reference);
-        follower(reference);
         Path dir=Files.createTempDirectory("bld-cache-");
+        follower(reference,dir,true);
+        follower(reference,dir,false);
+        System.out.println("PASS: analyser follows a pending disk or memory page without taking over playback");
         handoff(dir);
         File target=dir.resolve("full").toFile(),working=dir.resolve("temp").toFile();
         AtomicInteger opens=new AtomicInteger();
@@ -265,7 +277,46 @@ final class RangeTest {
             expect(received.get()==8192&&requests.get()==1&&!target.exists());
             expect(probe.readAt(8088,result,0,512)==512);
             for(int i=0;i<512;i++)expect(result[i]==reference[8088+i]);
-            expect(received.get()==RangeFile.BLOCK&&requests.get()==1);
+            expect(received.get()==2*RangeFile.PREFIX&&requests.get()==1);
+            for(int at=2*RangeFile.PREFIX;at<RangeFile.BLOCK;at+=RangeFile.PREFIX){
+                expect(probe.peek(at-3,result,0,10)==3&&probe.peek(at,result,0,1)==-1);
+                expect(probe.readAt(at,result,0,1)==1&&result[0]==reference[at]);
+                expect(received.get()==at+RangeFile.PREFIX&&requests.get()==1);
+            }
+            expect(probe.readAt(RangeFile.BLOCK,result,0,1)==1);
+            expect(received.get()==2*RangeFile.BLOCK&&requests.get()==1);
+        }
+        expect(!working.exists()&&!target.exists());
+        // A probe that stops early must not turn a jump to the adjacent
+        // block into another request, or leave a hole in the saved file.
+        received.set(0);requests.set(0);
+        int shortSize=RangeFile.BLOCK+93;
+        try(RangeFile jump=new RangeFile(working,target,shortSize,counted)){
+            expect(jump.readAt(0,result,0,13333)==13333&&received.get()==2*RangeFile.PREFIX);
+            expect(jump.readAt(shortSize-1,result,0,1)==1&&result[0]==reference[shortSize-1]);
+            expect(jump.published()&&requests.get()==1&&received.get()==shortSize);
+        }
+        expect(Arrays.equals(Arrays.copyOf(reference,shortSize),Files.readAllBytes(target.toPath()))&&target.delete());
+        // Alternating header and index probes must not reopen the header
+        // for every additional page needed by the decoder.
+        received.set(0);requests.set(0);
+        try(RangeFile seek=new RangeFile(working,target,reference.length,counted)){
+            expect(seek.readAt(0,result,0,13333)==13333&&received.get()==2*RangeFile.PREFIX);
+            expect(seek.readAt(reference.length-1,result,0,1)==1);
+            expect(seek.readAt(3*RangeFile.PREFIX,result,0,1)==1&&result[0]==reference[3*RangeFile.PREFIX]);
+            expect(requests.get()==2&&received.get()==RangeFile.BLOCK+529);
+        }
+        // Neither the analyser nor the decoder may see the incomplete
+        // extension after both the original response and retry cut out.
+        int page=RangeFile.PREFIX;
+        try(RangeFile failed=new RangeFile(working,target,reference.length,start->
+                new ByteArrayInputStream(reference,(int)start,start==0?page+60:5))){
+            expect(failed.readAt(0,result,0,12)==12);
+            try{failed.readAt(page,result,0,12);throw new AssertionError("short extension");}
+            catch(EOFException expected){}
+            expect(failed.peek(page-9,result,0,12)==9&&failed.peek(page,result,0,1)==-1);
+            expect(failed.readAt(0,result,0,page)==page&&Arrays.equals(result,0,page,reference,0,page));
+            expect(!failed.published());
         }
         expect(!working.exists()&&!target.exists());
         // Simulate signal loss in the middle of a range, including the

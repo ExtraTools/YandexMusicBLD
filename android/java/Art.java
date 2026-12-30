@@ -12,6 +12,9 @@ class Art extends View {
     static int ACCENT=0xffffeb00,ON_ACCENT=0xff141419,MINI=0xff232328,RAISED=0xff303037,DANGER=0xffff8e95;
     static int SHEET=0xff1e1e23,LINE=0x14ffffff,STRONG=0xffe6e6e6;
     static boolean light;
+    // Both night palettes use black behind lists. Raised artwork has a
+    // graphite background in the dark theme and pure black on AMOLED.
+    static int BANNER=0xff141419;
     private static String lastPalette="";
     static String paletteKey(){return lastPalette;}
     static void theme(){
@@ -25,6 +28,7 @@ class Art extends View {
         int[] c=new int[14];
         for(int i=1;i<parts.length;i++)c[i-1]=Color.parseColor("#"+parts[i]);
         light=parts[0].equals("light");
+        BANNER=light?Color.WHITE:"amoled".equals(parts[0])?Color.BLACK:0xff141419;
         PAPER=c[0];DIM=c[1];MARK=c[2];PANEL=c[3];INK=c[4];SELECTED=c[5];
         ACCENT=c[6];ON_ACCENT=c[7];MINI=c[8];RAISED=c[9];DANGER=c[10];
         SHEET=c[11];LINE=c[12];STRONG=c[13];

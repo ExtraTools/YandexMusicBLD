@@ -116,7 +116,22 @@ public final class Main extends Activity {
         textScale=Math.max(1,getResources().getConfiguration().fontScale);
         boot(this);Startup.start();Art.theme();setTheme(light?R.style.RsLight:R.style.RsDark);
         super.onCreate(b);Journal.resources("launch",b==null?0:1);
-        if(on("amoled")){getWindow().setStatusBarColor(Color.BLACK);getWindow().setNavigationBarColor(Color.BLACK);}
+        // Keep the artwork continuous through the clock and system icons
+        // on Android versions preceding enforced edge-to-edge. On legacy
+        // Android extend only the top, leaving adjustResize and the bottom
+        // navigation inset with the window decor.
+        if(Build.VERSION.SDK_INT<35){
+            Window window=getWindow();
+            if(Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false);
+            else{
+                View decor=window.getDecorView();
+                decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                    |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            }
+            if(Build.VERSION.SDK_INT>=29)window.setStatusBarContrastEnforced(false);
+            window.setStatusBarColor(Color.TRANSPARENT);
+            if(on("amoled"))window.setNavigationBarColor(Color.BLACK);
+        }
         if(get("quality").isEmpty())put("quality","lossless");
         if("transfers".equals(getIntent().getAction()))page="transfers";
         if("updates".equals(getIntent().getAction()))page="updates";
@@ -133,15 +148,19 @@ public final class Main extends Activity {
             }
         });
         if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::onBackPressed);
-        if(Build.VERSION.SDK_INT>=35)stage.setOnApplyWindowInsetsListener((v,i)->{
+        if(Build.VERSION.SDK_INT>=30)stage.setOnApplyWindowInsetsListener((v,i)->{
             typing=i.isVisible(WindowInsets.Type.ime());
             android.graphics.Insets q=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
             root.setPadding(q.left,q.top,q.right,q.bottom);return i;
         });
+        else stage.setOnApplyWindowInsetsListener((v,i)->{
+            root.setPadding(0,i.getSystemWindowInsetTop(),0,0);
+            return i;
+        });
         if(!Startup.ready){
             // Keep the system splash visually continuous while a large library loads.
             FrameLayout launch=add(root,new FrameLayout(this),F,F);
-            launch.setBackgroundColor(Color.BLACK);
+            launch.setBackgroundColor(0xff090a12);
             int size=Build.VERSION.SDK_INT>=31?288:212;
             ImageView logo=layer(launch,new ImageView(this),size,size,Gravity.CENTER,0,0);
             logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -489,7 +508,6 @@ public final class Main extends Activity {
         int bg=inverse?0xff030105:INK;
         Window window=getWindow();
         if(Build.VERSION.SDK_INT<35){
-            if(window.getStatusBarColor()!=bg)window.setStatusBarColor(bg);
             if(window.getNavigationBarColor()!=bg)window.setNavigationBarColor(bg);
         }
         int flags=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
@@ -497,7 +515,7 @@ public final class Main extends Activity {
         int updated=original&~flags;
         if(light&&!inverse){
             updated|=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            if(!hero||Build.VERSION.SDK_INT<35)updated|=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if(!hero)updated|=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         }
         if(original!=updated)decor.setSystemUiVisibility(updated);
     }
@@ -1129,8 +1147,7 @@ public final class Main extends Activity {
         boolean immersive=page.equals("player");
         boolean likesHero=page.equals("likes")&&!visible.isEmpty();
         boolean profileHero=page.equals("profile");
-        systemBarStyle(wavePage||immersiveQueue()||updateScreen||immersive,
-            overlay||likesHero||profileHero);
+        systemBarStyle(wavePage||immersiveQueue()||immersive,overlay||likesHero);
         // Only the painted surfaces extend under the status bar. Keep
         // controls, scrolling, hit testing and the viewport in the safe area.
         boolean backdrop=wavePage||updateScreen||overlay||likesHero||profileHero;

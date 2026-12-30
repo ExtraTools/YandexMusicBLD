@@ -1,8 +1,8 @@
 # История версий
 
-[Выпуск CBT7](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt7-build9) · [Изменения этой беты](CBT.md)
+[Выпуск CBT8](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt8-build10) · [Изменения этой беты](CBT.md)
 
-## [0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build9)
+## [0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build10)
 
 <!-- bld:android -->
 - Исправлен вылет при возврате к лайкам

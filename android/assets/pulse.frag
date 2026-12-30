@@ -6,6 +6,9 @@ out vec4 outColor;
 uniform vec2 res;
 uniform float time;
 uniform vec4 sound;
+// Opaque native surface. During an offline poster render a zero-alpha
+// background requests straight RGBA with analytic coverage instead.
+uniform vec4 backdrop;
 uniform vec4 rays[11];
 float sat(float v){return clamp(v,0.,1.);}
 float sq(float v){return v*v;}
@@ -105,7 +108,7 @@ void main(){
  float z=sqrt(max(h,.0));
  // Coarse reject outside the surface. All derivatives used by
  // geometry and the analytic silhouette have already been evaluated.
- if (h < -1.5*dh){outColor=vec4(0.,0.,0.,1.);return;}
+ if (h < -1.5*dh){outColor=backdrop;return;}
  vec3 n=normalize(vec3(-grad,2.*z+.000001));
  vec3 r=reflect(vec3(0.,0.,-1.),n);
  float flow=.18+.82*lateral;
@@ -172,5 +175,6 @@ void main(){
  float along=h/dh;
  float soft=1.-smoothstep(.03,1.61,along);
  color=mix(color,vec3(.69,.66,.80)+color*.192,.86*soft);
- outColor=vec4(color*aa,1.);
+ color=clamp(color,0.,1.);
+ outColor=backdrop.a>.5?vec4(mix(backdrop.rgb,color,aa),1.):vec4(color,aa);
 }

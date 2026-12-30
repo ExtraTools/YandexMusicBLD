@@ -560,19 +560,23 @@ public final class Smoke extends Instrumentation {
             android.graphics.drawable.Drawable icon=main.getDrawable(R.mipmap.launcher);
             expect(icon instanceof android.graphics.drawable.AdaptiveIconDrawable,"adaptive launcher");
             icon.setBounds(0,0,256,256);icon.draw(new Canvas(frame));
-            int silver=0,blue=0;
+            int silver=0,blue=0,high=256,low=-1;
             for(int y=0;y<256;y+=2)for(int x=0;x<256;x+=2){
                 int pixel=frame.getPixel(x,y);
+                if(Color.alpha(pixel)>200&&Color.green(pixel)>85){
+                    high=Math.min(high,y);low=Math.max(low,y);
+                }
                 if(Color.alpha(pixel)>200&&Color.green(pixel)>184)++silver;
                 if(Color.alpha(pixel)>200&&Color.blue(pixel)>109&&Color.blue(pixel)>Color.red(pixel)+42)++blue;
             }
             expect(silver>55&&blue>350,"Blue Pulse logo: silver="+silver+" blue="+blue);
+            expect(low-high>=225&&high>0&&low<255,"adaptive star size "+high+".."+low);
             if(Build.VERSION.SDK_INT>=33){
                 android.graphics.drawable.Drawable mono=((android.graphics.drawable.AdaptiveIconDrawable)icon).getMonochrome();
                 expect(mono!=null,"tonal icon");
                 Bitmap mask=Bitmap.createBitmap(128,128,Bitmap.Config.ARGB_8888);
                 mono.setBounds(0,0,128,128);mono.draw(new Canvas(mask));
-                expect(Color.alpha(mask.getPixel(64,64))>180&&Color.alpha(mask.getPixel(39,39))<30,
+                expect(Color.alpha(mask.getPixel(64,64))>180&&Color.alpha(mask.getPixel(24,24))<30,
                     "monochrome logo must use a transparent silhouette");
                 mask.recycle();
             }
@@ -1798,6 +1802,26 @@ public final class Smoke extends Instrumentation {
                 current().id.equals(songs[1].id)&&Playback.elapsed()>0);
             expect(callsTo("/get-file-info")==fetch&&Fixtures.audioOpens.get()==opens,"network audio requested for saved likes");
             note("wave-two-saved-likes-zero-urls-zero-audio");
+            // Repeat via the real completion callback with no prepared
+            // successor. The station still has two unsaved items beyond
+            // this pair, so leave speculative network access disabled.
+            ui(()->{
+                put("fade","0");
+                Core.jumpTo(0);
+            });
+            await("saved-natural-first",()->Playback.playing()&&!Playback.waiting()&&
+                current().id.equals(songs[0].id)&&deck(front)!=null&&deck(front).track==current()&&
+                "offline".equals(deck(front).medium)&&Playback.elapsed()>0);
+            ui(()->{
+                expect(on("wave")&&!on("preload")&&deck(next)==null,"unexpected prefetch before completion");
+                Playback.seek(42000);
+            });
+            await("saved-natural-second",()->Playback.playing()&&!Playback.waiting()&&
+                current().id.equals(songs[1].id)&&deck(front)!=null&&deck(front).track==current()&&
+                "offline".equals(deck(front).medium)&&Playback.elapsed()>0);
+            expect(callsTo("/get-file-info")==fetch&&Fixtures.audioOpens.get()==opens,
+                "natural advance opened a network source for downloaded music");
+            note("wave-saved-natural-zero-urls-zero-audio");
             // Start the third item as a stream. Its permanent download then
             // completes before the server has returned the speculative URL.
             int blocked=Fixtures.blockedStreamReads.get(),beforeCancel=Fixtures.cancelledStreamReads.get();
@@ -3438,8 +3462,9 @@ public final class Smoke extends Instrumentation {
             new String[]{"390 842 "+base+" appearance transfers playback","320 680 wave player settings upgrade",
                 "720 340 wave player settings updates files-dark equalizer","800 480 player wave equalizer"};
         if(releaseArt)cases=new String[]{
-            "390 842 updates upgrade upgrade-progress upgrade-one upgrade-two upgrade-major upgrade-ten",
-            "320 680 updates upgrade-ten","720 340 updates upgrade-major","800 480 updates upgrade-two"};
+            "390 842 updates upgrade upgrade-progress upgrade-one upgrade-two upgrade-major upgrade-ten updates-light updates-oled profile profile-light profile-oled about-light",
+            "320 680 updates upgrade-ten profile-light about","720 340 updates upgrade-major updates-light profile-light",
+            "800 480 updates upgrade-two profile-oled"};
         for(String viewport:cases){
             String[] words=viewport.split(" ");int width=Integer.parseInt(words[0]),height=Integer.parseInt(words[1]);
             for(int i=2;i<words.length;i++){
@@ -3448,6 +3473,14 @@ public final class Smoke extends Instrumentation {
                 ui(()->frame.set(probe.frame(name,width,height)));
                 Bitmap bitmap=frame.get();
                 try(FileOutputStream file=main.openFileOutput("qa-"+key+".png",0)){
+                    if(releaseArt&&(name.startsWith("profile")||name.startsWith("updates"))){
+                        int expected=name.endsWith("-light")?Color.WHITE:name.endsWith("-oled")?Color.BLACK:0xff141419;
+                        int outer=bitmap.getPixel(width/2,4);
+                        expect(Math.abs(Color.red(expected)-Color.red(outer))<=4&&
+                            Math.abs(Color.green(expected)-Color.green(outer))<=4&&
+                            Math.abs(Color.blue(expected)-Color.blue(outer))<=4,
+                            "theme at top of "+key+" was "+Integer.toHexString(outer));
+                    }
                     expect(bitmap.compress(Bitmap.CompressFormat.PNG,100,file),"PNG export");
                 }finally{bitmap.recycle();}
                 note(key);
@@ -3657,7 +3690,51 @@ public final class Smoke extends Instrumentation {
             c.stopService(intent);
         }
         await("cold-service-stop",()->Playback.self==null);
-        ui(()->{queue.clear();index=-1;saveQueue();put("private","0");});
+        String origin=get("origin"),wave=get("wave");
+        try{
+            coldForegroundSelections();
+        }finally{
+            c.stopService(intent);
+            await("cold-selections-stop",()->Playback.self==null);
+            ui(()->{
+                queue.clear();index=-1;saveQueue();put("private","0");
+                put("origin",origin);put("wave",wave);put("elapsed","0");
+            });
+        }
+    }
+    private void coldForegroundSelections(){
+        String base="content://app.local.yandexmusicbld.qa/";
+        Track stale=new Track(base+"slow-stale","Первый","Тест",base+"slow-stale","","WAV",150000);
+        Track latest=new Track(base+"2","Второй","Тест",base+"2","","WAV",150000);
+        int opened=Tones.opened.get(),before=PlayTiming.flow();
+        ui(()->{
+            expect(Startup.ready&&Playback.self==null,"cold selections require a stopped service");
+            // Both starts reach Android before the main looper can deliver either intent.
+            Core.select(Collections.singletonList(stale),0,false);
+            Core.select(Collections.singletonList(latest),0,false);
+            expect(Playback.self==null&&current()==latest,"selections were not queued together");
+        });
+        AtomicReference<Deck> selected=new AtomicReference<>();
+        AtomicInteger position=new AtomicInteger();
+        await("cold-selections-playing",()->{
+            Deck active=Playback.audible();
+            if(active==null||Playback.elapsed()<=0)return false;
+            // A stale intent could also open the newest item twice. Each deck
+            // gets a distinct flow and a singleton queue has no successor.
+            expect(active.track==latest&&active.flow==before+1,"stale selection started a decoder");
+            selected.set(active);position.set(Playback.elapsed());return true;
+        });
+        // Let the foreground-start deadline pass with the main looper free.
+        SystemClock.sleep(12000);
+        ui(()->{
+            Deck active=selected.get();
+            expect(Playback.self==active.service&&Playback.audible()==active&&current()==latest&&
+                Playback.elapsed()>position.get()+3000,"latest cold selection did not keep playing");
+            expect(Tones.opened.get()==opened,"stale document opened");
+            if(Build.VERSION.SDK_INT>=29)expect((active.service.getForegroundServiceType()&
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)!=0,"missing playback foreground service");
+        });
+        note("cold-selections-survived");
     }
     private void slowDocumentSkips(){
         ArrayList<Track> items=new ArrayList<>();

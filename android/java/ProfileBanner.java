@@ -28,6 +28,33 @@ final class ProfileBanner extends FrameLayout {
         }
         return wordmark;
     }
+    /** The supplied Sun 06 image reserves the first 384 of 1080 pixels for
+     * the chrome mark. Keep that portion untouched when tinting the type. */
+    private static final class Edition extends View {
+        private final Bitmap mark;
+        private final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final RectF bounds=new RectF();
+        private final ColorFilter letters;
+        Edition(Main m){
+            super(m);
+            mark=brand(m);
+            letters=light?new PorterDuffColorFilter(PAPER,PorterDuff.Mode.SRC_IN):null;
+        }
+        @Override protected void onDraw(Canvas canvas){
+            if(mark==null)return;
+            bounds.set(0,0,getWidth(),getHeight());
+            if(letters==null){
+                canvas.drawBitmap(mark,null,bounds,paint);return;
+            }
+            int split=Math.round(getWidth()*384f/1080f);
+            canvas.save();canvas.clipRect(0,0,split,getHeight());
+            canvas.drawBitmap(mark,null,bounds,paint);canvas.restore();
+            canvas.save();canvas.clipRect(split,0,getWidth(),getHeight());
+            paint.setColorFilter(letters);
+            canvas.drawBitmap(mark,null,bounds,paint);
+            paint.setColorFilter(null);canvas.restore();
+        }
+    }
     private final Paint wash=new Paint(Paint.DITHER_FLAG);
     private final Paint scene=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
     private final Paint contrast=new Paint(Paint.DITHER_FLAG);
@@ -49,7 +76,7 @@ final class ProfileBanner extends FrameLayout {
     private ProfileBanner(Main m,int top){
         super(m);host=m;inset=top;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        setBackgroundColor(Color.BLACK);
+        setBackgroundColor(BANNER);
         setWillNotDraw(false);
         if(allowEffects()){
             surface=new PulseSurface(m,this);
@@ -61,7 +88,7 @@ final class ProfileBanner extends FrameLayout {
     void loaded(PulseChrome image){
         artwork=image;
         // Let the page transition reveal an already loaded poster. Starting a
-        // second fade from black would hide it for the first few frames.
+        // second fade from the canvas would hide it for the first few frames.
         if(emptyFrame&&isAttachedToWindow()&&RsStrip.effects())revealed=SystemClock.uptimeMillis();
         invalidate();wake();
     }
@@ -92,13 +119,14 @@ final class ProfileBanner extends FrameLayout {
         if(w<=0||h<=0)return;
         // The studio highlights end behind the text, not on top of it.
         int base=INK&0xffffff;
-        // Give the two tallest rays room to fade into the black header.
-        // Use the same gradient for the first frame and the live surface.
+        // A shared transparent poster and the live surface meet exactly
+        // the same background, including the letterbox on a wide device.
+        int top=BANNER&0xffffff;
         float edge=Math.max(0,target.top);
         float feather=Math.min(.09f,dp(12)/Math.max(1f,h-edge));
         wash.setShader(new LinearGradient(0,edge,0,h,
-            new int[]{0xff000000,0x48000000,0x0b000000,0x00000000,base|0x18000000,
-                base|(light?0xd9000000:0x24000000),base|(light?0xf6000000:0x5c000000),INK},
+            new int[]{BANNER,top|0x48000000,top|0x0b000000,top,base|0x09000000,
+                base|0x26000000,base|0x64000000,INK},
             new float[]{0,feather,.17f,.38f,.46f,.64f,.85f,1},Shader.TileMode.CLAMP));
         Shader text=new RadialGradient(0,0,1,new int[]{INK,base|0xee000000,base|0x18000000,base},
             new float[]{0,.42f,.89f,1},Shader.TileMode.CLAMP);
@@ -169,23 +197,23 @@ final class ProfileBanner extends FrameLayout {
     @Override protected void dispatchDraw(Canvas canvas){
         if(canvas.isHardwareAccelerated())super.dispatchDraw(canvas);
         canvas.drawRect(0,0,getWidth(),getHeight(),wash);
-        if(!light)canvas.drawRect(0,0,getWidth(),getHeight(),contrast);
+        canvas.drawRect(0,0,getWidth(),getHeight(),contrast);
     }
     private static void tool(Main m,LinearLayout row,String glyph,String action,String caption){
         FrameLayout tap=m.add(row,new FrameLayout(m),48,48);
-        Art icon=m.layer(tap,new Art(m,glyph,WHITE,22),42,42,Gravity.CENTER,0,0);
-        icon.setBackground(panel(0x9b262434,21,0x44ffffff));
+        Art icon=m.layer(tap,new Art(m,glyph,light?PAPER:WHITE,22),42,42,Gravity.CENTER,0,0);
+        icon.setBackground(panel(light?0xeff4f4f7:0x9b262434,21,light?0x23141419:0x44ffffff));
         icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         m.hit(tap,action,caption);
     }
     static void protectStatusBar(Main m,FrameLayout stack,int top){
-        // Keep white system icons legible when pale content scrolls behind
-        // them. This stationary scrim does not intercept gestures or taps.
+        // Keep system icons legible when the controls scroll away.
+        // Match the system icon polarity selected by the current palette.
         View shade=m.layer(stack,new View(m),F,1,Gravity.TOP,0,0);
         shade.getLayoutParams().height=top+dp(10);
-        android.graphics.drawable.GradientDrawable edge=new android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xec030103,0xd8030103,0x00030103});
+        int rgb=(light?BANNER:INK)&0xffffff;
+        GradientDrawable edge=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{rgb|0xfa000000,rgb|0xe9000000,rgb});
         shade.setBackground(edge);
         shade.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         shade.setAlpha(.12f);
@@ -202,10 +230,8 @@ final class ProfileBanner extends FrameLayout {
         LinearLayout tools=m.layer(surface,m.row(),F,wide?54:62,Gravity.TOP,0,0);
         ((FrameLayout.LayoutParams)tools.getLayoutParams()).topMargin=top;
         tools.setPadding(dp(gutter-10),0,dp(gutter-5),0);
-        m.add(tools,m.icon("back","back","Назад",WHITE,21),44,48);
-        ImageView edition=m.add(tools,new ImageView(m),90,32);
-        edition.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        edition.setImageBitmap(brand(m));
+        m.add(tools,m.icon("back","back","Назад",light?PAPER:WHITE,21),44,48);
+        Edition edition=m.add(tools,new Edition(m),108,38);
         edition.setContentDescription("BLD");
         m.add(tools,new View(m),0,1,1);
         tool(m,tools,"menu",member?"account":"login",member?"Выйти из аккаунта":"Войти через Яндекс");

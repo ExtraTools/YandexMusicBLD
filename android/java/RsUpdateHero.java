@@ -14,10 +14,20 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     private final Runnable redraw=this::invalidate;
     private final Shader glint=new RadialGradient(0,0,1,
         new int[]{0xfffffad3,0x68ffdc37,0x16fc9e00,0x00ff9800},new float[]{0,.12f,.46f,1},Shader.TileMode.CLAMP);
-    private final Shader edge=new LinearGradient(0,0,0,1,INK,INK&0xffffff,Shader.TileMode.CLAMP);
-    private final Shader paper=light?new LinearGradient(0,0,0,1,
-        new int[]{0x00ffefcc,0x0cfff1cd,0x54fff0d6,0xdcfffaeb,0xf5fffcf8,INK},
-        new float[]{0,.15f,.34f,.59f,.79f,1},Shader.TileMode.CLAMP):null;
+    private final int ground=BANNER;
+    private final Shader edge=new LinearGradient(0,0,0,1,ground,ground&0xffffff,Shader.TileMode.CLAMP);
+    // The pre-rendered filaments carry light on a zero background. On
+    // paper use the same intensity as a warm gold ink. Preserve the actual
+    // RGB channels of the chrome letters and the two-colour version.
+    private final ColorFilter silkTone=light?new ColorMatrixColorFilter(new float[]{
+        -.22f,.01f,.24f,0,255,
+        -.55f,.08f,.30f,0,255,
+        -.94f,.03f,.20f,0,255,
+        0,0,0,1,0
+    }):ground==Color.BLACK?null:new LightingColorFilter(Color.WHITE,ground);
+    private final Shader footShade=new LinearGradient(0,0,0,1,
+        new int[]{INK&0xffffff,(INK&0xffffff)|0x18000000,INK},
+        new float[]{0,.48f,1},Shader.TileMode.CLAMP);
     private final boolean moving;
     private final int delay;
     private int scroll,top;
@@ -82,7 +92,7 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         if(!loaded()){
             // A plain label is needed only if decoding failed. Never flash
             // placeholder numerals while the worker is preparing the art.
-            if(image!=null||tiles==null||tiles.length==0)label(c,version+"  α",WHITE,cx-width*.5f,cy,width,height*.8f,opacity);
+            if(image!=null||tiles==null||tiles.length==0)label(c,version+"  α",PAPER,cx-width*.5f,cy,width,height*.8f,opacity);
             return;
         }
         float scale=Math.min(width/units,height/image.logo.getHeight());
@@ -152,12 +162,14 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         float centre=rise+(expanded-dp(wide?56:97))*(wide?.48f:.54f);
         centre+=(rise-centre)*collapse;
         float foot=wide?centre:h-dp(expanded<dp(200)?24:30);
-        c.save();c.clipRect(0,0,w,h);c.drawColor(Color.BLACK);
+        c.save();c.clipRect(0,0,w,h);c.drawColor(ground);
         Bitmap silk=image!=null&&image.wave!=null?image.wave:previousSilk;
         if(visible>0&&silk!=null){
             float y=top+dp(32);
             brush.setColor(Color.WHITE);brush.setAlpha(Math.round(220*(previousSilk==null?opacity:visible)));
+            brush.setColorFilter(silkTone);
             dst.set(0,y,w,h);c.drawBitmap(silk,null,dst,brush);
+            brush.setColorFilter(null);
             if(shine){
                 float p=(now-check)/870f;
                 float beam=(float)Math.sin(p*Math.PI);
@@ -167,10 +179,8 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
                 c.drawRect(-1,-1,1,1,brush);brush.setShader(null);c.restore();
             }
         }
-        if(paper!=null){
-            float depth=Math.min(dp(wide?39:98),h-top-dp(39));
-            gradient(c,paper,0,h-depth,w,depth,1);
-        }
+        float depth=Math.min(dp(wide?35:53),h-top-dp(39));
+        if(depth>0&&visible>0)gradient(c,footShade,0,h-depth,w,depth,visible);
         if(opacity>0){
             float box=(width-dp(30))*(wide?.60f:1);
             float cap=expanded-dp(wide?65:94);
@@ -181,7 +191,7 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         if(caption>0){
             float x=left+(wide?width*.63f:dp(20));
             boolean warning=Updates.failed&&!Updates.ready();
-            int color=light&&!wide?(warning?0xff8a2618:available?0xff00513a:0xff35332f):
+            int color=light?(warning?0xff8a2618:available?0xff00513a:0xff35332f):
                 warning?0xffffc5ab:available?0xff8affbd:0xffc7c6ca;
             caption(c,color,x,foot,left+width-x-dp(16),dp(expanded<dp(183)?15:17),caption,wide);
         }

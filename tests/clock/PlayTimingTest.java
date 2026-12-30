@@ -51,6 +51,11 @@ public final class PlayTimingTest {
         check(row!=null&&(row+" ").startsWith(head+" "),"Expected "+head+", got "+row);
         for(String field:fields)check((row+" ").contains(" "+field+" "),"Missing "+field+" in "+row);
     }
+    private static void expectOnTime(String head,String... fields){
+        String row=Journal.rows.peek();
+        expect(head,fields);
+        check(!row.contains("poll_late_ms=")&&!row.contains("probe_gap_ms="),"Unexpected poll delay in "+row);
+    }
     private static void quiet(){check(Journal.rows.isEmpty(),"Unexpected events "+Journal.rows);}
     private void idle(){
         quiet();
@@ -86,9 +91,35 @@ public final class PlayTimingTest {
         deck.pos=32;
         deck.readMs=2000;
         h.tick(32);
-        expect("play_move_ms select 2122","start_ms=90","after_start_ms=2032","dispatch_ms=13",
+        expectOnTime("play_move_ms select 2122","start_ms=90","after_start_ms=2032","dispatch_ms=13",
             "position_read_ms=2000","position=32","attempt=1","flow="+deck.flow);
-        expect("play_slow select 2122","position_read_ms=2000");
+        expectOnTime("play_slow select 2122","position_read_ms=2000");
+        timing.stop();
+        idle();
+    }
+    private void lateProbe(){
+        start();
+        deck.pos=800;
+        deck.readMs=41;
+        h.now+=800; // The service looper is busy while the decoder plays.
+        h.tick(0);
+        expect("play_move_ms next 841","after_start_ms=841","poll_late_ms=768","probe_gap_ms=800","position_read_ms=41");
+        expect("play_slow next 841","poll_late_ms=768","probe_gap_ms=800");
+        check(deck.reads==1&&h.queued()==1,"A late poll must not trigger extra position reads");
+        timing.stop();
+        idle();
+
+        deck.pos=deck.readMs=0;
+        timing.request("select",h.now);
+        timing.started(deck,0);
+        expect("play_request select 2");
+        expect("play_source select 0");
+        expect("play_start_ms select 0");
+        h.tick(256); // The next check now has a 96 ms interval.
+        h.now+=147;
+        deck.pos=20;
+        h.tick(0);
+        expect("play_move_ms select 403","poll_late_ms=51","probe_gap_ms=147","position_read_ms=0");
         timing.stop();
         idle();
     }
@@ -239,7 +270,7 @@ public final class PlayTimingTest {
         other.pos=32;
         h.tick(32);
         expect("play_start_ms next 3500");
-        expect("play_move_ms next 3532","attempt=1","flow="+other.flow,"start_ms=3500");
+        expectOnTime("play_move_ms next 3532","attempt=1","flow="+other.flow,"start_ms=3500");
         expect("play_slow next 3532");
         // A failure after motion starts a separate measurement.
         timing.retry(deck);
@@ -263,6 +294,7 @@ public final class PlayTimingTest {
     public static void main(String[] args){
         new PlayTimingTest().recreate();
         new PlayTimingTest().delayedRead();
+        new PlayTimingTest().lateProbe();
         new PlayTimingTest().superseded();
         new PlayTimingTest().watchdog();
         new PlayTimingTest().cancellation();
@@ -270,6 +302,6 @@ public final class PlayTimingTest {
         new PlayTimingTest().resumeAndSeek();
         new PlayTimingTest().stalls();
         new PlayTimingTest().retry();
-        System.out.println("PASS PlayTiming: dispatch, position IPC, switches, watchdog, resume, seek, stalls, retry");
+        System.out.println("PASS PlayTiming: dispatch, late polls, position IPC, switches, watchdog, resume, seek, stalls, retry");
     }
 }

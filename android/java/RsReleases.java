@@ -30,16 +30,17 @@ final class RsReleases {
     }
     void header(){
         m.inset(m.header,4,0);
-        m.add(m.header,m.icon("back","back","Назад",WHITE,22),48,48);
-        TextView title=m.add(m.header,m.one("Обновления",24,800,WHITE),0,52,1);
+        int ink=light?PAPER:WHITE;
+        m.add(m.header,m.icon("back","back","Назад",ink,22),48,48);
+        TextView title=m.add(m.header,m.one("Обновления",24,800,ink),0,52,1);
         title.setGravity(Gravity.CENTER);title.setLetterSpacing(0);
         title.setAutoSizeTextTypeUniformWithConfiguration(13,24,1,TypedValue.COMPLEX_UNIT_DIP);
         if(Updates.next!=null&&!Updates.checking&&!Updates.staging){
             int side=page<342?44:48;
             m.header.addView(new View(m),1,new LinearLayout.LayoutParams(dp(side),dp(1)));
-            m.add(m.header,m.icon("refresh","check","Проверить ещё раз",WHITE,20),side,48);
+            m.add(m.header,m.icon("refresh","check","Проверить ещё раз",ink,20),side,48);
         }
-        m.add(m.header,m.icon("gear","releaseSettings","Настройки обновлений",WHITE,22),48,48);
+        m.add(m.header,m.icon("gear","releaseSettings","Настройки обновлений",ink,22),48,48);
     }
     void hero(String[] plan){
         int space=m.viewport(true)-56-m.pageInset();

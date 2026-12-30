@@ -20,13 +20,14 @@ final class PulseSurface extends TextureView implements TextureView.SurfaceTextu
     // two TextureViews can briefly have a live context on the same thread.
     private static Driver bound;
     private final ProfileBanner host;
+    private final int background;
     private Driver driver;
     private boolean failed,delivered;
     private int attempts;
 
     PulseSurface(Context context,ProfileBanner owner){
         super(context);
-        host=owner;
+        host=owner; background=Art.BANNER;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setOpaque(true);
         setClickable(false);setFocusable(false);
@@ -158,7 +159,12 @@ final class PulseSurface extends TextureView implements TextureView.SurfaceTextu
             }
             resolution=glGetUniformLocation(id,"res");clock=glGetUniformLocation(id,"time");
             rays=glGetUniformLocation(id,"rays[0]");levels=glGetUniformLocation(id,"sound");
-            require(resolution>=0&&clock>=0&&rays>=0&&levels>=0);
+            int backdrop=glGetUniformLocation(id,"backdrop");
+            require(resolution>=0&&clock>=0&&rays>=0&&levels>=0&&backdrop>=0);
+            // A banner belongs to one theme. No palette reads or blending
+            // over another Android layer are needed in the render loop.
+            glUniform4f(backdrop,android.graphics.Color.red(background)/255f,
+                android.graphics.Color.green(background)/255f,android.graphics.Color.blue(background)/255f,1f);
             glDisable(GL_DITHER);
             resized=true;
         }

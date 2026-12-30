@@ -19,8 +19,10 @@ final class RangeFile implements Closeable {
     static final int PREFIX=8192;
     // At most one unfinished disk block, from an initial probe or a
     // speculative read interrupted by Play. It can be the second block.
+    // Keep it in scratch until a seek needs that buffer for another block.
+    // Only the first headBytes have been verified, including after a retry.
     private byte[] head;
-    private int headPage;
+    private int headPage,headBytes;
     final File inProgress,complete;
     final long length;
     volatile AudioHeader audio;
@@ -70,10 +72,8 @@ final class RangeFile implements Closeable {
     // Finish a bounded speculative HTTP response. Keep its verified blocks
     // and resume at the next missing byte when a decoder actually asks.
     synchronized void park(){stopStream();position=-1;}
-    // Called once, before the decoder owns this source. readAt() normally
-    // fills a whole disk block even for a small request. During prefetch
-    // check for a handoff after each 8 KiB, including inside the second
-    // block. Only a partial handoff needs to retain extra memory.
+    // Called once, before the decoder owns this source. During prefetch
+    // check for a handoff after each 8 KiB, including in the second block.
     synchronized int warm(int limit,BooleanSupplier demanded)throws IOException{
         if(cancelled||closed)throw new InterruptedIOException();
         if(limit!=BLOCK&&limit!=2*BLOCK)throw new IllegalArgumentException("prefix");
@@ -97,8 +97,8 @@ final class RangeFile implements Closeable {
             if(cancelled)throw new InterruptedIOException();
             if(window==null&&at<length&&at%BLOCK!=0){
                 headPage=at/BLOCK;
-                head=Arrays.copyOf(scratch,at%BLOCK);
-                if(headPage==0)inspect(head,head.length);
+                head=scratch;headBytes=at%BLOCK;
+                if(headPage==0)inspect(head,headBytes);
             }
             return at;
         }finally{park();}
@@ -114,13 +114,7 @@ final class RangeFile implements Closeable {
         int within=(int)(at%BLOCK);
         int n=(int)Math.min(Math.min((long)size,length-at),BLOCK-within);
         if(window!=null)return window.read((int)at,buffer,offset,n);
-        if(idx==0&&head==null&&within+n<=PREFIX&&length>PREFIX&&!ready.get(0)){
-            byte[] prefix=new byte[PREFIX];
-            receive(0,prefix,0,PREFIX);
-            head=prefix;headPage=0;
-            inspect(prefix,PREFIX);
-        }
-        if(head!=null&&idx==headPage&&within+n<=head.length){
+        if(head!=null&&idx==headPage&&within+n<=headBytes){
             System.arraycopy(head,within,buffer,offset,n);
             return n;
         }
@@ -138,13 +132,19 @@ final class RangeFile implements Closeable {
             // A short read, retry or cancellation can overwrite half of
             // scratch. Never treat it as the previous block in that case.
             resident=-1;
-            if(!ready.get(idx))fill(idx);
+            // Once playback has progressed beyond the signature, finish
+            // this block before switching responses. Otherwise alternating
+            // index and sample probes could reopen it on every return.
+            if(head!=null&&idx!=headPage&&headBytes>PREFIX&&!ready.get(idx)
+                    &&position==(long)headPage*BLOCK+headBytes)fill(headPage,BLOCK);
+            if(head==scratch&&idx!=headPage)head=Arrays.copyOf(scratch,headBytes);
+            if(!ready.get(idx))fill(idx,within+n);
             else{
                 long start=(long)idx*BLOCK;
                 storage.seek(start);
                 storage.readFully(scratch,0,(int)Math.min(BLOCK,length-start));
             }
-            resident=idx;
+            if(ready.get(idx))resident=idx;
         }
         directEnd=-1;
         System.arraycopy(scratch,within,buffer,offset,n);
@@ -161,8 +161,8 @@ final class RangeFile implements Closeable {
         if(window!=null)return window.peek((int)at,buffer,offset,n);
         int page=(int)(at/BLOCK),within=(int)(at%BLOCK);
         if(!ready.get(page)){
-            if(head==null||page!=headPage||within>=head.length)return -1;
-            n=Math.min(n,head.length-within);
+            if(head==null||page!=headPage||within>=headBytes)return -1;
+            n=Math.min(n,headBytes-within);
             System.arraycopy(head,within,buffer,offset,n);
         }else if(page==resident)System.arraycopy(scratch,within,buffer,offset,n);
         else{
@@ -308,12 +308,21 @@ final class RangeFile implements Closeable {
             }
         }
     }
-    private void fill(int idx)throws IOException{
+    private void fill(int idx,int end)throws IOException{
         long start=(long)idx*BLOCK;
         int wanted=(int)Math.min(BLOCK,length-start);
-        int already=idx==headPage&&head!=null?head.length:0;
-        if(already!=0)System.arraycopy(head,0,scratch,0,already);
-        receive(start+already,scratch,already,wanted-already);
+        int already=idx==headPage&&head!=null?headBytes:0;
+        if(already!=0&&head!=scratch)System.arraycopy(head,0,scratch,0,already);
+        // Keep the response open but unblock the first decoder reads in
+        // 8 KiB steps. A partial warm handoff can also be in block two.
+        // Subsequent playback still transfers and stores full blocks.
+        int until=idx==0||already!=0?Math.min(wanted,((end+PREFIX-1)/PREFIX)*PREFIX):wanted;
+        receive(start+already,scratch,already,until-already);
+        if(until<wanted){
+            head=scratch;headPage=idx;headBytes=until;
+            if(idx==0&&already==0)inspect(scratch,until);
+            return;
+        }
         storeBlock(idx,wanted);
         if(already!=0)head=null;
     }

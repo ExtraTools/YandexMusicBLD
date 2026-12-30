@@ -88,7 +88,7 @@ final class Likes {
         if(!order.isEmpty()&&snapshot.tracks.isEmpty())throw new IOException();
         return snapshot;
     }
-    private static boolean sameOrder(Set<String> a,Set<String> b){
+    private static boolean sameOrder(Collection<String> a,Collection<String> b){
         if(a.size()!=b.size())return false;
         Iterator<String> other=b.iterator();
         for(String id:a)if(!id.equals(other.next()))return false;
@@ -99,7 +99,7 @@ final class Likes {
     // needed if the user likes a track or adds files while a GET is pending.
     private static final class State {
         final long revision=library.revision();
-        final Set<String> ids=new LinkedHashSet<>(likes);
+        final List<String> ids=Arrays.asList(likes.toArray(new String[0]));
         final List<Track> catalog=new ArrayList<>(library);
         boolean current(){return revision==library.revision()&&sameOrder(ids,likes);}
     }
@@ -108,7 +108,7 @@ final class Likes {
         final UserLibrary.Favorites saved;
         final IndexedLibrary songs;
         final List<Track> cloud;
-        Plan(Snapshot snapshot,Set<String> before,Set<String> current,List<Track> cached,boolean full){
+        Plan(Snapshot snapshot,List<String> before,List<String> current,List<Track> cached,boolean full){
             for(String key:current)if(key.startsWith("content:"))order.add(key);
             Set<String> remote=snapshot.order;
             // Keep a cached track if the detail endpoint omitted it. If even
@@ -124,14 +124,19 @@ final class Likes {
                 if(remote==snapshot.order)remote=new LinkedHashSet<>(remote);
                 for(String id:before)if(Store.trackKey(id))remote.add(id);
             }
-            if(before==current||before.equals(current))order.addAll(remote);
+            // The first pass has one ordered snapshot. Only an edit during
+            // sync needs membership checks. Build those indexes here on the
+            // worker and preserve the original order when merging.
+            Set<String> previous=before==current?null:new HashSet<>(before);
+            if(previous==null||previous.size()==current.size()&&previous.containsAll(current))
+                order.addAll(remote);
             else if(remote.size()+current.size()+before.size()<60000){
                 String rows=call("mergeLikes","before",cloudIds(before),"current",cloudIds(current),"remote",cloudIds(remote));
                 if(!rows.isEmpty())Collections.addAll(order,rows.split(","));
             }else{
-                Set<String> gone=new HashSet<>(before);gone.removeAll(current);
-                for(String id:current)if(!before.contains(id))order.add(id);
-                for(String id:remote)if(!gone.contains(id))order.add(id);
+                Set<String> present=new HashSet<>(current);
+                for(String id:current)if(!previous.contains(id))order.add(id);
+                for(String id:remote)if(!previous.contains(id)||present.contains(id))order.add(id);
             }
             saved=sameOrder(order,current)?null:new UserLibrary.Favorites(order);
             // Common path: the server returned the same IDs and every
@@ -152,7 +157,7 @@ final class Likes {
     private static void commit(Snapshot snapshot,Plan plan,boolean full,boolean manual){
         boolean newOrder=plan.saved!=null,newModels=plan.songs!=null;
         if(newOrder){
-            likes.clear();likes.addAll(plan.order);
+            likes=plan.order;
             plan.saved.save();
         }
         if(newModels){
@@ -183,7 +188,7 @@ final class Likes {
         Journal.operation("api_start","likes",0);long begun=SystemClock.elapsedRealtime();
         prepare(e,initial.ids,initial,null,full,manual,begun);
     }
-    private static void prepare(int e,Set<String> before,State state,Snapshot fetched,
+    private static void prepare(int e,List<String> before,State state,Snapshot fetched,
                                 boolean full,boolean manual,long begun){
         Net.async(e,()->{
             try{

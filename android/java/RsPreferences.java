@@ -256,16 +256,17 @@ final class RsPreferences {
     }
     void brand(){
         FrameLayout hero=block(new RsLibrary.Rounded(m),120,8,0);
-        hero.setBackground(rounded(0xff111116,dp(18)));hero.setClipToOutline(true);
-        int size=span<286?52:68;
+        hero.setBackground(rounded(light?PANEL:BANNER,dp(18)));hero.setClipToOutline(true);
+        int size=span<286?62:80;
         ImageView logo=m.layer(hero,new ImageView(m),size,size,Gravity.CENTER_VERTICAL,span-size-22,0);
         logo.setImageResource(R.drawable.bld_sun);
         LinearLayout info=m.layer(hero,m.col(),span-size-50,F,0,20,0);
         info.setGravity(Gravity.CENTER_VERTICAL);
-        TextView word=m.add(info,m.one("Музыка BLD",30,800,ACCENT),F,40);
+        TextView word=m.add(info,m.one("Музыка BLD",30,800,light?PAPER:ACCENT),F,40);
         word.setAutoSizeTextTypeUniformWithConfiguration(16,30,1,TypedValue.COMPLEX_UNIT_DIP);
         m.spacer(info,4);
-        m.add(info,m.one("Версия "+Updates.version,16,500,WHITE),F,23);
+        TextView version=m.add(info,m.one("Версия "+Updates.version,16,500,PAPER),F,23);
+        version.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,TypedValue.COMPLEX_UNIT_DIP);
         m.hit(hero,"updates","Обновления, версия "+Updates.version);
     }
     void feature(String glyph,String text){

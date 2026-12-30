@@ -78,7 +78,7 @@ if [[ "$suite" =~ ^(release-art|parity|narrow|landscape|tablet|phone|sections)$ 
     # before PASS on any missing scene or layout assertion.
     mapfile -t shots < <(grep -E '^rs-[0-9]+-[A-Za-z0-9-]+$' "$report")
     case "$suite" in
-        release-art) viewports=(390 320 720 800);minimum=13;;
+        release-art) viewports=(390 320 720 800);minimum=24;;
         parity) viewports=(390 320 720 800);minimum=47;;
         phone) viewports=(390);minimum=31;;
         sections) viewports=(390);minimum=20;;

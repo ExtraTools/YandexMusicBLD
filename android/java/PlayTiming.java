@@ -13,6 +13,7 @@ final class PlayTiming implements Runnable {
     private final AtomicInteger attempts;
     private final Handler h;
     private long begin=-1,command,started,lastAt,stallAt;
+    private long probeAt,pollDue;
     private int attempt,anchor,lastPosition;
     private Deck deck;
     private String kind;
@@ -68,7 +69,12 @@ final class PlayTiming implements Runnable {
         started=Journal.now();anchor=position;
         Journal.operation("play_start_ms",kind,started-begin,details().n("dispatch_ms",command-begin).n("position",anchor));
         h.removeCallbacks(this);
-        h.postDelayed(this,32);
+        schedulePoll(started,32);
+    }
+    private void schedulePoll(long previous,long interval){
+        probeAt=previous;
+        pollDue=Journal.now()+interval;
+        h.postDelayed(this,interval);
     }
     void seeked(Deck d){
         if(deck!=d)return;
@@ -89,6 +95,11 @@ final class PlayTiming implements Runnable {
                     long delay=now-begin;
                     TraceLine info=details().n("start_ms",started-begin).n("after_start_ms",now-started)
                         .n("dispatch_ms",command-begin).n("position",pos).n("position_read_ms",now-read);
+                    // A busy service looper or sleep can postpone the check
+                    // even if the decoder has already started. Distinguish
+                    // that gap from a blocking position read. Neither gives
+                    // an exact audio start time, so preserve the upper bound.
+                    if(read>pollDue)info.n("poll_late_ms",read-pollDue).n("probe_gap_ms",read-probeAt);
                     Journal.operation("play_move_ms",kind,delay,info);
                     if(delay>=1200||delay>=500&&warm)Journal.operation("play_slow",kind,delay,info);
                     h.removeCallbacks(watchdog);
@@ -97,7 +108,7 @@ final class PlayTiming implements Runnable {
             }
             if(pending()){
                 long t=now-started;
-                h.postDelayed(this,t<240?32:t<1200?96:t<20000?360:2500);return;
+                schedulePoll(now,t<240?32:t<1200?96:t<20000?360:2500);return;
             }
         }else if(!waiting){
             if(stallAt!=0){
