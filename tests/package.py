@@ -27,10 +27,10 @@ def verify(apk, prior=None):
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='12' versionName='0.1.1cbt10'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='13' versionName='0.1.1cbt10p1'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.1.1cbt10 (12), BLD application ID, SDK 26/35, ARM64")
+        "0.1.1cbt10p1 (13), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
         prototype="name='app.local.yandexmusicbld' versionCode='1' versionName='0.1.0'" in old
@@ -43,7 +43,8 @@ def verify(apk, prior=None):
         cbt7="name='app.local.yandexmusicbld' versionCode='9' versionName='0.1.1cbt7'" in old
         cbt8="name='app.local.yandexmusicbld' versionCode='10' versionName='0.1.1cbt8'" in old
         cbt9="name='app.local.yandexmusicbld' versionCode='11' versionName='0.1.1cbt9'" in old
-        check(prototype or published or preview or second or third or fourth or firstCbt6 or cbt7 or cbt8 or cbt9,
+        cbt10="name='app.local.yandexmusicbld' versionCode='12' versionName='0.1.1cbt10'" in old
+        check(cbt10 or prototype or published or preview or second or third or fourth or firstCbt6 or cbt7 or cbt8 or cbt9,
               "previous APK is a compatible BLD 0.1.0 or 0.1.1 preview")
         check(signed(prior)==original,"matches the signing certificate of the previous APK")
         def code(badging):
@@ -111,6 +112,6 @@ def verify(apk, prior=None):
                   not (set(deps)-safe), "AArch64 ELF, dependencies and 16 KiB segments · "+path.name)
     print("SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),apk.name)
 if __name__=="__main__":
-    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.1cbt10-arm64-v8a.apk",
+    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.1cbt10p1-arm64-v8a.apk",
            Path(sys.argv[2]) if len(sys.argv)>2 else None)
 

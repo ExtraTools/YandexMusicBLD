@@ -7,13 +7,13 @@ import java.util.regex.Pattern;
  * in a string, determine what changed when 9 becomes 10 or 19 becomes 20. */
 final class ReleaseDigits {
     private static final String FIELD="(?:0|[1-9][0-9]{0,3})";
-    private static final Pattern NAME=Pattern.compile("("+FIELD+"\\."+FIELD+"\\."+FIELD+")(?:cbt[1-9][0-9]?)?");
+    private static final Pattern NAME=Pattern.compile("("+FIELD+"\\."+FIELD+"\\."+FIELD+")(?:cbt[1-9][0-9]?(?:p[1-9][0-9]?)?)?");
     static final int DOT=50;
     private static final String[] MATERIALS={"yellow","green","red","green-pulse","red-pulse"};
     private ReleaseDigits(){}
 
     static String base(String full){
-        if(full==null||full.length()>19)return "";
+        if(full==null||full.length()>22)return "";
         Matcher m=NAME.matcher(full);
         return m.matches()&&!"0.0.0".equals(m.group(1))?m.group(1):"";
     }

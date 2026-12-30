@@ -9,7 +9,7 @@ import stat
 import sys
 import tempfile
 import zipfile
-from history import NUMBER, current_version
+from history import BETA, NUMBER, current_version
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
@@ -41,7 +41,7 @@ def check_path(file):
 # Validate the manifest before history.current_version opens it.
 check_path(ROOT/"android/AndroidManifest.xml")
 version=current_version()[0]
-if not re.fullmatch(NUMBER+r"(?:cbt[1-9][0-9]?)?",version or ""):
+if not re.fullmatch(NUMBER+rf"(?:{BETA})?",version or ""):
     raise ValueError("Invalid archive version")
 NAME="YandexMusicBLD-"+version
 PRIVATE_KEY=re.compile(rb"-----BEGIN (?:[A-Z0-9-]+ )*PRIVATE KEY")

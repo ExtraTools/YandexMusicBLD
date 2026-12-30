@@ -15,18 +15,26 @@ fn alphaVersion(v:str) -> u64 {
 }
 // A signed private build such as 0.1.1cbt6 belongs between the previous
 // release and its stable 0.1.1. Public GitHub tags remain strictly numeric.
-// Reserve 1..99 for CBT builds. A higher versionCode is still required.
+// Each CBT reserves 1..99 for optional hotfixes, e.g. cbt10p1. Even
+// 9999.9999.9999 fits in u64 after scaling. versionCode must also grow.
 fn installedRank(v:str) -> u64 {
     let parts=v.split("cbt")
     if parts.len()==0 || parts.len()>2 { return 0 }
     let base=alphaVersion(parts[0])
     if base==0 { return 0 }
-    if parts.len()==1 { return base*100+100 }
-    let suffix=parts[1]
+    if parts.len()==1 { return base*10000+10000 }
+    let tail=parts[1].split("p")
+    if tail.len()==0 || tail.len()>2 { return 0 }
+    let suffix=tail[0]
     if suffix.len()>2 || !numberId(suffix) || suffix.starts_with("0") { return 0 }
     let testBuild=std.num.parse_u64(suffix) ?? 0
     if testBuild==0 { return 0 }
-    base*100+testBuild
+    let hotfix=if tail.len()==2 {
+        let p=tail[1]
+        if p.len()>2 || !numberId(p) || p.starts_with("0") { return 0 }
+        std.num.parse_u64(p) ?? 0
+    } else { 0u64 }
+    base*10000+testBuild*100+hotfix
 }
 fn shaLabel(s:str) -> bool {
     if !s.starts_with("sha256:") || s.len()!=71 { return false }
@@ -278,6 +286,13 @@ test "private builds display the numeric hero and can move forward to stable" {
     assert installedRank("1.9999.9999") < installedRank("2.0.0cbt1")
     assert installedRank("2.0.0cbt99") < installedRank("2.0.0")
     assert installedRank("2.0.0cbt100")==0
+    assert installedRank("0.1.1cbt10")<installedRank("0.1.1cbt10p1")
+    assert installedRank("0.1.1cbt10p1")<installedRank("0.1.1cbt11")
+    assert installedRank("0.1.1cbt99p99")<installedRank("0.1.1")
+    assert installedRank("0.1.1cbt10p0")==0
+    assert installedRank("0.1.1cbt10p01")==0
+    assert installedRank("0.1.1cbt10p")==0
+    assert installedRank("0.1.1cbt10p1p2")==0
     assert alphaVersion("0.2.3cbt6")==0
 }
 

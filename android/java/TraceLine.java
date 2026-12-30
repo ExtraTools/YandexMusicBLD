@@ -42,7 +42,7 @@ final class TraceLine {
     private static final String ATTRIBUTE="[a-z_][a-z_0-9]{0,23}=-?[0-9]{1,20}"+
         "|(?:reason|cause|screen)=[a-zA-Z]{1,28}|type="+NAME+
         "|(?:at|os)="+NAME+"[.]"+NAME+":-?[0-9]{1,11}"+
-        "|version=[0-9]+[.][0-9]+[.][0-9]+(?:cbt[0-9]+)?"+
+        "|version=[0-9]+[.][0-9]+[.][0-9]+(?:cbt[0-9]+(?:p[1-9][0-9]?)?)?"+
         "|(?:utc|msk)=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})";
     static final Pattern ROW=Pattern.compile("[a-z_]{1,32}(?: [a-zA-Z]{1,28})? -?[0-9]{1,20}(?: (?:"+ATTRIBUTE+")){0,26}");
     private final StringBuilder data=new StringBuilder();

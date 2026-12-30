@@ -31,6 +31,7 @@ final class Fixtures {
     // Only the transport suite enables this gate. Other suites (including
     // the timed run) never stall the source lookup.
     static volatile String blockedStream="";
+    static final List<String> streamLookups=Collections.synchronizedList(new ArrayList<>());
     static final java.util.concurrent.atomic.AtomicInteger blockedStreamReads=new java.util.concurrent.atomic.AtomicInteger();
     static final java.util.concurrent.atomic.AtomicInteger cancelledStreamReads=new java.util.concurrent.atomic.AtomicInteger();
     static final java.util.concurrent.atomic.AtomicLong audioBytes=new java.util.concurrent.atomic.AtomicLong();
@@ -340,7 +341,9 @@ final class Fixtures {
             }else for(int i:new int[]{3,2,6,4})rows.put(new JSONObject().put("track",track(i)));
             obj.put("sequence",rows).put("radioSessionId","test-session").put("batchId","test-batch");
         }else if(path.equals("/get-file-info")){
-            streamQuality=android.net.Uri.parse(address).getQueryParameter("quality");
+            android.net.Uri request=android.net.Uri.parse(address);
+            streamLookups.add(request.getQueryParameter("trackId"));
+            streamQuality=request.getQueryParameter("quality");
             String gate=blockedStream;
             if(!gate.isEmpty()&&dest.getQuery().contains("trackId="+gate+"&")){
                 blockedStreamReads.incrementAndGet();

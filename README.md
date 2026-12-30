@@ -1,8 +1,8 @@
-# Яндекс Музыка BLD · CBT10
+# Яндекс Музыка BLD · CBT10 P1
 
-[Изменения и APK](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10-build12) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases) · [Лицензия](LICENSE)
+[Изменения и APK](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10p1-build13) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases) · [Лицензия](LICENSE)
 
-Исходный код 0.1.1cbt10 для Android 8 и новее, ARM64. Код сборки 12. Это архивная предварительная версия. Исправления в последующих выпусках можно посмотреть в [истории версий](https://github.com/ExtraTools/YandexMusicBLD/blob/main/CHANGELOG.md).
+Исходный код 0.1.1cbt10p1 для Android 8 и новее, ARM64. Код сборки 13. Это архивная предварительная версия. Исправления в последующих выпусках можно посмотреть в [истории версий](https://github.com/ExtraTools/YandexMusicBLD/blob/main/CHANGELOG.md).
 
 ## Сборка
 

@@ -2781,6 +2781,16 @@ public final class Smoke extends Instrumentation {
         }
         expect(steps==2&&requests==1,"duplicate Next reset timing: "+tag);
     }
+    // The following prefix can legitimately start while UI and journal
+    // assertions run. Require exactly one lookup per track, in queue order,
+    // and allow at most the single upcoming track to have started.
+    private void checkLookups(List<Track> songs,int played){
+        List<String> seen=new ArrayList<>(Fixtures.streamLookups);
+        expect(seen.size()>=played&&seen.size()<=played+1,"unexpected lookup count "+seen.size()+" for "+played);
+        for(int i=0;i<seen.size();i++)
+            expect(songs.get(i).id.equals(seen.get(i)),"duplicate or out of order lookup at "+i);
+        note("ordered-lookups-"+played+"-ahead-"+(seen.size()-played));
+    }
     private void transportChecks()throws Exception{
         java.lang.reflect.Field link=FirstWave.class.getDeclaredField("reservation");
         link.setAccessible(true);
@@ -2792,6 +2802,7 @@ public final class Smoke extends Instrumentation {
         for(int i=0;i<8;i++)songs.add(new Track(String.valueOf(seed+i),"Трек "+i,"Тест","remote:","","",45000));
         cacheSwap(new Track(String.valueOf(seed+9),"Тест","Кэш","remote:","","",45000));
         cancelBody(new Track(String.valueOf(seed+10),"Тест","Сеть","remote:","","",45000));
+        Fixtures.streamLookups.clear();
         ui(()->{
             put("diagnostics","1");put("preload","0");put("autonext","1");put("repeat","0");put("speed","100");
             put("quality","lossless");put("shuffle","0");put("fade","0");
@@ -2854,19 +2865,20 @@ public final class Smoke extends Instrumentation {
                 expect(main.strip==timeline.get()&&brand.get().isAttachedToWindow(),"skip replaced the home page");
                 expect(described(main.root,"Открыть плеер. Трек 0")==null,"stale track still shown");
             });
-            expect(callsTo("/get-file-info")==2,"extra link after skip");
+            checkLookups(songs,2);
             ui(()->Playback.seek(32500));
             await("next-ready",()->deck(next)!=null&&deck(next).ready);
+            Fixtures.blockedStream=songs.get(3).id;
             ui(()->{
                 Deck before=deck(next);
                 Playback.self.step("next");
                 expect(current()==songs.get(2)&&deck(front)==before&&Playback.playing(),"reuse prepared decoder");
             });
             await("ready-handoff",()->!Playback.waiting()&&Playback.elapsed()>0);
-            expect(callsTo("/get-file-info")==3,"duplicate link after ready");
-            Fixtures.blockedStream=songs.get(3).id;
+            checkLookups(songs,3);
             ui(()->Playback.self.step("next"));
             await("blocked-link",()->Fixtures.blockedStreamReads.get()==2&&current()==songs.get(3));
+            checkLookups(songs,4);
             ui(()->Playback.self.step("next"));
             await("cancelled-link",()->Fixtures.cancelledStreamReads.get()==1&&current()==songs.get(4)&&Playback.playing()&&!Playback.waiting());
             Fixtures.blockedStream="";

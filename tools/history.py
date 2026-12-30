@@ -10,8 +10,10 @@ GH = 'https://github.com/ExtraTools/YandexMusicBLD/releases/tag/'
 ANDROID = '{http://schemas.android.com/apk/res/android}'
 PART = r'(?:0|[1-9][0-9]{0,3})'
 NUMBER = rf'{PART}\.{PART}\.{PART}'
+BETA = r'cbt[1-9][0-9]?(?:p[1-9][0-9]?)?'
 VERSION = re.compile(rf'^## \[({NUMBER})\]\(([^)]+)\)$')
 TAG = re.compile(rf'v({NUMBER})-build([1-9][0-9]{{0,8}})')
+PREVIEW = re.compile(rf'^### \[({NUMBER})({BETA})\]\(([^)]+)\)$')
 
 def records(text):
     rows = []
@@ -37,18 +39,54 @@ def records(text):
         raise ValueError('Each release needs 1–3000 bytes of readable notes')
     return rows
 
+def preview_records(text, base, installed, build):
+    # Keep the 0.1.1 test cycle visible for this release only. Preview
+    # rows are local notes, never install candidates or download URLs.
+    if base != '0.1.1':
+        return []
+    rows = []
+    active = False
+    for line in text.splitlines():
+        if line.startswith('#'):
+            active = False
+            match = PREVIEW.fullmatch(line)
+            if not match or match[1] != base:
+                continue
+            name, url = match[1] + match[2], match[3]
+            tag = re.fullmatch(re.escape(GH + 'v' + name) + r'-build([1-9][0-9]{0,8})', url)
+            if not tag:
+                raise ValueError(f'Bad CBT link for {name}')
+            code = int(tag[1])
+            if code >= build or name == installed or any(r[0] == name for r in rows) or rows and code >= rows[-1][1]:
+                raise ValueError(f'Invalid CBT order for {name}')
+            rows.append((name, code, []))
+            active = True
+        elif active and line.startswith('* '):
+            note = line[2:].replace('**', '').strip()
+            if not note or any(c in note for c in ('•', '\t', '<')):
+                raise ValueError('Invalid CBT note')
+            rows[-1][2].append(note)
+    if not all(0 < len(' • '.join(notes).encode()) <= 3000 for _, _, notes in rows):
+        raise ValueError('Each CBT needs 1–3000 bytes of readable notes')
+    return rows
+
 def current_version():
     manifest = ET.parse(ROOT / 'android/AndroidManifest.xml').getroot()
     return manifest.get(ANDROID+'versionName'), int(manifest.get(ANDROID+'versionCode'))
 
 def write(path):
-    data = records((ROOT / 'CHANGELOG.md').read_text(encoding='utf-8'))
+    text = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+    data = records(text)
     installed, build = current_version()
     # A closed test uses the release's notes, but shows its actual installed
     # name in the timeline. Public GitHub tags keep their numeric format.
-    if (re.sub(r'cbt[1-9][0-9]?$', '', installed), build) != data[0][:2]:
+    base = re.sub(BETA + r'$', '', installed)
+    if (base, build) != data[0][:2]:
         raise ValueError('Newest release must match AndroidManifest.xml')
     data[0] = (installed, build, data[0][2])
+    data[1:1] = preview_records(text, base, installed, build)
+    if any(a[1] <= b[1] for a, b in zip(data, data[1:])):
+        raise ValueError('History must be in descending build order')
     path.write_text(''.join(f'{v}\t{code}\t{" • ".join(notes)}\n' for v,code,notes in data),encoding='utf-8')
 
 if __name__ == '__main__':

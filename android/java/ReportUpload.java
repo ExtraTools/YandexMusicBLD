@@ -186,7 +186,7 @@ final class ReportUpload {
     }
     boolean send(Body body,IntConsumer progress)throws IOException{
         if(!started.compareAndSet(false,true)||stopped()||endpoint==null||cache==null||!cache.isDirectory()||version==null||
-                !version.matches("[0-9]+(?:\\.[0-9]+){2}(?:cbt[0-9]+)?")||version.length()>40)return false;
+                version.length()>40||!version.matches("[0-9]+(?:\\.[0-9]+){2}(?:cbt[0-9]+(?:p[1-9][0-9]?)?)?"))return false;
         SSLSocketFactory sockets=null;
         if(endpoint.der!=null){
             try{sockets=endpoint.pinnedSockets();}
