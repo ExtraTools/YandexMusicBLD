@@ -25,9 +25,6 @@ fn cloud(s:Map<str,str>) -> str {
         ui.push(item("transferErrors","Что не скачалось","Выбрать треки для повтора","queue"))
     }
     ui.push(item("downloads","Скачанные","Доступны без сети","download"))
-    ui.push(opt(s,"wifi","Загружать только по Wi-Fi","speed"))
-    ui.push(opt(s,"saveLikes","Скачивать новые лайки","liked"))
-    ui.push(item("downloadQuality","Качество загрузок",val(s,"saveLabel"),"wave"))
     if n(s,"publicMusic")>0 {
         let picker=val(s,"publicMusic")=="2"
         let name=if picker { "Копии в выбранной папке" } else { "Копии в медиатеке Android" }
@@ -35,29 +32,13 @@ fn cloud(s:Map<str,str>) -> str {
         ui.push(item("publicCopies",name,if yes(s,"saveCopies") { root } else { "Выключено" },"folder"))
     }
     ui.push(item("import","Найти скачанную музыку","Файлы на устройстве","search"))
-    ui.push(item("storage","Память и кэш","Управление файлами","folder"))
-    ui
-}
-fn cacheView(s:Map<str,str>) -> str {
-    let ui = head("Память и кэш","back","")
-    ui.push(group("Занято на устройстве"))
-    ui.push(item("clearAudio","Скачанная музыка",val(s,"used"),"download"))
-    ui.push(opt(s,"musicCache","Кэшировать прослушанное","music"))
-    if yes(s,"musicCache") {
-        ui.push(item("audioBudget","Лимит кэша музыки",val(s,"audioLimit"),"speed"))
-        ui.push(text("Треки удаляются из кэша через 7 дней без прослушивания или раньше, если достигнут лимит. Загрузки хранятся отдельно."))
-    }
-    ui.push(item("clearStream","Очистить кэш музыки",val(s,"audioSize"),"folder"))
-    ui.push(item("clearArt","Очистить кэш обложек",val(s,"artSize"),"picture"))
-    ui.push(item("budget","Лимит кэша обложек",val(s,"budget"),"speed"))
-    ui.push(text("Файлы, добавленные с устройства, останутся на месте."))
     ui
 }
 fn qualityOptions(s:Map<str,str>) -> str {
     let ui=""
     let keys = ["high","lossless","normal","low"]
     let titles = ["Автоматическое","Превосходное","Оптимальное","Экономичное"]
-    let hints = ["Лучший доступный MP3 или другой доступный формат","Lossless и другие форматы высокого качества. Больше трафика","Баланс качества звука и расхода трафика","Минимум трафика при медленном интернете"]
+    let hints = ["Лучший доступный вариант со сжатием","Без потерь, если доступно · Больше трафика","Баланс качества и расхода трафика","Для медленного интернета"]
     for i in 0..4 {
         let k = keys[i]
         let ic = if val(s,"quality") == k { "check" } else { "wave" }
@@ -67,40 +48,26 @@ fn qualityOptions(s:Map<str,str>) -> str {
 }
 fn qualityView(s:Map<str,str>) -> str {
     let ui = head("Качество звука","back","")
-    let red = val(s,"theme")=="blood"
-    if red { ui.push(text("Выбранное качество применяется со следующего трека. Доступные форматы зависят от подписки и записи.")) }
-    else { ui.push("signalTile\n") }
+    ui.push("signalTile\n")
     ui.push(qualityOptions(s))
-    if red { ui.push(group("Для офлайна")) }
-    else { ui.push(text("Этот выбор влияет на воспроизведение. Качество скачанных файлов настраивается отдельно.")) }
+    ui.push(text("Этот выбор влияет на воспроизведение. Качество скачанных файлов настраивается отдельно."))
     ui.push(item("downloadQuality","Качество загрузок",val(s,"saveLabel"),"download"))
     ui
 }
 fn equalizer(s:Map<str,str>) -> str {
     let ui = head("Эквалайзер","back","")
-    if appearance(s)!="blood" {
-        let w=capDp(n(s,"width"),220,8192)
-        let h=capDp(n(s,"eqArea"),180,8192)
-        let columns=w>=488 && h<452
-        let compact=!columns && h<442
-        let options=if columns { std.num.min(244u64,(w*34+50)/100) } else { w }
-        let top=if columns { 4u64 } else { 134u64 }
-        let reset=if columns || compact { 0u64 } else { 62u64 }
-        let plot=capDp(lowered(h,top+120+reset),88,292)
-        let layout=if columns {"columns"} else if compact {"short"} else {"portrait"}
-        let title=if compact { "Эквалайзер" } else if yes(s,"equalizer") { val(s,"preset") } else { "Включить эквалайзер" }
-        ui.push("rsEq\t$layout\t$options\t$plot\t$title\n")
-        return ui
-    }
-    ui.push(opt(s,"equalizer","Эквалайзер","wave"))
-    if yes(s,"equalizer") {
-        ui.push(item("eqPick","Пресет",val(s,"preset"),"settings"))
-        ui.push("bands\n")
-        ui.push(primary("flat","Сбросить частоты"))
-    } else {
-        ui.push(text("Звук идёт без дополнительных фильтров. Системные эффекты телефона могут действовать отдельно."))
-    }
-    ui
+    let w=capDp(n(s,"width"),220,8192)
+    let h=capDp(n(s,"eqArea"),180,8192)
+    let columns=w>=488 && h<452
+    let compact=!columns && h<442
+    let options=if columns { std.num.min(244u64,(w*34+50)/100) } else { w }
+    let top=if columns { 4u64 } else { 134u64 }
+    let reset=if columns || compact { 0u64 } else { 62u64 }
+    let plot=capDp(lowered(h,top+120+reset),88,292)
+    let layout=if columns {"columns"} else if compact {"short"} else {"portrait"}
+    let title=if compact { "Эквалайзер" } else if yes(s,"equalizer") { val(s,"preset") } else { "Включить эквалайзер" }
+    ui.push("rsEq\t$layout\t$options\t$plot\t$title\n")
+    return ui
 }
 fn onlineAction(a:str) -> str {
     if a.starts_with("quality:") {
@@ -125,4 +92,3 @@ test "separate navigation" {
     assert dispatch("op\tevent\naction\ttransfers\n") == "open\ttransfers"
     assert dispatch("op\tui\npage\ttransfers\nleft\t4\n").contains("Продолжить")
 }
-

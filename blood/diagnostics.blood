@@ -13,20 +13,9 @@ fn opCode(raw:str) -> str {
     name.clone()
 }
 fn journalPage(s:Map<str,str>) -> str {
-    if val(s,"theme")!="blood" {
-        let page=head("Журнал событий","back","")
-        page.push("rsJournal\n")
-        return page
-    }
-    let ui=head("Журнал событий","back","")
-    ui.push(opt(s,"diagnostics","Журнал работы","queue"))
-    ui.push(text("До 100 МБ на устройстве. Сохраняются действия в приложении, время отклика, работа плеера, сети и загрузок. Логины, пароли, поисковые запросы и названия треков в журнал не попадают."))
-    ui.push(item("export","Сохранить журнал","Текстовый файл · без автоотправки","download"))
-    ui.push(item("clearLog","Очистить журнал","","delete"))
-    ui.push(group("Последние события"))
-    ui.push("logFilter\n")
-    ui.push("logPreview\n")
-    ui
+    let page=head("Журнал событий","back","")
+    page.push("rsJournal\n")
+    return page
 }
 test "journal action names cannot include user-provided arguments" {
     assert opCode("toggle:musicCache")=="toggle"
@@ -194,5 +183,5 @@ test "journal screen and localized events preserve errors without raw arguments"
     assert labels.contains("18:34:12   Сеть · Треки · HTTP 403") && labels.contains("Плеер · Пауза")
     assert labels.contains("До конца трека")
     assert dispatch("op\tui\npage\tjournal\ntheme\tdark\n").contains("rsJournal")
-    assert dispatch("op\tui\npage\tjournal\ntheme\tblood\n").contains("logPreview")
+    assert dispatch("op\tui\npage\tjournal\ntheme\tblood\n").contains("rsJournal")
 }

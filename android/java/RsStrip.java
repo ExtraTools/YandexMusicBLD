@@ -9,12 +9,13 @@ import static app.local.yandexmusicbld.Art.*;
 /** The words and sleeve move with the finger. Transport buttons and the
  * progress line stay fixed, and a cancelled Android gesture cannot play. */
 final class RsStrip implements View.OnTouchListener {
-    static final PathInterpolator EASE=new PathInterpolator(0,0,.58f,1);
+    static final PathInterpolator EASE=RsMotion.MOVE;
     private final Main host;
     private final View card;
     private final Track before;
     private final Gestures guard;
-    private float downX,downY;
+    private final int slop;
+    private float downX,downY,origin;
     private boolean horizontal,blocked;
     static boolean animationsAllowed(){
         return (!on("eco")||on("saveMotion"))&&ValueAnimator.areAnimatorsEnabled();
@@ -24,6 +25,7 @@ final class RsStrip implements View.OnTouchListener {
     }
     RsStrip(Main m,View target,View moving,Track song){
         host=m;card=moving;before=song;guard=new Gestures(m);
+        slop=ViewConfiguration.get(m).getScaledTouchSlop();
         target.setOnTouchListener(this);
     }
     @Override public boolean onTouch(View view,MotionEvent event){
@@ -32,21 +34,21 @@ final class RsStrip implements View.OnTouchListener {
             guard.start(event,false);
             downX=event.getRawX();downY=event.getRawY();
             blocked=horizontal=false;
-            card.animate().cancel();card.setTranslationX(0);
+            card.animate().cancel();card.setAlpha(1f);origin=card.getTranslationX();
             view.setPressed(true);
             return true;
         }
         float dx=event.getRawX()-downX,dy=event.getRawY()-downY;
         float ax=Math.abs(dx),ay=Math.abs(dy);
         if(event.getPointerCount()>1)blocked=true;
-        if(!horizontal&&!blocked&&Math.max(ax,ay)>ViewConfiguration.get(host).getScaledTouchSlop()){
+        if(!horizontal&&!blocked&&Math.max(ax,ay)>slop){
             horizontal=ax>ay;blocked=!horizontal;
-            if(horizontal)view.getParent().requestDisallowInterceptTouchEvent(true);
+            if(horizontal&&view.getParent()!=null)view.getParent().requestDisallowInterceptTouchEvent(true);
             view.setPressed(false);
         }
         if(kind==MotionEvent.ACTION_CANCEL||kind==MotionEvent.ACTION_UP){
             view.setPressed(false);
-            if(horizontal)view.getParent().requestDisallowInterceptTouchEvent(false);
+            if(horizontal&&view.getParent()!=null)view.getParent().requestDisallowInterceptTouchEvent(false);
             String action=guard.end(event,"strip");
             if(card.getTranslationX()!=0){
                 if(effects())card.animate().translationX(0).setDuration(200).setInterpolator(EASE).start();
@@ -58,7 +60,13 @@ final class RsStrip implements View.OnTouchListener {
             return true;
         }
         guard.move(event);
-        if(horizontal&&!blocked)card.setTranslationX(dx);
+        if(horizontal&&!blocked){
+            float room=Math.max(dp(48),card.getWidth()*.48f);
+            // Invert the resistance curve when the user grabs a card that
+            // is still springing back, so the first move is continuous.
+            float distance=origin*room/Math.max(1f,room-Math.abs(origin))+dx;
+            card.setTranslationX(distance/(1+Math.abs(distance)/room));
+        }
         return true;
     }
 }

@@ -17,7 +17,10 @@ fn transition(s:Map<str,str>) -> str {
     let fade=std.num.min(requested,half)
     if fade==0 && !yes(s,"preload") { return "" }
     if !yes(s,"local") && (yes(s,"offline") || !yes(s,"preload")) { return "" }
-    let guard=if yes(s,"local") { if fade>=5000 { 9000u64 } else { 4500u64 } } else { 14000u64 }
+    // Allow time for one more request on the final item in a wave batch.
+    // Once its metadata arrives, use the normal one-decoder lookahead.
+    let guard=if yes(s,"tailBatch") { 20000u64 }
+              else if yes(s,"local") { if fade>=5000 { 9000u64 } else { 4500u64 } } else { 14000u64 }
     if !yes(s,"primed") {
         if yes(s,"pending") || remaining<380 { return "" }
         if remaining>fade+guard { let delay=remaining-fade-guard
@@ -49,6 +52,19 @@ fn playbackOptions(s:Map<str,str>) -> str {
     ui.push(opt(s,"private","Приватное прослушивание","profile"))
     ui.push(text("В приватном режиме BLD не пополняет историю и не отправляет события прослушивания. Сервис по-прежнему получает запросы на музыку."))
     ui
+}
+test "one wave continuation is scheduled before decoder preparation" {
+    let tail="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\ntailBatch\t1\nduration\t90000\nposition\t30000\n"
+    assert dispatch(tail)==""
+    let warm="${tail}preload\t1\n"
+    assert dispatch(warm)=="alarm\t40000"
+    assert dispatch("${warm}position\t72000\n")=="prime"
+    assert dispatch("${warm}sleepEnd\t1\n")==""
+    assert dispatch("${warm}offline\t1\n")==""
+    assert dispatch("${warm}eco\t1\n")==""
+    assert dispatch("${warm}episode\t1\n")==""
+    assert dispatch("${warm}pending\t1\n")==""
+    assert dispatch("${warm}repeat\tone\n")==""
 }
 test "fade waits for the next prepared song and protects podcasts" {
     let start="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\nfade\t6\nduration\t132000\nposition\t126000\n"

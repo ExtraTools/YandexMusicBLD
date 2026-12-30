@@ -205,6 +205,14 @@ fn readCatalog(kind:str, data:[u8]) -> str fails { std.json.Bad } {
     if kind == "stationLast" { return rememberedSeeds(v)? }
     if kind == "stationDashboard" { return stations(v)? }
     if kind == "snapshot" { return listSnapshot(v)? }
+    if kind=="accountAvatar" {
+        let id=stringField(v,"avatarId")
+        if id.is_empty() || id.len()>140 { return "" }
+        for component in id.split("/") {
+            if !validKey(component) { return "" }
+        }
+        return id
+    }
     if kind=="accountSettings" {
         let flag=v.field("aiContentReductionEnabled") ?? { return "" }
         let enabled=flag.as_bool() ?? { return "" }

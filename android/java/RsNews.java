@@ -74,8 +74,14 @@ final class RsNews {
             p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2.1f);p.setColor(ink);c.drawPath(glyph,p);c.restore();
         }
     }
-    private static final class Banner extends View {
-        static Bitmap wave;
+    private static final class Banner extends View implements ReleaseImages.Target {
+        private Bitmap wave;
+        private long readyAt;
+        @Override public void images(ReleaseImages value){
+            wave=value.wave;
+            if(isLaidOut()&&isShown()&&RsStrip.effects())readyAt=android.os.SystemClock.uptimeMillis();
+            invalidate();
+        }
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
         final RectF area=new RectF();
         final int paper,accent,pad;
@@ -83,7 +89,7 @@ final class RsNews {
         final Shader left,fade;
         Banner(Main m,int w,int h,int base,int color,int edge){
             super(m);paper=base;accent=color;pad=dp(edge);
-            if(wave==null)wave=RsUpdateHero.asset(m,"update-wave.png");
+            ReleaseImages.request(this,false);
             left=new LinearGradient(0,0,dp(w)*.62f,0,0x9918050f,0x00100913,Shader.TileMode.CLAMP);
             fade=new LinearGradient(0,0,0,dp(h),new int[]{0x35000000,0,base&0xffffff,base},
                 new float[]{0,.43f,.65f,1},Shader.TileMode.CLAMP);
@@ -92,7 +98,10 @@ final class RsNews {
             float w=getWidth(),h=getHeight(),mid=h*.47f;
             c.drawColor(0xff120b18);
             if(wave!=null){
+                float opacity=readyAt==0?1:Math.min(1,(android.os.SystemClock.uptimeMillis()-readyAt)/205f);
+                p.setAlpha(Math.round(255*opacity));
                 float x=-w*.06f;area.set(x,-h*.24f,x+w*1.24f,h*1.32f);c.drawBitmap(wave,null,area,p);
+                p.setAlpha(255);if(opacity<1)postInvalidateOnAnimation();
             }
             p.setShader(left);c.drawRect(0,0,w,h,p);
             p.setShader(fade);c.drawRect(0,0,w,h,p);p.setShader(null);p.setColor(accent);

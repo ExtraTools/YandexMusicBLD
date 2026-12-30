@@ -15,6 +15,7 @@ final class NowPlaying {
     NowPlaying(Main main){m=main;}
     static String[] origin(){
         String[] parts=get("origin").split("\t",-1);
+        if(parts.length==4&&"wave".equals(parts[0])&&on("wave"))parts[3]=FirstWave.activeName(parts[3]);
         return parts.length==4?parts:new String[]{"queue","","","Сейчас играет"};
     }
     void choose(List<Track> tracks,int pos){
@@ -23,7 +24,7 @@ final class NowPlaying {
             &&(!"queue".equals(m.page)||pos==index)){
             m.act("play");return;
         }
-        String source=call("origin","page",m.page,"savedOnly",m.savedOnly?1:0,
+        String source=call("origin","page",m.page,
             "listMode",m.likePreview()?"preview":"",
             "kind",m.browse.entity,"id",m.browse.entityId,"owner",m.browse.owner,
             "uid",m.browse.owner.isEmpty()?Net.uid():m.browse.owner,"heading",m.heading);
@@ -43,12 +44,12 @@ final class NowPlaying {
         m.add(row,m.icon("collapse","back","Свернуть плеер",PAPER,22),side,48);
         m.add(row,m.icon("share","shareTrack","Поделиться треком",PAPER,20),side,48);
         LinearLayout label=m.add(row,m.col(),0,F,1);label.setGravity(Gravity.CENTER);
-        if(fmt.isEmpty())fmt="Качество звука";
+        fmt=SignalCapsule.caption(current());
         TextView name=m.add(label,m.one(title,14,760,PAPER),F,23);name.setGravity(Gravity.CENTER);
         m.hit(name,"openSource","Открыть источник · "+title);
         TextView quality=m.add(label,m.one(fmt,12,780,MARK),F,21);quality.setGravity(Gravity.CENTER);
         quality.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        m.hit(quality,"signalInfo","Качество звука · "+fmt);
+        SignalCapsule.bind(m,quality,quality,current());
         m.add(row,m.icon("devices","devices","Устройства",PAPER,21),side,48);
         m.add(row,m.icon("queue","queue","Очередь",PAPER,22),side,48);
     }

@@ -16,26 +16,19 @@ fn opt(s:Map<str,str>,key:str, label:str, icon:str) -> str {
     item("toggle:$key",label,v,icon)
 }
 fn home(s:Map<str,str>) -> str {
-    let ui = head("Музыка","profile","search")
     let track = val(s,"title")
     let detail = if track!="" { track.clone() }
         else if yes(s,"signed") && !yes(s,"offline") { "Настроить волну" }
         else if n(s,"count")>0 { "Из моей музыки" } else { "Выбрать музыку" }
-    let status = if yes(s,"playing") { "pause" } else { "play" }
-    if appearance(s)!="blood" {
-        return "rsHome\t$detail\n"
-    }
-    ui.push("wave\t$detail\t$status\n")
-    ui.push("modes\n")
-    if !yes(s,"signed") {
-        ui.push(accountRow(s))
-        ui.push(item("import","Музыка с устройства","Файлы, папки и медиатека","folder"))
-    }
-    if n(s,"visible") > 0 {
-        ui.push(group("Недавние"))
-        ui.push("tracks\trecent\n")
-    }
-    ui
+    return "rsHome\t$detail\n"
+}
+test "previous theme selection also uses the RS home screen" {
+    let state="page\thome\nvisible\t6\nsigned\t1\nplaying\t1\ntitle\tСевер\n"
+    assert dispatch("op\tfilter\n$state")=="none"
+    assert dispatch("op\tui\n$state")=="rsHome\tСевер\n"
+    assert dispatch("op\tfilter\ntheme\tblood\n$state")=="none"
+    assert dispatch("op\tui\ntheme\tblood\n$state")=="rsHome\tСевер\n"
+    assert dispatch("op\tfilter\ntheme\tblood\namoled\t1\n$state")=="none"
 }
 fn libraryMore(s:Map<str,str>) -> str {
     let choices="transfers\tЗагрузки\nlocal\tНа устройстве\n"
@@ -49,37 +42,22 @@ fn collection(s:Map<str,str>) -> str {
     let ui=head("Коллекция","profile","search")
     let liked=n(s,"liked")
     let saved=n(s,"localCount")
-    let standard=val(s,"theme")!="blood"
-    if standard {
-        let total=songCount(liked)
-        ui.push("rsLiked\t$total\n")
-        if yes(s,"signed") && !yes(s,"offline") {
-            if n(s,"visible")>0 { ui.push("tracks\tpreview\n") }
-            ui.push("rsFavorites\tfavoriteArtists\tЛюбимые исполнители\n")
-            ui.push("rsSections\tРазделы коллекции\n")
-            ui.push("pair\tplaylists\tПлейлисты\tplaylist\tfavoriteAlbums\tАльбомы\talbum\n")
-            ui.push("pair\tclips\tКлипы\tclip\tbookshelf\tКниги\tbook\n")
-            ui.push("pair\tshows\tПодкасты\tpodcast\tkids\tДетям\tkids\n")
-            ui.push("rsLink\tblocked\tВаши дизлайки\n")
-            return ui
-        }
-    } else { ui.push("collection\t$liked\n") }
-    if n(s,"visible")>0 { ui.push("historyTitle\ntracks\trecent\n") }
+    let total=songCount(liked)
+    ui.push("rsLiked\t$total\n")
     if yes(s,"signed") && !yes(s,"offline") {
-        ui.push(group("Разделы коллекции"))
-        ui.push("pair\tplaylists\tПлейлисты\tqueue\tpins\tЗакреплённое\tpin\n")
-        ui.push("pair\tfavoriteArtists\tИсполнители\tprofile\tfavoriteAlbums\tАльбомы\talbum\n")
-        ui.push("pair\tlikedWaves\tМои волны\twave\tfavoriteLists\tИзбранные плейлисты\tliked\n")
-        ui.push("pair\ttransfers\tЗагрузки\tdownload\tpodcastMenu\tПодкасты и книги\tmusic\n")
-        ui.push(item("history","История прослушивания","В аккаунте Яндекса","clock"))
-        ui.push(item("blocked","Не рекомендовать","Скрытые треки и исполнители","dislike"))
-        if yes(s,"syncing") { ui.push(item("syncLikes","Обновляем лайки…","Музыку уже можно слушать","refresh")) }
-        else { ui.push(item("syncLikes","Обновить лайки","Получить треки из Яндекс Музыки","refresh")) }
-    } else {
-        if yes(s,"signed") { ui.push(item("toggle:offline","Офлайн-режим","Включён","download")) }
-        else { ui.push(accountRow(s)) }
-        ui.push(item("transfers","Загрузки","Очередь и скачанная музыка","download"))
+        if n(s,"visible")>0 { ui.push("tracks\tpreview\n") }
+        ui.push("rsFavorites\tfavoriteArtists\tЛюбимые исполнители\n")
+        ui.push("rsSections\tРазделы коллекции\n")
+        ui.push("pair\tplaylists\tПлейлисты\tplaylist\tfavoriteAlbums\tАльбомы\talbum\n")
+        ui.push("pair\tclips\tКлипы\tclip\tbookshelf\tКниги\tbook\n")
+        ui.push("pair\tshows\tПодкасты\tpodcast\tkids\tДетям\tkids\n")
+        ui.push("rsLink\tblocked\tВаши дизлайки\n")
+        return ui
     }
+    if n(s,"visible")>0 { ui.push("historyTitle\ntracks\trecent\n") }
+    if yes(s,"signed") { ui.push(item("toggle:offline","Офлайн-режим","Включён","download")) }
+    else { ui.push(accountRow(s)) }
+    ui.push(item("transfers","Загрузки","Очередь и скачанная музыка","download"))
     ui.push(item("local","На устройстве","Треков в библиотеке · $saved","folder"))
     ui.push(item("import","Добавить музыку","Выбрать папку или файлы","plus"))
     ui
@@ -102,16 +80,13 @@ fn library(s:Map<str,str>, title:str, source:str) -> str {
         ui.push("listTools\n")
         if yes(s,"recordAbout") { return ui }
     }
+    // File management lives under storage. Likes always use the same order.
+    if source=="downloads" {
+        ui.push("deviceFiles\ntracks\tdownloads\n")
+        return ui
+    }
     if source == "likes" {
-        ui.push("filters\t$source\n")
-        // Keep the search surface mounted for no matches and for an empty
-        // directory. The Android list adapter changes below it in place.
-        if yes(s,"savedOnly") && val(s,"theme")!="blood" {
-            ui.push(listHeader(s))
-            ui.push("tracks\t$source\n")
-            return ui
-        }
-        if yes(s,"signed") && !yes(s,"savedOnly") && !yes(s,"offline") {
+        if yes(s,"signed") && !yes(s,"offline") {
             if n(s,"visible")==0 && !yes(s,"listQuery") {
                 if yes(s,"syncing") { ui.push(text("Загружаем твою коллекцию…"))
                     return ui }
@@ -124,7 +99,7 @@ fn library(s:Map<str,str>, title:str, source:str) -> str {
         ui.push(listHeader(s))
         ui.push("tracks\t$source\n")
     } else {
-        if source == "likes" && (yes(s,"savedOnly") || yes(s,"offline")) { ui.push(text("Здесь появятся скачанные треки и файлы с телефона.")) }
+        if source == "likes" && yes(s,"offline") { ui.push(text("Без сети доступны только скачанные треки из лайков.")) }
         else if source == "likes" { ui.push(text("Нажми на сердце в плеере, чтобы сохранить трек здесь.")) }
         else if source == "downloads" { ui.push(text("Здесь будет музыка, доступная без сети.")) }
         else { ui.push(text("Можно добавить сразу несколько аудиофайлов.")) }
@@ -133,10 +108,10 @@ fn library(s:Map<str,str>, title:str, source:str) -> str {
     ui
 }
 fn queuePage(s:Map<str,str>) -> str {
-    if !yes(s,"active") || val(s,"theme")=="blood" { return library(s,"Очередь","queue") }
+    if !yes(s,"active") { return library(s,"Очередь","queue") }
     let source=val(s,"originName")
     let name=if source=="" { "Сейчас играет" } else { source }
-    let fmt=if val(s,"theme")=="blood" { val(s,"format") } else { signalCaption(s) }
+    let fmt=signalCaption(s)
     let next=if n(s,"visible")==0 { "В очереди пока нет треков" } else { "Дальше" }
     "playerHead\t$name\t$fmt\nqueueHead\tСейчас играет\t$next\ntracks\tqueue\n"
 }
@@ -145,97 +120,29 @@ test "immersive queue uses the current source, not a second play-all toolbar" {
     let v=dispatch("op\tui\npage\tqueue\nactive\t1\nvisible\t30\noriginName\tМоя волна")
     assert v.contains("playerHead\tМоя волна") && v.contains("queueHead\tСейчас играет\tДальше")
     assert v.contains("tracks\tqueue") && !v.contains("playall")
-    assert dispatch("op\tui\npage\tqueue\nactive\t1\ntheme\tblood").starts_with("head\tОчередь")
+    assert dispatch("op\tui\npage\tqueue\nactive\t1\ntheme\tblood").starts_with("playerHead")
 }
 fn player(s:Map<str,str>) -> str {
     let source=val(s,"originName")
     let name=if source=="" { "Сейчас играет" } else { source }
     let title=val(s,"title")
     let artist=val(s,"artist")
-    let fmt=if val(s,"theme")=="blood" { val(s,"format") } else { signalCaption(s) }
+    let fmt=signalCaption(s)
     let page="playerHead\t$name\t$fmt\n"
-    if val(s,"theme")=="blood" { page.push(playerLayout(s)) } else { page.push(rsPlayer(s)) }
+    page.push(rsPlayer(s))
     page.push("trackinfo\t$title\t$artist\n")
     page.push("timeline\n")
     page.push(playerControls(s))
     page
 }
-fn profile(s:Map<str,str>) -> str {
-    let ui = head("Профиль","back","settings")
-    ui.push("brand\n")
-    ui.push(accountRow(s))
-    ui.push(item("settings","Настройки","Звук, оформление и загрузки","settings"))
-    ui.push("profileShortcuts\n")
-    if yes(s,"signed") {
-        ui.push(item("site:account","Изменить имя и фото","Яндекс ID","profile"))
-        ui.push(item("site:plus","Управление подпиской","Яндекс Плюс","plus"))
-    }
-    ui.push(item("site:help","Справка и поддержка","","right"))
-    let label=val(s,"version")
-    ui.push(item("about","О приложении","YandexMusicBLD · $label","album"))
-    ui
-}
-fn settings(s:Map<str,str>) -> str {
-    let ui = head("Настройки","back","raise")
-    ui.push("jump\tappearance\tОформление\ttransfers\tЗагрузки\tupdates\tОбновления\ttoggle:family\tРекомендации\n")
-    ui.push(group("Плеер"))
-    ui.push(item("quality","Качество звука",val(s,"qualityLabel"),"wave"))
-    ui.push(item("equalizer","Эквалайзер","Десять полос и готовые настройки","settings"))
-    ui.push(item("devices","Устройства","Где слушать музыку","devices"))
-    ui.push(opt(s,"offline","Офлайн-режим","folder"))
-    ui.push(item("playback","Воспроизведение","Переходы, скорость и очередь","play"))
-    ui.push(item("timer","Таймер сна",val(s,"timerLabel"),"clock"))
-    ui.push(group("Рекомендации"))
-    ui.push(opt(s,"family","Скрывать контент 18+","profile"))
-    if yes(s,"signed") {
-        let state=if yes(s,"savingAi") { "Сохраняем в аккаунте…" } else if yes(s,"lessAi") { "Включено для аккаунта" } else { "Выключено для аккаунта" }
-        ui.push(item("toggle:lessAi","Меньше ИИ-музыки в волне",state,"wave"))
-    }
-
-    ui.push(group("Интерфейс"))
-    ui.push(item("appearance","Оформление",themeTitle(appearance(s)),"picture"))
-    ui.push(item("navigation","Нижняя панель","Разделы и их порядок","sort"))
-    ui.push(item("opt","Оптимизация","Обложки, анимации и частота кадров","speed"))
-    ui.push(group("Музыка без сети"))
-    ui.push(item("transfers","Загрузки","Музыка без сети","download"))
-    ui.push(item("storage","Память и кэш","Управление файлами","folder"))
-    ui.push(group("Приложение"))
-    ui.push(item("journal","Журнал событий","Диагностика и ошибки","queue"))
-    let version=if yes(s,"available") { val(s,"nextVersion") } else { val(s,"version") }
-    let status=if yes(s,"available") { "Доступна $version" } else { "Версия $version" }
-    ui.push(item("updates","Обновления",status,"refresh"))
-    ui.push(item("about","О приложении","Справка и лицензии","album"))
-    ui
-}
-fn optimize(s:Map<str,str>) -> str {
-    let ui = head("Оптимизация","back","")
-    ui.push(opt(s,"eco","Экономия заряда","speed"))
-    if yes(s,"eco") {
-        ui.push(opt(s,"savePrefetch","Разрешить предзагрузку","download"))
-        ui.push(opt(s,"saveArt","Показывать обложки","picture"))
-        if !yes(s,"amoled") { ui.push(opt(s,"saveMotion","Оставить живой фон","wave")) }
-    }
-    if yes(s,"amoled") { ui.push(text("В теме AMOLED фон неподвижен.")) }
-    else { ui.push(opt(s,"motion","Живой фон","wave")) }
-    ui.push(opt(s,"transitions","Переходы между экранами","right"))
-    ui.push(opt(s,"covers","Обложки","picture"))
-    ui.push(opt(s,"limit","Ограничение FPS","clock"))
-    if yes(s,"limit") { ui.push("fps\n") }
-    ui.push(text("Ограничение действует на анимированный фон. В фоне отрисовка останавливается."))
-    ui
-}
 fn screen(s:Map<str,str>) -> str {
     let page = val(s,"page")
     if page.starts_with("landing/") || page.starts_with("tag/") || page=="overview" || page=="concerts" { return explore(s) }
-    if appearance(s)!="blood" {
-        if page=="settings" {return rsSettings(s)}
-        if page=="opt" {return rsOpt(s)}
-        if page=="storage" {return rsStorage(s)}
-        if page=="profile" {return rsProfile(s)}
-    }
     match page {
+        "soundPrefs" => soundPrefs(s),
+        "filePrefs" => filePrefs(s),
+        "tastePrefs" => tastePrefs(s),
         "home" => home(s),
-        "testing" => alphaInvitation(s),
         "about" => aboutPage(s),
         "appearance" => appearancePage(s),
         "navigation" => navigationSettings(s),
@@ -244,7 +151,7 @@ fn screen(s:Map<str,str>) -> str {
         "browse" => catalogView(s),
         "recent" => library(s,"Недавно слушали","recent"),
         "listing" => if yes(s,"performer") { artistPage(s) } else { library(s,val(s,"heading"),"listing") },
-        "storage" => cacheView(s),
+        "storage" => rsStorage(s),
         "journal" => journalPage(s),
         "quality" => qualityView(s),
         "transfers" => cloud(s),
@@ -254,14 +161,15 @@ fn screen(s:Map<str,str>) -> str {
         "downloads" => library(s,"Скачанные","downloads"),
         "local" => library(s,"На устройстве","local"),
         "queue" => queuePage(s),
-        "settings" => settings(s),
-        "opt" => optimize(s),
-        "profile" => profile(s),
+        "settings" => rsSettings(s),
+        "opt" => rsOpt(s),
+        "profile" => rsProfile(s),
+        "profileLinks" => profileLinks(s),
         "updates" => updatePanel(s),
         "releaseSettings" => releaseSettings(s),
         "releaseMore" => releaseAdvanced(s),
         "player" => player(s),
-        "search" => "head\tПоиск\tback\t\nsearch\nsearchTypes\ntracks\tsearch\n",
+        "search" => "head\tПоиск\tback\t\nsearch\ntracks\tsearch\n",
         _ => home(s),
     }
 }
@@ -270,7 +178,7 @@ fn event(s:Map<str,str>) -> str {
     match a {
         "home" | "collection" | "likes" => "tab\t$a",
         "licenses" => "dialog\t$a",
-        "about" | "appearance" | "navigation" | "overview" | "concerts" => "open\t$a",
+        "about" | "profileLinks" | "appearance" | "navigation" | "overview" | "concerts" => "open\t$a",
         "dislikedTracks" => "remote\t$a",
         "resetTabs" => "dialog\t$a",
         "queue" | "player" | "settings" | "profile" | "updates" | "releaseSettings" | "releaseMore" | "search" | "opt" | "local" | "downloads" => "open\t$a",
@@ -290,7 +198,7 @@ fn event(s:Map<str,str>) -> str {
         "shuffle" => "toggle\tshuffle",
         "listFilter" | "clearFilter" | "sort" | "news" => "dialog\t$a",
         "devices" => "remote\tdevices",
-        "playback" | "journal" | "testing" => "open\t$a",
+        "playback" | "journal" | "soundPrefs" | "filePrefs" | "tastePrefs" => "open\t$a",
         "clearLog" => "dialog\tclearLog",
         "fadeSwitch" | "artStorage" | "timer" | "tempo" | "fadeTime" | "like" | "menu" | "check" | "manualUpdate" | "manualPatch" | "manualApk" | "install" | "installReady" | "cancelUpdate" => "dialog\t$a",
         _ => {
@@ -309,7 +217,7 @@ fn event(s:Map<str,str>) -> str {
 }
 test "separate Alpha version" {
     let page = dispatch("op\tui\npage\tupdates\n")
-    assert page.contains("0.1.0")
+    assert page.contains("0.1.1")
     assert !page.contains("2.3.1")
 }
 test "play without active item" {
@@ -321,32 +229,17 @@ test "play without active item" {
 test "settings shortcuts always point to exactly one available row" {
     for mode in ["0","1"] {
         let plan=dispatch("op\tui\npage\tsettings\nsigned\t$mode\n")
-        assert plan.starts_with("head\tНастройки\tback\traise\njump\t")
-        for id in ["appearance","transfers","updates","toggle:family"] {
+        assert plan.starts_with("head\tНастройки\tback\t\n") && !plan.contains("jump\t")
+        for id in ["appearance","filePrefs","updates","tastePrefs","soundPrefs"] {
             assert plan.split("item\t$id\t").len()==2
         }
-        assert plan.contains("item\topt\tОптимизация")
+        assert plan.split("item\topt\t").len()==2
+        assert !dispatch("op\tui\npage\tappearance\n").contains("item\topt\t")
         assert !plan.contains("item\ttoggle:motion\t")
     }
 }
 
-fn waveMenu(s:Map<str,str>) -> str {
-    let rows=""
-    if yes(s,"signed") && !yes(s,"offline") {
-        rows.push("tuner\tНастроить Мою волну\nradio\tНовая волна\n")
-        rows.push("stationDashboard\tВсе волны\ndiscover\tОткрыть музыку\n")
-    } else {
-        if !yes(s,"signed") {rows.push("login\tВойти в Яндекс\n")}
-        rows.push("import\tМузыка с устройства\n")
-    }
-    if n(s,"history")>0 { rows.push("recent\tНедавно слушали\n") }
-    rows
-}
-test "one viewport for the wave, all actions still available from its header" {
+test "wave selection belongs to the home rail" {
     let ui=dispatch("op\tui\npage\thome\nsigned\t1\nvisible\t3")
     assert ui.lines().len()==1 && ui.starts_with("rsHome")
-    let menu=dispatch("op\twaveMenu\nsigned\t1\nhistory\t3\n")
-    assert menu.contains("stationDashboard") && menu.contains("tuner") && menu.contains("recent")
-    let offline=dispatch("op\twaveMenu\noffline\t1\nsigned\t1")
-    assert offline.contains("import") && !offline.contains("radio") && !offline.contains("login")
 }

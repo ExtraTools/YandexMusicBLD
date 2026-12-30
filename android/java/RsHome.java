@@ -1,6 +1,7 @@
 package app.local.yandexmusicbld;
 
 import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextPaint;
 import android.util.TypedValue;
 import android.view.*;
@@ -14,7 +15,18 @@ import static app.local.yandexmusicbld.Main.W;
  * coordinates. The album, text and control slots never wait for the network. */
 final class RsHome {
     private final Main m;
-    private final Track song;
+    private Track song;
+    private final String origin=get("origin"),stationId=get("station");
+    private final boolean showArt=Artwork.visible();
+    private FrameLayout face,album,titleBox,signalSlot,signalTap;
+    private TextView signalValue;
+    private TrackName trackName;
+    private Art heart;
+    private FrameLayout profile;
+    private View updateDot;
+    private CoverView cover;
+    private boolean separatesHeader;
+    private int nameTop,nameHeight;
     private final boolean playing,started,online,preview;
     private FrameLayout stage;
     private int w,h,col,left,edge,art,size,track;
@@ -31,79 +43,50 @@ final class RsHome {
         String[] parts=call("rsWave","width",w,"height",m.viewport(true)-m.bottomTabs(),
             "current",started?1:0,"hideArt",Artwork.visible()?0:1,"safe",1,
             "top",Math.round(m.root.getPaddingTop()/m.getResources().getDisplayMetrics().density),
-            "wide",m.viewport(false)>=540&&m.viewport(false)>m.viewport(true)?1:0).split("\t");
+            "wide",m.wideWave()?1:0).split("\t");
         h=Integer.parseInt(parts[0]);left=Integer.parseInt(parts[1]);col=Integer.parseInt(parts[2]);
         edge=Integer.parseInt(parts[3]);art=Integer.parseInt(parts[4]);size=Integer.parseInt(parts[5]);track=Integer.parseInt(parts[6]);
         int name=Integer.parseInt(parts[7]),height=Integer.parseInt(parts[8]),wheelX=Integer.parseInt(parts[11]);
-        boolean wide=wheelX>0;
         m.header.setVisibility(View.GONE);
         m.scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         stage=m.add(m.body,new FrameLayout(m),F,h);
-        String header=started?"Моя волна":"Музыка BLD";
+        face=m.layer(stage,new FrameLayout(m),F,F,0,0,0);
         boolean bell=m.news.available()&&on("announcements");
-        int room=Math.max(100,col-(bell&&!wide?200:116));
-        TextView top=label(header,started?22:32,800,ACCENT,room,44,left+(col-room)/2,4,started?16:19);
-        if(started){
-            android.graphics.Typeface headline=RsResources.type(900,true);
-            if(headline!=null)top.setTypeface(headline);
-            top.setLetterSpacing(0);
+        int from=Math.max(left,58),to=Math.min(left+col,w-(bell?104:58));
+        int room=Math.max(1,to-from);
+        String station="";
+        if(online&&song!=null&&!preview&&on("wave")){
+            String[] origin=NowPlaying.origin();
+            if("wave".equals(origin[0])&&(started||!"Моя волна".equals(origin[3])))station=origin[3];
         }
-        top.setContentDescription("Меню Моей волны");
-        top.setOnClickListener(v->ChoiceSheet.showRows(m,"Моя волна",
-            call("waveMenu","signed",Net.signed()?1:0,"offline",get("offline"),"history",history.size()),"",m::act));
+        // On a wide screen the station fits over the carousel. Keep the
+        // passive wordmark in the left column and reserve both hit areas.
+        boolean compact=!station.isEmpty()&&(height<24?art<100:name<100&&name+height<130);
+        int rightRoom=w-(bell?104:58)-wheelX-6;
+        if(compact&&wheelX>0&&rightRoom>=112&&Integer.parseInt(parts[12])>=48){
+            m.layer(stage,new WaveWordmark(m),room,48,0,from,2);
+            stationBadge(station,wheelX+6,rightRoom,2);
+        }else if(compact)stationBadge(station,from,room,2);
+        else{
+            m.layer(stage,new WaveWordmark(m),room,48,0,from,2);
+            if(!station.isEmpty()){
+                stationBadge(station,left+12,col-24,52);
+                if(name<100){height-=100-name;name=100;}
+            }
+        }
         profileButton();
         if(bell)RsNews.home(m,stage,w);
         m.layer(stage,m.icon("search","search","Поиск",WHITE,24),48,48,0,w-52,2);
-        if(height>=24){
-            boolean headline=!started||song.artist.isEmpty();
-            String text=headline?"Моя волна":song.artist;
-            float fs=Math.min(headline?62:56,Math.min(height*.9f,col/(headline?6.4f:4.7f)));
-            TextView title=label(text,fs,900,WHITE,col-(headline?0:32),height,left+(headline?0:16),name,19);
-            title.setLetterSpacing(0);
-            if(RsResources.type(900,true)==null){
-                title.getPaint().setFakeBoldText(true);
-                title.setTextScaleX(1.09f);
-            }
-            TextPaint measure=new TextPaint(title.getPaint());
-            measure.setTextSize(dp(56));
-            float preferred=measure.measureText(text)/m.getResources().getDisplayMetrics().density;
-            int shadeW=Math.round(Math.min(col*1.64f,headline?610:Math.max(232,preferred*1.72f)));
-            int shadeH=headline?192:Math.max(108,Math.min(192,height*3));
-            TitleShade shade=m.layer(stage,new TitleShade(m),shadeW,shadeH,0,left+(col-shadeW)/2,
-                name+(headline?32:height/2)-shadeH/2);
-            // The contrast shade belongs behind the header and its actions,
-            // especially in a short landscape window where the two overlap.
-            stage.removeView(shade);stage.addView(shade,0);
-            if(!headline&&online&&!song.artistId.isEmpty())m.hit(title,"currentArtist","Исполнитель · "+text);
-            else if(online)m.hit(title,"tuner","Настроить Мою волну");
-            int ph=track-148;
-            if(!headline&&ph>=size*2&&Artwork.visible()&&!song.look(3).isEmpty()){
-                int pw=Math.min(col-48,Math.round(ph*1.12f));
-                ImageView portrait=m.layer(stage,new ImageView(m){
-                    @Override public void setImageBitmap(Bitmap bmp){
-                        super.setImageBitmap(bmp);if(bmp==null)return;
-                        FrameLayout.LayoutParams slot=(FrameLayout.LayoutParams)title.getLayoutParams();
-                        slot.topMargin=dp(66);title.setLayoutParams(slot);
-                        FrameLayout.LayoutParams glow=(FrameLayout.LayoutParams)shade.getLayoutParams();
-                        glow.topMargin=dp(66+(height-shadeH)/2);shade.setLayoutParams(glow);
-                        setVisibility(VISIBLE);
-                    }
-                },pw,ph,0,left+(col-pw)/2,136);
-                portrait.setVisibility(View.INVISIBLE);
-                Artwork.card(portrait,song.look(3).replace("%%","orig"),Math.min(800,dp(ph)),false);
-                portrait.setScaleType(ImageView.ScaleType.FIT_CENTER);portrait.setBackground(null);
-                if(online&&!song.artistId.isEmpty())m.hit(portrait,"currentArtist","Исполнитель · "+text);
-            }
-        }
+        nameTop=name;nameHeight=height;
+        separatesHeader=!station.isEmpty()&&!compact;
+        bindArtist();
         int cx=left+(col-size)/2;
         if(started){
             if(Artwork.visible()&&art>=88){
-                FrameLayout mount=m.layer(stage,new FrameLayout(m),size,size,0,cx,art);
-                ImageView image=m.layer(mount,new CoverView(m),F,F,0,0,0);
-                m.artwork(image,song,Math.min(450,dp(size*1.35f)));
-                image.setBackground(rounded(0x2611101a,dp(Math.min(22,size/4))));image.setClipToOutline(true);
-                mount.setForeground(panel(0,Math.min(22,size/4),0x24ffffff));
-                songGesture(mount,"Открыть плеер. "+song.title);
+                album=m.layer(stage,new FrameLayout(m),size,size,0,cx,art);
+                cover=m.layer(album,new CoverView(m).detail(),F,F,0,0,0);
+                album.setForeground(panel(0,Math.min(22,size/4),0x24ffffff));
+                bindCover();
             }
         }else play(cx,art,size);
         if(song!=null||!online||FirstWave.loading()||!Playback.error.isEmpty())now(song!=null?song.title:
@@ -113,8 +96,110 @@ final class RsHome {
         if(online)m.wheel.rs(stage,wheelX,y,w-wheelX,railH);
         else localCards(wheelX,y,w-wheelX,railH);
     }
+    /** A skip within this queue never changes the safe area, navigation
+     * tabs or station labels. Keep their live Views (including scroll and
+     * touch state), and only rebind the artist, song and measured audio. */
+    boolean changeTrack(Track next){
+        if(!started||song==null||next==null||song==next||heart==null||m.strip==null||
+                !stage.isAttachedToWindow()||titleBox.isPressed()||album!=null&&album.isPressed()||
+                online!=(Net.signed()&&!on("offline"))||showArt!=Artwork.visible()||
+                !origin.equals(get("origin"))||!stationId.equals(get("station")))return false;
+        Track before=song;
+        song=next;
+        if(m.capsule!=null)m.capsule.dismiss(false);
+        if(!before.artist.equals(song.artist)||!before.artistId.equals(song.artistId)||
+                !before.look(3).equals(song.look(3)))bindArtist();
+        if(album!=null)bindCover();
+        titleBox.setContentDescription("Открыть плеер. "+song.title);
+        trackName.animate().cancel();trackName.setTranslationX(0);trackName.setAlpha(1f);
+        trackName.song(song,song.title);
+        new RsStrip(m,titleBox,trackName,song);
+        if(m.changingSong)RsMotion.reveal(trackName,dp(7),0);
+        refreshHeart();
+        if(signalSlot!=null){
+            signalValue.setText(SignalCapsule.caption(song));
+            SignalCapsule.bindHome(m,signalSlot,signalTap,signalValue,song);
+        }
+        return true;
+    }
+    boolean pending(){
+        if(!online||song!=null||titleBox!=null||!stage.isAttachedToWindow())return false;
+        now("Загрузка…");
+        RsMotion.reveal(titleBox,0,dp(4));return true;
+    }
+    private void bindCover(){
+        m.artwork(cover,song,Math.min(450,dp(size*1.35f)));
+        cover.setBackground(rounded(0x2611101a,dp(Math.min(22,size/4))));cover.setClipToOutline(true);
+        songGesture(album,"Открыть плеер. "+song.title);
+    }
+    private void bindArtist(){
+        face.removeAllViews();
+        int name=nameTop,height=nameHeight;
+        if(height>=24){
+            boolean headline=!started||song.artist.isEmpty();
+            String text=headline?"Моя волна":song.artist;
+            int portraitY=!separatesHeader?136:170;
+            int ph=track-portraitY-12;
+            boolean showPortrait=!headline&&ph>=size*2&&Artwork.visible()&&!song.look(3).isEmpty();
+            if(showPortrait)name=portraitY-70;
+            float fs=Math.min(headline?62:56,Math.min(height*.9f,col/(headline?6.4f:4.7f)));
+            TextView title=label(text,fs,900,WHITE,col-(headline?0:32),height,left+(headline?0:16),name,19);
+            title.setLetterSpacing(0);
+            if(m.changingSong&&!headline)RsMotion.reveal(title,0,dp(7));
+            if(RsResources.type(900,true)==null){
+                title.getPaint().setFakeBoldText(true);
+                title.setTextScaleX(1.09f);
+            }
+            TextPaint measure=new TextPaint(title.getPaint());
+            measure.setTextSize(dp(56));
+            float preferred=measure.measureText(text)/m.getResources().getDisplayMetrics().density;
+            // Preserve a legible weight for collaborations. The additional
+            // line expands upward into the free space, never displacing the
+            // artwork or pushing the transport into the station selector.
+            int ceiling=!separatesHeader?54:104;
+            int extra=Math.min(54,name-ceiling);
+            if(!headline&&!showPortrait&&extra>=28&&preferred*fs/56f>(col-32)*1.30f
+                    &&text.indexOf(' ')>0){
+                name-=extra;height+=extra;
+                FrameLayout.LayoutParams slot=(FrameLayout.LayoutParams)title.getLayoutParams();
+                slot.topMargin=dp(name);slot.height=dp(height);
+                title.setSingleLine(false);
+                title.setMaxLines(2);title.setHorizontallyScrolling(false);
+                title.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
+                title.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                title.setLineSpacing(0f,.97f);
+                title.setAutoSizeTextTypeUniformWithConfiguration(19,Math.min(54,height/2),1,TypedValue.COMPLEX_UNIT_DIP);
+            }
+            int shadeW=Math.round(Math.min(col*1.64f,headline?610:Math.max(232,preferred*1.72f)));
+            int shadeH=headline?192:Math.max(108,Math.min(192,height*3));
+            TitleShade shade=m.layer(face,new TitleShade(m),shadeW,shadeH,0,left+(col-shadeW)/2,
+                name+(headline?32:height/2)-shadeH/2);
+            // The contrast shade belongs behind the header and its actions,
+            // especially in a short landscape window where the two overlap.
+            face.removeView(shade);face.addView(shade,0);
+            if(!headline&&online&&!song.artistId.isEmpty())m.hit(title,"currentArtist","Исполнитель · "+text);
+            else if(online)m.hit(title,"tuner","Настроить Мою волну");
+            if(showPortrait){
+                int pw=Math.min(col-48,Math.round(ph*1.12f));
+                ImageView portrait=m.layer(face,new ImageView(m){
+                    @Override public void setImageBitmap(Bitmap bmp){
+                        super.setImageBitmap(bmp);if(bmp==null)return;
+                        if(getVisibility()!=VISIBLE&&isAttachedToWindow()&&getWindowVisibility()==VISIBLE&&RsStrip.effects()){
+                            setAlpha(0f);animate().alpha(1f).setDuration(210).setInterpolator(RsStrip.EASE).start();
+                        }
+                        setVisibility(VISIBLE);
+                    }
+                },pw,ph,0,left+(col-pw)/2,portraitY);
+                portrait.setVisibility(View.INVISIBLE);
+                Artwork.card(portrait,song.look(3).replace("%%","orig"),Math.min(800,dp(ph)),false);
+                portrait.setScaleType(ImageView.ScaleType.FIT_CENTER);portrait.setBackground(null);
+                if(online&&!song.artistId.isEmpty())m.hit(portrait,"currentArtist","Исполнитель · "+text);
+            }
+        }
+    }
     private TextView label(String name,float size,int weight,int color,int width,int height,int x,int y,int min){
-        TextView title=m.layer(stage,m.one(name,size,weight,color),width,height,0,x,y);
+        TextView title=m.layer(face,m.one(name,size,weight,color),width,height,0,x,y);
         if(size>32){android.graphics.Typeface font=RsResources.type(weight,true);if(font!=null)title.setTypeface(font);}
         title.setGravity(Gravity.CENTER);
         if(size>min)title.setAutoSizeTextTypeUniformWithConfiguration(min,Math.round(size),1,TypedValue.COMPLEX_UNIT_DIP);
@@ -127,15 +212,28 @@ final class RsHome {
         button.setBackground(rounded(ACCENT,dp(side/2f)));button.setClipToOutline(true);
     }
     private void profileButton(){
-        FrameLayout profile=m.layer(stage,new FrameLayout(m),48,48,0,4,2);
-        String pic=online?get("profileIcon"):"";
-        if(!pic.isEmpty()&&Artwork.visible()){
-            CoverView face=m.layer(profile,new CoverView(m),32,32,Gravity.CENTER,0,0);
-            Artwork.card(face,"avatars.yandex.net/get-yapic/"+pic+"/islands-200",dp(64),true);
-        }else m.layer(profile,new Art(m,"profile",0xe6ffffff,24),F,F,0,0,0);
+        profile=m.layer(stage,new FrameLayout(m),48,48,0,4,2);
+        m.layer(profile,new Art(m,"profile",0xe6ffffff,24),F,F,0,0,0);
+        Profile.avatar(m,profile,32);
+        m.hit(profile,"profile","Профиль");
+        refreshUpdates();
+    }
+    void refreshUpdates(){
+        if(profile==null)return;
         boolean fresh=Updates.next!=null||Updates.ready();
-        if(fresh)m.layer(profile,new View(m),10,10,0,30,8).setBackground(rounded(ACCENT,dp(5)));
-        m.hit(profile,"profile",fresh?"Профиль. Доступно обновление":"Профиль");
+        if(fresh&&updateDot==null){
+            updateDot=m.layer(profile,new View(m),10,10,0,30,8);
+            updateDot.setBackground(rounded(ACCENT,dp(5)));
+        }
+        if(updateDot!=null)updateDot.setVisibility(fresh?View.VISIBLE:View.GONE);
+        profile.setContentDescription(fresh?"Профиль. Доступно обновление":"Профиль");
+    }
+    void refreshHeart(){
+        if(song==null||heart==null)return;
+        boolean liked=likes.contains(song.id);
+        heart.reaction(liked?"liked":"like",liked?ACCENT:preview?0xccffffff:WHITE);
+        heart.setSelected(liked);
+        heart.setContentDescription(liked?"Убрать из лайков":"Мне нравится");
     }
     // Same elliptical vignette as shared/ui/title_shade.slint. It softens
     // high-contrast wave frames without adding a black bar behind the name.
@@ -155,8 +253,8 @@ final class RsHome {
     private void now(String caption){
         int x=left+edge,width=col-2*edge;
         if(started){play(x,track,56);x+=62;width-=124;}
-        FrameLayout surface=m.layer(stage,new FrameLayout(m),width,56,0,x,track);
-        surface.setBackground(panel(0xce24202b,28,0x18ffffff));surface.setClipToOutline(true);
+        FrameLayout surface=titleBox=m.layer(stage,new FrameLayout(m),width,56,0,x,track);
+        surface.setBackground(rounded(0xd024202b,dp(28)));surface.setClipToOutline(true);
         if(song==null){
             boolean waiting=online&&FirstWave.loading();
             TextView word=m.layer(surface,m.txt(caption,15,600,WHITE),F,48,Gravity.CENTER,0,0);
@@ -176,15 +274,16 @@ final class RsHome {
             }
         }
         int margin=started?10:56;
-        TrackName text=m.layer(surface,new TrackName(m,17,800,WHITE,true),Math.max(1,width-2*margin),F,0,margin,0);
+        TrackName text=trackName=m.layer(surface,new TrackName(m,17,800,WHITE,true),Math.max(1,width-2*margin),F,0,margin,0);
         text.artworkBadge(!started).song(song,song.title);
         if(started){
             m.hit(surface,"player","Открыть плеер. "+song.title);
+            if(m.changingSong)RsMotion.reveal(text,dp(7),0);
             new RsStrip(m,surface,text,song);
-            m.strip=m.layer(surface,new SeekStrip(m),Math.max(1,width-36),3,0,18,52);
-            m.strip.setBackground(rounded(0x20ffffff,dp(1.5f)));
+            m.strip=m.layer(surface,new SeekStrip(m),F,8,Gravity.BOTTOM,0,0);
+            m.strip.wave();
             m.strip.set(Playback.elapsed(),Playback.duration());
-            Art heart=m.layer(stage,m.heart(true),56,56,0,left+col-edge-56,track);
+            heart=m.layer(stage,m.heart(true),56,56,0,left+col-edge-56,track);
             heart.setBackground(panel(0xce24202b,28,0x18ffffff));heart.setClipToOutline(true);
         }else{
             View area=m.layer(surface,new View(m),Math.max(1,width-56),56,0,0,0);
@@ -192,12 +291,13 @@ final class RsHome {
                 area.setContentDescription("Открыть плеер. "+song.title);
                 area.setOnClickListener(v->FirstWave.open(m,song));Gestures.protect(area);
                 boolean liked=likes.contains(song.id);
-                Art heart=m.layer(surface,new Art(m,liked?"liked":"like",liked?ACCENT:0xccffffff,24),56,56,0,width-56,0);
+                heart=m.layer(surface,new Art(m,liked?"liked":"like",liked?ACCENT:0xccffffff,24),56,56,0,width-56,0);
+                heart.setSelected(liked);
                 heart.setContentDescription(liked?"Убрать из лайков":"Мне нравится");
                 heart.setOnClickListener(v->{if(song==FirstWave.preview())Reactions.toggle(song,false);});
             }else{
                 songGesture(area,"Открыть плеер. "+song.title);
-                m.layer(surface,m.heart(true),56,56,0,width-56,0);
+                heart=m.layer(surface,m.heart(true),56,56,0,width-56,0);
             }
         }
     }
@@ -224,19 +324,40 @@ final class RsHome {
     static String signal(Track t){
         return call("signalCaption","format",Playback.formatFor(t));
     }
+    private void stationBadge(String title,int start,int available,int y){
+        TextView name=m.one(title,14,700,WHITE);
+        int target=(int)Math.ceil(name.getPaint().measureText(title)/m.getResources().getDisplayMetrics().density)+56;
+        int span=Math.min(available,Math.min(354,Math.max(112,target)));
+        // A status label only. Station selection lives on the rail below.
+        LinearLayout row=m.layer(stage,m.row(),span,35,0,start+(available-span)/2,y+7);
+        GradientDrawable glass=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xe52d202f,0xcd140f19,0xd4221626});
+        glass.setCornerRadius(dp(18));glass.setStroke(Math.max(1,dp(.8f)),0x38ffffff);
+        row.setBackground(glass);row.setPadding(dp(12),0,dp(12),0);
+        m.add(row,m.wheel.badge(title),23,23);m.spacer(row,7);
+        name.setGravity(Gravity.CENTER);
+        name.setAutoSizeTextTypeUniformWithConfiguration(12,14,1,TypedValue.COMPLEX_UNIT_DIP);
+        m.add(row,name,0,29,1);
+        row.setContentDescription("Текущая волна · "+title);
+        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
     private void quality(){
-        String fmt=signal(song);if(fmt.isEmpty())return;
-        TextView text=m.one(fmt,13,600,0xdcffffff);
-        int width=Math.min(Math.min(col,184),(int)Math.ceil(text.getPaint().measureText(fmt)/m.getResources().getDisplayMetrics().density)+58);
-        FrameLayout tap=m.layer(stage,new FrameLayout(m),Math.min(col,184),48,0,left+Math.max(0,(col-184)/2),track+58);
-        LinearLayout row=m.layer(tap,m.row(),width,30,Gravity.CENTER,0,0);
-        row.setGravity(Gravity.CENTER);row.setBackground(panel(0x9914111b,15,0x19ffffff));
+        String fmt=SignalCapsule.caption(song);
+        int width=Math.min(col-16,310);
+        FrameLayout slot=signalSlot=m.layer(stage,new FrameLayout(m),width,48,0,left+(col-width)/2,track+58);
+        FrameLayout tap=signalTap=m.layer(slot,new FrameLayout(m),W,48,Gravity.CENTER,0,0);
+        LinearLayout row=m.layer(tap,m.row(),W,30,Gravity.CENTER,0,0);
+        row.setGravity(Gravity.CENTER);row.setBackground(panel(0xad14111b,15,0x20ffffff));
         m.inset(row,12,0);
         m.add(row,new SignalMark(m,ACCENT),14,14);
-        m.spacer(row,6);m.add(row,text,0,26,1);m.spacer(row,6);
+        m.spacer(row,6);
+        TextView text=signalValue=m.add(row,m.one(fmt,13,650,0xf5ffffff),W,26);
+        text.setMaxWidth(dp(Math.max(64,width-60)));
         text.setAutoSizeTextTypeUniformWithConfiguration(11,13,1,TypedValue.COMPLEX_UNIT_DIP);
+        m.spacer(row,6);
         m.add(row,new Art(m,"right",0xaaffffff,9),6,10);
-        m.hit(tap,"signalInfo","Качество звука · "+fmt);
+        SignalCapsule.bindHome(m,slot,tap,text,song);
     }
     private void localCards(int x,int y,int width,int height){
         String[] captions=Net.signed()?new String[]{"Скачанные","На устройстве","Коллекция"}:

@@ -77,11 +77,19 @@ final class DownloadPanel {
         catch(RuntimeException denied){host.toast("Нужен доступ к выбранной папке");}
     }
     void export(Track track){
-        if(!Transfers.saved(track)){host.toast("Трек уже удалён");return;}
         String user=Net.uid();
-        File file=Transfers.file(track);
+        if(track.local()||user.isEmpty())return;
         PublicAudio.copies.execute(()->{
+            if(!user.equals(Net.uid()))return;
             try{
+                File file=Transfers.file(track,user);
+                if(file.length()<=0){
+                    Net.ui.post(()->{
+                        if(host.active&&user.equals(Net.uid()))host.toast("Трек уже удалён");
+                        Offline.refresh();
+                    });
+                    return;
+                }
                 AudioHeader format=AudioHeader.inspect(file);
                 Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType(format.mime).putExtra(Intent.EXTRA_TITLE,PublicAudio.name(track,format));
@@ -98,8 +106,9 @@ final class DownloadPanel {
         String user=destinationUser,key=sourceId;
         sourceId=destinationUser="";
         if(code!=Activity.RESULT_OK||result==null||!Net.uid().equals(user)||!Store.trackKey(key))return;
-        File file=new File(Transfers.folder(),key+".data");
         PublicAudio.copies.execute(()->{
+            if(!user.equals(Net.uid()))return;
+            File file=new File(Transfers.folder(user),key+".data");
             try{PublicAudio.copy(file,result.getData(),user);Net.ui.post(()->host.toast("Копия сохранена"));}
             catch(Exception e){Net.ui.post(()->host.toast("Не удалось сохранить копию"));}
         });

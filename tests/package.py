@@ -27,19 +27,19 @@ def verify(apk, prior=None):
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='2' versionName='0.1.0'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='3' versionName='0.1.1cbt1'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.1.0 (2), BLD application ID, SDK 26/35, ARM64")
+        "0.1.1cbt1 (3), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
         prototype="name='app.local.yandexmusicbld' versionCode='1' versionName='0.1.0'" in old
         published="name='app.local.yandexmusicbld' versionCode='2' versionName='0.1.0'" in old
         check(prototype or published,"previous APK is a compatible BLD 0.1.0 package")
         check(signed(prior)==original,"matches the signing certificate of the "+("prototype" if prototype else "published APK"))
-        if published:
-            check(hashlib.sha256(apk.read_bytes()).digest()!=hashlib.sha256(prior.read_bytes()).digest(),
-                  "same version code, different APK bytes")
+        def code(badging):
+            return int(re.search(r"versionCode='(\d+)'",badging).group(1))
+        check(code(current)>code(old),"version code increases for in-place update")
     xml=android("aapt","dump","xmltree",apk,"AndroidManifest.xml")
     checks=["android.permission.INTERNET","android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
             "android.permission.FOREGROUND_SERVICE_DATA_SYNC","android.permission.POST_NOTIFICATIONS"]
@@ -72,6 +72,6 @@ def verify(apk, prior=None):
                   not (set(deps)-safe), "AArch64 ELF, dependencies and 16 KiB segments · "+path.name)
     print("SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),apk.name)
 if __name__=="__main__":
-    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.0-arm64-v8a.apk",
+    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.1-arm64-v8a.apk",
            Path(sys.argv[2]) if len(sys.argv)>2 else None)
 

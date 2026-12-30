@@ -1,7 +1,7 @@
 package app.local.yandexmusicbld;
 
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 import java.time.LocalDate;
@@ -23,32 +23,36 @@ final class RsShelves {
         if(root)m.spacer(m.header,12);
         else{m.add(m.header,m.icon("back","back","Назад",PAPER,22),48,48);m.spacer(m.header,4);}
         int room=Math.max(80,m.contentWidth()-(root?16:56)-56);
-        TextView name=m.add(m.header,m.one(title,root?Math.min(28f,Math.max(23f,m.contentWidth()/12f)):22,800,PAPER),0,F,1);
-        name.setLetterSpacing(0);
-        if(!root){
-            name.setGravity(Gravity.CENTER);
-            if(name.getPaint().measureText(title)>dp(room)){
-                name.setSingleLine(false);name.setMaxLines(2);name.setTextSize(17);
+        int size=root?Math.min(28,Math.max(23,m.contentWidth()/12)):22;
+        TextView name=m.add(m.header,m.one(title,size,800,PAPER),0,F,1);
+        name.setLetterSpacing(-.015f);
+        if(!root)name.setGravity(Gravity.CENTER);
+        if(name.getPaint().measureText(title)>dp(room)){
+            // Reserve room for the action at the trailing edge. Only wrap a
+            // title that cannot fit on one line even at a smaller size.
+            if(name.getPaint().measureText(title)*dp(17)>dp(room)*name.getTextSize()){
+                name.setSingleLine(false);name.setMaxLines(2);
+                size=Math.min(size,20);
             }
+            name.setAutoSizeTextTypeUniformWithConfiguration(15,size,1,TypedValue.COMPLEX_UNIT_DIP);
         }
         m.spacer(m.header,4);
         if(search)m.add(m.header,m.icon("search","search","Поиск",PAPER,22),48,48);
         else m.spacer(m.header,48);
     }
     void shortcuts(){
-        LinearLayout row=m.add(m.body,m.row(),F,112);
-        m.inset(row,8,0);
+        LinearLayout row=m.add(m.body,m.row(),F,96);
+        m.inset(row,6,0);
         for(String line:call("shortcuts").split("\n")){
             String[] f=line.split("\t",-1);
             if(f.length!=5)continue;
             FrameLayout box=m.add(row,new FrameLayout(m),0,F,1);
-            Art glyph=m.layer(box,new Art(m,f[2],Artwork.visible()?WHITE:Color.TRANSPARENT,32),64,64,Gravity.CENTER_HORIZONTAL,0,8);
-            int from=Color.parseColor("#"+f[3]),to=Color.parseColor("#"+f[4]);
-            GradientDrawable tile=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{from,to});
-            tile.setCornerRadius(dp(20));glyph.setBackground(tile);
-            TextView word=m.layer(box,m.one(f[1],15,500,PAPER),F,23,0,0,80);
+            int mark=MusicMark.section(f[2]);
+            if(mark!=0)m.layer(box,new MusicMark(m,mark),58,58,Gravity.CENTER_HORIZONTAL,0,0);
+            else m.layer(box,new Art(m,f[2],MARK,38),58,58,Gravity.CENTER_HORIZONTAL,0,0);
+            TextView word=m.layer(box,m.one(f[1],16,600,PAPER),F,23,0,0,60);
             word.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);word.setLetterSpacing(0);
-            if(m.contentWidth()<340)word.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
+            word.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
             m.hit(box,"",f[1]);box.setOnClickListener(v->m.landing.visit("landing/"+f[0],f[1]));
             if(f[0].equals("main/1"))box.setOnLongClickListener(v->{m.act("chart");return true;});
         }
@@ -95,7 +99,8 @@ final class RsShelves {
         boolean artists="artist".equals(group.items.get(0).type);
         boolean mixes=group.kind.equals("MIXES")||group.kind.equals("MIXES_MUSIC")||group.kind.equals("MIXES_GRID");
         int size=mixes?96:140,stride=size+12;
-        int height=size+(artists||mixes?54:58);
+        int titleBox=m.lineBox(20),subtitleBox=m.lineBox(21);
+        int height=size+titleBox+subtitleBox+(artists||mixes?13:17);
         HorizontalScrollView bar=m.add(slot,new HorizontalScrollView(m),F,height);
         bar.setHorizontalScrollBarEnabled(false);
         bar.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
@@ -110,8 +115,8 @@ final class RsShelves {
             CoverView picture=m.layer(tile,new CoverView(m),size,size,0,0,0);pictures.add(picture);
             if(!Artwork.visible())picture.setVisibility(View.INVISIBLE);
             picture.setBackground(rounded(PANEL,dp(artists||e.type.equals("artist")?size/2:18)));picture.setClipToOutline(true);
-            TextView title=m.layer(tile,m.one(e.title,15,500,PAPER),F,20,0,0,size+8);
-            TextView subtitle=m.layer(tile,m.one(e.type.equals("artist")&&e.sub.equals("Исполнитель")?"":e.sub,13,400,DIM),F,21,0,0,size+28);
+            TextView title=m.layer(tile,m.one(e.title,15,500,PAPER),F,titleBox,0,0,size+8);
+            TextView subtitle=m.layer(tile,m.one(e.type.equals("artist")&&e.sub.equals("Исполнитель")?"":e.sub,13,400,DIM),F,subtitleBox,0,0,size+8+titleBox);
             int anchor=Gravity.TOP|(artists||mixes||"artist".equals(e.type)?Gravity.CENTER_HORIZONTAL:Gravity.LEFT);
             for(TextView word:new TextView[]{title,subtitle}){word.setLetterSpacing(0);word.setGravity(anchor);}
         }
@@ -128,7 +133,7 @@ final class RsShelves {
             }
         };
         bar.setOnScrollChangeListener((v,x,y,oldX,oldY)->{group.offset=x;refresh.run();});
-        bar.post(()->{bar.scrollTo(group.offset,0);refresh.run();});
+        Gestures.firstLayout(bar,()->{bar.scrollTo(group.offset,0);refresh.run();});
     }
     private static final String[] MONTHS="янв фев мар апр май июн июл авг сен окт ноя дек".split(" ");
     private static final String[] DAYS="пн вт ср чт пт сб вс".split(" ");
@@ -140,7 +145,8 @@ final class RsShelves {
         }catch(java.time.DateTimeException invalid){return null;}
     }
     private void poster(LinearLayout row,Browse.Entry e,int height,int size){
-        FrameLayout tile=m.add(row,new FrameLayout(m),0,height+80,1);
+        int title=m.lineBox(24),detail=m.lineBox(20);
+        FrameLayout tile=m.add(row,new FrameLayout(m),0,F,1);
         CoverView cover=m.layer(tile,new CoverView(m),F,height,0,0,0);
         cover.setBackground(rounded(PANEL,dp(18)));cover.setClipToOutline(true);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -154,6 +160,7 @@ final class RsShelves {
             for(int i=0;i<3;i++){
                 TextView word=m.add(sheet,m.one(parts[i],i==1?30:14,i==1?800:400,Color.BLACK),F,i==1?34:17);
                 word.setGravity(Gravity.CENTER);
+                word.setAutoSizeTextTypeUniformWithConfiguration(i==1?18:10,i==1?30:14,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
             }
         }
         String info=e.sub,when=Landing.when(e.scope,"");
@@ -164,9 +171,9 @@ final class RsShelves {
         int split=info.lastIndexOf(" · ");
         String rating=split>=0?info.substring(split+3):info.matches("[0-9]{1,2}\\+")?info:"";
         String city=split>=0?info.substring(0,split):rating.isEmpty()?info:"";
-        m.layer(tile,m.one(e.title,17,500,PAPER),F,24,0,0,height+8).setGravity(Gravity.TOP);
-        m.layer(tile,m.one(rating.isEmpty()?"Концерт":"Концерт • "+rating,14,400,DIM),F,20,0,0,height+32).setGravity(Gravity.TOP);
-        m.layer(tile,m.one(city,14,400,DIM),F,20,0,0,height+52).setGravity(Gravity.TOP);
+        m.layer(tile,m.one(e.title,17,500,PAPER),F,title,0,0,height+8).setGravity(Gravity.TOP);
+        m.layer(tile,m.one(rating.isEmpty()?"Концерт":"Концерт • "+rating,14,400,DIM),F,detail,0,0,height+8+title).setGravity(Gravity.TOP);
+        m.layer(tile,m.one(city,14,400,DIM),F,detail,0,0,height+8+title+detail).setGravity(Gravity.TOP);
     }
     void posters(List<Browse.Entry> items,LinearLayout slot){
         String[] grid=call("coverGrid","width",m.contentWidth(),"concert",1).split("\t");
@@ -177,7 +184,7 @@ final class RsShelves {
     private void posterRows(List<Browse.Entry> items,LinearLayout slot,int cols,int height,int size,int start){
         int end=Math.min(items.size(),start+cols*6);
         for(int i=start;i<end;i+=cols){
-            LinearLayout row=m.add(slot,m.row(),F,height+88);row.setPadding(dp(16),0,dp(16),dp(8));
+            LinearLayout row=m.add(slot,m.row(),F,height+24+m.lineBox(24)+2*m.lineBox(20));row.setPadding(dp(16),0,dp(16),dp(8));
             for(int j=0;j<cols;j++){
                 if(j>0)m.spacer(row,12);
                 if(i+j<end)poster(row,items.get(i+j),height,size);

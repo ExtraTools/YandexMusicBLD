@@ -13,9 +13,25 @@ final class SearchPanel {
     private LinearLayout intro,tail,groups,trackTitle;
     private Art clear;
     String sections="";
-    private String painted;
+    private String painted,footer;
     private int owner=Net.epoch;
-    void reset(){sections="";next=pages=0;expanded=false;owner=Net.epoch;error=loading=false;}
+    private MediaRequest query;
+    private final LibrarySearch local=new LibrarySearch();
+    void clearLocal(){local.clear();}
+    List<Track> local(String[] terms){
+        return local.select(terms,()->{
+            if(host.page.equals("search")&&!host.isDestroyed())refresh(false);
+        });
+    }
+    private void stopQuery(){
+        if(query!=null){query.cancel();query=null;}
+    }
+    void stop(){
+        stopQuery();clearLocal();host.lookup++;host.h.removeCallbacks(host.searchRequest);
+        host.catalog.detachSuggestions();
+        loading=false;
+    }
+    void reset(){stop();sections="";next=pages=0;expanded=false;owner=Net.epoch;error=loading=false;}
     EditText bar(){
         host.inset(host.header,12,2);
         LinearLayout box=host.add(host.header,host.row(),F,52);
@@ -47,7 +63,7 @@ final class SearchPanel {
     private boolean error,loading,expanded;
     int trackCount(){
         int count=host.visible.size();
-        return !blood&&!expanded&&Net.signed()&&!on("offline")&&next>0?Math.min(10,count):count;
+        return !expanded&&Net.signed()&&!on("offline")&&next>0?Math.min(10,count):count;
     }
     int next,pages;
     SearchPanel(Main h){host=h;}
@@ -65,28 +81,31 @@ final class SearchPanel {
         host.list.addHeaderView(header,null,false);
         // A combined query shows the ten top tracks, then the artist and
         // album shelves. Extra pages remain reachable after the shelves.
-        host.list.addFooterView(blood?tail:groups,null,false);
-        host.list.addFooterView(blood?groups:tail,null,false);
+        host.list.addFooterView(groups,null,false);
+        host.list.addFooterView(tail,null,false);
         if(!loading&&next==0&&intent().equals("both")&&!error){
             loading=true;host.h.removeCallbacks(host.searchRequest);host.h.postDelayed(host.searchRequest,300);
         }
         hints();
     }
     void detach(){
-        host.catalog.detachSuggestions();
-        intro=tail=groups=trackTitle=null;songs=null;painted=null;clear=null;
-        if(!host.page.equals("search"))loading=false;
+        if(songs==null&&clear==null&&query==null&&!loading&&!local.busy())return;
+        if(host.page.equals("search"))host.catalog.detachSuggestions();else stop();
+        intro=tail=groups=trackTitle=null;songs=null;painted=footer=null;clear=null;
     }
     void edited(){
+        stopQuery();host.catalog.stopSuggestions();
         host.matches.clear();next=pages=0;error=expanded=false;host.lookup++;sections="";
+        if(host.query.trim().isEmpty()||host.query.length()>500)clearLocal();
         if(clear!=null)clear.setVisibility(host.query.isEmpty()?View.GONE:View.VISIBLE);
         host.h.removeCallbacks(host.searchRequest);
         loading=intent().equals("both");
-        if(loading||host.query.trim().isEmpty())host.h.postDelayed(host.searchRequest,blood?400:450);
+        if(loading||host.query.trim().isEmpty())host.h.postDelayed(host.searchRequest,450);
         refresh(true);
     }
     void request(int n){
         String term=host.query.trim();
+        stopQuery();
         int request=++host.lookup;
         if(!host.page.equals("search"))return;
         if(n==0)host.catalog.suggest(term);
@@ -97,12 +116,13 @@ final class SearchPanel {
         }
         int e=Net.epoch;
         loading=true;error=false;hints();
-        Net.async(e,()->{
+        MediaRequest task=query=new MediaRequest();
+        Net.async(e,task,()->{
             try{
                 Net.Batch batch=Net.batch("tracksPage",String.valueOf(n),term);
                 Net.ui.post(()->{
                     if(!relevant(request,e,term))return;
-                    loading=false;
+                    query=null;loading=false;
                     if(n==0){host.matches.clear();sections=batch.sections;}
                     HashSet<String> seen=new HashSet<>();
                     for(Track t:host.matches)seen.add(t.id);
@@ -112,10 +132,11 @@ final class SearchPanel {
                     refresh(n==0);
                 });
             }catch(Exception ex){
+                if(task.cancelled())return;
                 Journal.operation("api_error","search",ex instanceof Net.Status?((Net.Status)ex).code:-1);
                 Net.ui.post(()->{
                     if(!relevant(request,e,term))return;
-                    loading=false;error=true;hints();
+                    query=null;loading=false;error=true;hints();
                 });
             }
         });
@@ -131,7 +152,7 @@ final class SearchPanel {
     }
     private void drawSections(){
         String available=Net.signed()&&!on("offline")&&owner==Net.epoch?sections:"";
-        boolean title=!blood&&!host.visible.isEmpty()&&!host.query.trim().isEmpty();
+        boolean title=!host.visible.isEmpty()&&!host.query.trim().isEmpty();
         if(title&&trackTitle.getChildCount()==0){
             new RsShelves(host).heading(trackTitle,"Треки",null);
         }
@@ -155,14 +176,10 @@ final class SearchPanel {
         }
         if(group!=null&&!group.items.isEmpty())host.landing.shelf(group,groups,false);
         if(!episodes.isEmpty()){
-            if(!blood)new RsShelves(host).heading(groups,"Выпуски",null);
-            else{
-                TextView word=host.add(groups,host.one("Выпуски",21,800,PAPER),F,54);
-                host.inset(word,16,0);
-            }
+            new RsShelves(host).heading(groups,"Выпуски",null);
             for(int i=0;i<episodes.size();i++){
                 final int at=i;
-                LinearLayout item=host.add(groups,host.trackRow(episodes.get(i),null),F,blood?66:76);
+                LinearLayout item=host.add(groups,host.trackRow(episodes.get(i),null),F,W);
                 item.setOnClickListener(v->host.now.choose(episodes,at));
             }
         }
@@ -170,15 +187,20 @@ final class SearchPanel {
     private void hints(){
         if(intro==null||tail==null||!host.page.equals("search"))return;
         drawSections();
-        String[] parts=call("searchHint","sections",sections.isEmpty()?0:1,"q",host.query,"signed",Net.signed()?1:0,"offline",get("offline"),
-            "next",next,"pages",pages,"loading",loading?1:0,"error",error?1:0,"visible",host.visible.size(),
-            "rs",blood?0:1,"more",trackCount()<host.visible.size()?1:0).split("\t",-1);
+        String hint=call("searchHint","sections",sections.isEmpty()?0:1,"q",host.query,"signed",Net.signed()?1:0,"offline",get("offline"),
+            "next",next,"pages",pages,"loading",loading||local.busy()?1:0,"error",error?1:0,"visible",host.visible.size(),
+            "rs",1,"more",trackCount()<host.visible.size()?1:0);
+        // Keep the footer mounted while an IME is composing the same
+        // request state. Listeners read the latest query and next page.
+        if(hint.equals(footer))return;
+        footer=hint;
+        String[] parts=hint.split("\t",-1);
         boolean explore=parts[0].equals("explore");
         intro.setVisibility(explore?View.VISIBLE:View.GONE);tail.removeAllViews();
         if(explore){
             if(intro.getChildCount()==0){
-                if(!blood&&!on("private")){
-                    HorizontalScrollView suggestions=host.add(intro,new HorizontalScrollView(host),F,72);
+                if(!on("private")){
+                    HorizontalScrollView suggestions=host.add(intro,new HorizontalScrollView(host),F,host.lineBox(48)+24);
                     suggestions.setTag("search-suggestions");suggestions.setHorizontalScrollBarEnabled(false);
                     LinearLayout chips=host.row();chips.setPadding(dp(16),0,0,0);
                     suggestions.addView(chips);host.catalog.suggestionList(chips);

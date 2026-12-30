@@ -41,8 +41,8 @@ public final class Tones extends ContentProvider {
         }
         if(!"r".equals(mode))throw new FileNotFoundException();
         String codec=uri.getLastPathSegment();
-        if("mp3".equals(codec)||"m4a".equals(codec)||"flac".equals(codec)){
-            String name="test."+codec;
+        if("mp3".equals(codec)||"m4a".equals(codec)||"flac".equals(codec)||"banner".equals(codec)){
+            String name="banner".equals(codec)?"update-wave.png":"test."+codec;
             File file=new File(getContext().getFilesDir(),name);
             try(InputStream in=getContext().getAssets().open(name);FileOutputStream stream=new FileOutputStream(file)){
                 byte[] buf=new byte[32768];int n;

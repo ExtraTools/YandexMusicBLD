@@ -16,13 +16,13 @@ static void *run(void *arg) {
     for(int i=0;i<8;i++){
         assert(!blood_thread_enter());
         check("op\tui\npage\thome\n","rsHome\tВыбрать музыку");
-        check("op\tui\npage\thome\ntheme\tblood\n","head\tМузыка");
+        check("op\tui\npage\thome\ntheme\tblood\n","rsHome\t");
         check("op\tui\npage\thome\nsigned\t1\ntitle\tСевер\n","rsHome\tСевер");
         check("op\tentityLayout\nkind\talbum\nimage\t1\nwidth\t390\nheight\t818\n","532\t238\t96\t96\t16");
         check("op\tpreviewCue\naction\tstart\nduration\t180000\n","59400");
         check("op\tui\npage\tplayer\nwidth\t390\nheight\t818\nbars\t24\n","playerHead\tСейчас играет\t\nrsPlayer\t0\t390\t21\t21\t77\t348\t0\t425");
         check("op\tui\npage\tplayer\ntitle\tМузыка\n","playerHead\tСейчас играет");
-        check("op\tui\npage\tplayer\ntheme\tblood\nwidth\t760\nheight\t360\noriginName\tАльбом\n","playerHead\tАльбом\t\nplayerBody\tsplit\t276\t1");
+        check("op\tui\npage\tplayer\ntheme\tblood\nwidth\t760\nheight\t360\noriginName\tАльбом\n","playerHead\tАльбом\t\nrsPlayer\t");
         check("op\tissues\n1700000000000 crash 1\n1700000000001 action play 0\n","1700000000000 crash 1\n");
         check("op\tbackgroundRelease\nchecks\t1\nchecked\t1\navailable\t1\nwifi\t1\nautoStage\t1\n","prepare");
         check("op\torigin\npage\tlisting\nkind\talbum\nid\t21\nheading\tСон\n","album\t21\t\tСон");

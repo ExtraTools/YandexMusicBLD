@@ -8,11 +8,13 @@ import static app.local.yandexmusicbld.Core.*;
 final class Reactions {
     private static final Set<String> inFlight=new HashSet<>();
     private static void likedFirst(String id){
-        Set<String> old=new LinkedHashSet<>(likes);
-        likes.clear();likes.add(id);likes.addAll(old);
+        String[] old=likes.toArray(new String[0]);
+        likes.clear();likes.add(id);Collections.addAll(likes,old);
     }
-    private static void complete(){
-        persistLikes();update();if(Playback.self!=null)Playback.self.publish(false);
+    private static void complete(boolean blocked){
+        persistLikes();
+        if(blocked)update();else updatePart(UI_LIKED);
+        if(Playback.self!=null)Playback.self.publish(false);
     }
     private static void hint(String text){android.widget.Toast.makeText(app,text,android.widget.Toast.LENGTH_SHORT).show();}
     static void toggle(Track t,boolean block){
@@ -22,7 +24,7 @@ final class Reactions {
             if(block)return;
             if(!likes.remove(t.id))likedFirst(t.id);
             if(library.lookup(t.id)==null){Core.add(t);saveLibrary();}
-            complete();return;
+            complete(false);return;
         }
         if(!Net.signed()||on("offline")){hint("Нет связи с коллекцией Яндекса");return;}
         final int e=Net.epoch;
@@ -43,7 +45,7 @@ final class Reactions {
                         likedFirst(t.id);Core.mergeCloud(Collections.singleton(t));
                         if(on("saveLikes"))Transfers.enqueue(Collections.singletonList(t),Transfers.preferredQuality(),"likes");
                     }else likes.remove(t.id);
-                    complete();
+                    complete(block);
                 });
             }catch(Exception ex){
                 Journal.operation("api_error",kind,ex instanceof Net.Status?((Net.Status)ex).code:-1);

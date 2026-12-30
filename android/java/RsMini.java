@@ -29,10 +29,53 @@ final class RsMini {
     static FrameLayout build(Main m,int width,boolean player){
         return build(m,width,player,null);
     }
+    // Only the small phone dock can be shared across pages. A header or a
+    // lyrics overlay has callbacks tied to the screen that created it.
+    static final class Dock extends LinearLayout {
+        final Main host;
+        final Overlay controls=new Overlay();
+        private int span,owner;
+        private Track song;
+        private String palette,failure;
+        private boolean saved,art;
+        private Typeface font;
+
+        Dock(Main main){
+            super(main);host=main;
+            setGravity(Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM);
+            setPadding(0,0,0,dp(6));
+        }
+        void bind(int width){
+            Track now=current();
+            boolean cover=Artwork.visible()&&width>=250;
+            boolean local=now.local()||Offline.saved(now);
+            String error=Playback.playing()?"":Playback.error;
+            if(song==now&&span==width&&owner==Net.epoch&&palette.equals(Art.paletteKey())&&
+                error.equals(failure)&&cover==art&&local==saved&&font==type(700)&&!host.changingSong){
+                controls.button.transport(Playback.playing());
+                // Its thumbnail can have completed while the view was detached.
+                if(controls.cover!=null)host.artwork(controls.cover,now,144);
+                return;
+            }
+            removeAllViews();
+            song=now;span=width;owner=Net.epoch;palette=Art.paletteKey();failure=error;
+            saved=local;art=cover;font=type(700);controls.cover=null;
+            host.add(this,build(host,width,false,null,controls),width,64);
+        }
+        void retire(){
+            if(getParent()!=null||isAttachedToWindow()||host.isFinishing()||owner!=Net.epoch||song==null||song!=current())return;
+            // Do not carry a partially dragged or faded title into the next page.
+            controls.slide.animate().cancel();
+            controls.slide.setTranslationX(0);controls.slide.setAlpha(1f);
+            cancelPendingInputEvents();setPressed(false);jumpDrawablesToCurrentState();
+            host.stash(this);
+        }
+    }
     static final class Overlay {
         Art button;
         SeekStrip strip;
-        boolean liked;
+        CoverView cover;
+        View slide;
         void sync(){
             if(button!=null)button.transport(Playback.playing());
             if(strip!=null)strip.set(Playback.elapsed(),Playback.duration());
@@ -46,48 +89,48 @@ final class RsMini {
         FrameLayout panel=new FrameLayout(m);
         int actions=width>=240?104:56;
         boolean cover=Artwork.visible()&&width>=250;
-        boolean silk=!player&&"testing".equals(m.page);
-        int start=cover?66:16,ink=player||silk?WHITE:PAPER,mark=silk?SCARLET:player?ACCENT:MARK;
-        panel.setBackground(silk?rounded(0xff251d23,dp(20)):background(t,cover,player));panel.setClipToOutline(true);
+        int start=cover?66:16,ink=player?WHITE:PAPER,mark=player?ACCENT:MARK;
+        panel.setBackground(background(t,cover,player));panel.setClipToOutline(true);
         FrameLayout tap=m.layer(panel,new FrameLayout(m),width-actions,64,0,0,0);
         tap.setClipChildren(true);
         FrameLayout slide=m.layer(tap,new FrameLayout(m),width-actions-4,64,0,0,0);
+        if(controls!=null)controls.slide=slide;
         if(cover){
             CoverView sleeve=m.layer(slide,new CoverView(m),46,46,0,8,8);
+            if(controls!=null)controls.cover=sleeve;
             m.artwork(sleeve,t,144);sleeve.setBackground(rounded(0x10ffffff,dp(13)));sleeve.setClipToOutline(true);
         }
         boolean failed=!Playback.error.isEmpty()&&!Playback.playing();
         boolean saved=Offline.saved(t)||t.local();
         String byline=failed?Playback.error:t.artist;
         int text=Math.max(1,width-actions-4-start);
-        m.layer(slide,m.one(t.title,16,700,ink),text,26,0,start,byline.isEmpty()&&!saved?19:7);
-        if(saved)m.layer(slide,new Art(m,"check",mark,15),15,15,0,start,35);
-        m.layer(slide,m.one(byline,14,500,failed?DANGER:(ink&0xffffff)|0xc2000000),Math.max(1,text-(saved?18:0)),22,0,start+(saved?18:0),32);
+        int name=Math.min(31,m.lineBox(26)),artist=Math.min(27,m.lineBox(22));
+        int bottom=32+(name-26)/2;
+        m.layer(slide,m.one(t.title,16,700,ink),text,name,0,start,
+            byline.isEmpty()&&!saved?(64-name)/2:bottom-name+1);
+        if(saved)m.layer(slide,new Art(m,"check",mark,15),15,15,0,start,bottom+(artist-15)/2);
+        m.layer(slide,m.one(byline,14,500,failed?DANGER:(ink&0xffffff)|0xc2000000),
+            Math.max(1,text-(saved?18:0)),artist,0,start+(saved?18:0),bottom);
         if(!player)m.hit(tap,"player","Открыть плеер. "+t.title+", "+t.artist);
         else{
             tap.setContentDescription("Вернуться к плееру. "+t.title);
             tap.setOnClickListener(v->{if(reveal!=null)reveal.run();else if(m.scroll!=null)m.scroll.smoothScrollTo(0,0);});
         }
+        if(m.changingSong)RsMotion.reveal(slide,dp(8),0);
         new RsStrip(m,tap,slide,t);
         if(actions==104){
-            boolean liked=likes.contains(t.id);
-            Art heart=silk?m.icon(liked?"liked":"like","like",liked?"Убрать из лайков":"Мне нравится",liked?SCARLET:WHITE,23):m.heart(player);
+            Art heart=m.heart(player);
             m.layer(panel,heart,48,48,0,width-104,7);
         }
         String glyph=Playback.playing()?"pause":"play",label=Playback.playing()?"Пауза":"Играть";
-        Art button=m.layer(panel,controls==null?m.icon(glyph,"play",label,silk?WHITE:ON_ACCENT,24):
+        Art button=m.layer(panel,controls==null?m.icon(glyph,"play",label,ON_ACCENT,24):
             m.hit(new Art(m,glyph,ON_ACCENT,24),"play",label),48,48,0,width-56,7);
-        button.setBackground(new InsetDrawable(silk?rounded(0x22ffffff,dp(20)):primaryFill(dp(20)),dp(4)));
-        button.setOnTouchListener((v,e)->{
-            if(RsStrip.effects())v.animate().scaleX(e.getActionMasked()==MotionEvent.ACTION_DOWN?.925f:1)
-                .scaleY(e.getActionMasked()==MotionEvent.ACTION_DOWN?.925f:1).setInterpolator(RsStrip.EASE).setDuration(150).start();
-            return false;
-        });
+        button.setBackground(new InsetDrawable(primaryFill(dp(20)),dp(4)));
         SeekStrip strip=m.layer(panel,new SeekStrip(m),Math.max(1,width-36),2,0,18,61);
         strip.setBackground(rounded((ink&0xffffff)|0x1affffff,dp(1)));strip.tint(mark);
         strip.set(Playback.elapsed(),Playback.duration());
         if(controls==null)m.strip=strip;
-        else{controls.button=button;controls.strip=strip;controls.liked=likes.contains(t.id);}
+        else{controls.button=button;controls.strip=strip;}
         return panel;
     }
 }

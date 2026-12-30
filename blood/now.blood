@@ -5,8 +5,11 @@ namespace bld
 fn queueSource(s:Map<str,str>) -> str {
     if yes(s,"radio") {
         let seed=val(s,"station")
-        let name=if seed.starts_with("artist:") { "Моя волна по исполнителю" }
-            else if seed.starts_with("track:") { "Моя волна по треку" }
+        let title=val(s,"heading")
+        let name=if title!="" { title }
+            else if seed=="user:favorite" || seed=="favorites" { "Любимые" }
+            else if seed.starts_with("artist:") { "Моя волна по исполнителю" }
+            else if seed.starts_with("track:") || musicTrackId(seed) { "Моя волна по треку" }
             else if seed.starts_with("album:") { "Моя волна по альбому" }
             else if seed.starts_with("playlist:") { "Моя волна по плейлисту" }
             else { "Моя волна" }
@@ -28,7 +31,7 @@ fn queueSource(s:Map<str,str>) -> str {
         if kind=="similar" && musicTrackId(id) { return "similar\t$id\t\tПохожие треки" }
     }
     match page {
-        "likes"=>if yes(s,"savedOnly") { "saved\t\t\tСкачанные лайки" } else { "likes\t\t\tМне нравится" },
+        "likes"=>"likes\t\t\tМне нравится",
         "local"=>"local\t\t\tНа устройстве",
         "downloads"=>"downloads\t\t\tСкачанные",
         "collection"=>if val(s,"listMode")=="preview" { "likes\t\t\tМне нравится" } else { "recent\t\t\tНедавние" },
@@ -39,7 +42,8 @@ fn queueSource(s:Map<str,str>) -> str {
 fn sourceDestination(s:Map<str,str>) -> str {
     let source=val(s,"origin")
     if source=="wave" { return "tab\thome" }
-    if source=="likes" || source=="saved" { return "likes\t$source" }
+    if source=="saved" { return "open\tdownloads" }
+    if source=="likes" { return "likes\tlikes" }
     if source=="local" || source=="downloads" || source=="recent" { return "open\t$source" }
     if !yes(s,"signed") || yes(s,"offline") { return "open\tqueue" }
     match source {
@@ -78,52 +82,19 @@ fn signalDetails(s:Map<str,str>) -> str {
     }
     text
 }
-// Width and height are logical pixels after Android insets.
-fn playerLayout(s:Map<str,str>) -> str {
-    let width=n(s,"width")
-    let height=n(s,"height")
-    let split=width>=440 && height*6<=width*5
-    let slim=if split { height<322 } else { height<462 }
-    let narrow=width<555 && split
-    let condensed=height<660 || width<340 || split
-    let cover=if split {
-        let inset=if slim { 68u64 } else { 84u64 }
-        let limit=if height>inset+124 { height-inset } else { 124 }
-        let maxWidth=if narrow { width*39/100 } else { width*45/100 }
-        std.num.min(limit,maxWidth)
-    } else {
-        // Pin both control rows above the gesture inset. The station card
-        // is the only secondary element that may require scrolling.
-        let controls=if slim { 276u64 } else if condensed { 321u64 } else { 368u64 }
-        let limit=if height>controls+116 { height-controls } else { 116 }
-        let maxWidth=if width>218 { width-40 } else { 172 }
-        std.num.min(limit,maxWidth)
+test "compact controls keep the RS layout for previous installations" {
+    for size in ["320\nheight\t496","520\nheight\t296","568\nheight\t320","411\nheight\t875"] {
+        let state="op\tui\npage\tplayer\nwidth\t$size\n"
+        assert dispatch(state).contains("rsPlayer\t")
+        assert dispatch(state)==dispatch("$state\ntheme\tblood\n")
     }
-    let size=std.num.min(cover,530)
-    let layout=if split { "split" } else { "stack" }
-    let compact=if slim { "2" } else if condensed { "1" } else { "0" }
-    let percent=if narrow { "40" } else { "46" }
-    "playerBody\t$layout\t$size\t$compact\t$percent\n"
-}
-test "compact controls use actual application area after system bars" {
-    assert dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t320\nheight\t496").contains("playerBody\tstack\t175\t1")
-    assert dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t520\nheight\t296").contains("playerBody\tsplit\t202\t2\t40")
-    assert dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t568\nheight\t320").contains("playerBody\tsplit\t252\t2")
-    assert dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t411\nheight\t875").contains("playerBody\tstack\t371\t0")
 }
 fn playerControls(s:Map<str,str>) -> str {
     let local=yes(s,"isLocal")
     let dislike=!local && yes(s,"signed") && !yes(s,"offline")
-    let leading=if dislike { "dislike" } else { "shuffle" }
-    let lyrics=if local { "quality" } else { "lyrics" }
-    let last=if dislike { "shuffle" } else { "tempo" }
-    let ui=if val(s,"theme")=="blood" {
-        "transport\t$leading\nextras\trepeat\ttimer\t$lyrics\tequalizer\t$last\n"
-    } else {
-        let hide=if dislike { "dislike" } else { "dislikeOff" }
-        let text=if local || yes(s,"offline") { "lyricsOff" } else { "lyrics" }
-        "transport\t$hide\nextras\trepeat\ttimer\t$text\tsignalInfo\tshuffle\n"
-    }
+    let hide=if dislike { "dislike" } else { "dislikeOff" }
+    let text=if local || yes(s,"offline") { "lyricsOff" } else { "lyrics" }
+    let ui="transport\t$hide\nextras\trepeat\ttimer\t$text\tsignalInfo\tshuffle\n"
     if !local && yes(s,"signed") && !yes(s,"offline") {
         let name=val(s,"title")
         ui.push(item("trackwave","Моя волна по треку",name,"wave"))
@@ -138,15 +109,15 @@ test "remember source and arbitrary queue jumps" {
     assert dispatch("op\torigin\npage\tqueue\nradio\t1\n").starts_with("wave\t")
     assert dispatch("op\tevent\naction\topenSource\norigin\tplaylist\nsigned\t1\n")=="listing\tplaylist"
     assert dispatch("op\tevent\naction\topenSource\norigin\tplaylist\nsigned\t1\noffline\t1\n")=="open\tqueue"
-    assert dispatch("op\tevent\naction\topenSource\norigin\tsaved\n")=="likes\tsaved"
+    assert dispatch("op\tevent\naction\topenSource\norigin\tsaved\n")=="open\tdownloads"
     assert dispatch("op\tevent\naction\topenSource\norigin\tunknown\n")=="open\tqueue"
 }
 test "player controls and signal reflect real medium" {
     let local=dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t360\nheight\t760\nisLocal\t1\n")
-    assert local.contains("playerBody\tstack\t320\t0")
-    assert !local.contains("trackwave") && !local.contains("dislike")
+    assert local.contains("rsPlayer\t0\t360")
+    assert !local.contains("trackwave") && local.contains("transport\tdislikeOff")
     let remote=dispatch("op\tui\npage\tplayer\ntheme\tblood\nwidth\t760\nheight\t360\nsigned\t1\n")
-    assert remote.contains("playerBody\tsplit\t276\t1")
+    assert remote.contains("rsPlayer\t")
     assert remote.contains("transport\tdislike") && remote.contains("trackwave")
     assert dispatch("op\tsignal\nchannels\t2\nmedium\toffline\nformat\tFLAC · 44,1 кГц\n")=="FLAC · 44,1 кГц\nСтерео\nИз загрузок"
     assert dispatch("op\tsignal\nmedium\tmissing\n")=="Формат пока неизвестен"
@@ -162,7 +133,7 @@ fn listingMatches(s:Map<str,str>) -> bool {
         if val(s,"originId")!=val(s,"id") { return false }
         return val(s,"originOwner")==val(s,"owner")
     }
-    if page=="likes" && yes(s,"savedOnly") { return origin=="saved" }
+    if page=="downloads" && origin=="saved" { return true }
     page==origin
 }
 fn listingControl(s:Map<str,str>) -> str {
@@ -186,6 +157,8 @@ test "artist play uses its station, never pauses a different source" {
     assert dispatch("$source\norigin\tartist\noriginId\t12\ncontainsCurrent\t1").contains("artistWave")
     assert dispatch("$source\norigin\twave\nwave\t1\nstation\tartist:12")=="pause\tplay\tПауза"
     assert dispatch("$source\norigin\twave\nwave\t1\nstation\tartist:17").contains("artistWave")
+    assert dispatch("op\torigin\nradio\t1\nstation\tactivity:run\nheading\tБегаю и не устаю")=="wave\t\t\tБегаю и не устаю"
+    assert dispatch("op\torigin\nradio\t1\nstation\t12345").ends_with("Моя волна по треку")
     assert dispatch("op\torigin\nradio\t1\nstation\tartist:12").ends_with("Моя волна по исполнителю")
     assert dispatch("op\torigin\nradio\t1\nstation\ttrack:12").ends_with("Моя волна по треку")
 }
@@ -196,7 +169,7 @@ test "play on the same list controls the current queue only" {
     assert dispatch("$a\nplaying\t1\n")=="pause\tplay\tПауза"
     assert dispatch("$a\noriginId\t22\n").starts_with("play\tall")
     assert dispatch("$a\nfiltered\t1\n").starts_with("play\tall")
-    assert dispatch("op\tlistControl\npage\tlikes\nsavedOnly\t1\norigin\tlikes\ncontainsCurrent\t1\n").starts_with("play\tall")
+    assert dispatch("op\tlistControl\npage\tdownloads\norigin\tlikes\ncontainsCurrent\t1\n").starts_with("play\tall")
 }
 
 test "regular Android player mirrors the five stable controls" {
@@ -204,5 +177,5 @@ test "regular Android player mirrors the five stable controls" {
     let player=dispatch("${a}signed\t1\n")
     assert player.contains("transport\tdislike\nextras\trepeat\ttimer\tlyrics\tsignalInfo\tshuffle\n")
     assert dispatch("${a}isLocal\t1\n").contains("transport\tdislikeOff\nextras\trepeat\ttimer\tlyricsOff\tsignalInfo\tshuffle\n")
-    assert dispatch("${a}theme\tblood\nisLocal\t1\n").contains("extras\trepeat\ttimer\tquality\tequalizer\ttempo\n")
+    assert dispatch("${a}theme\tblood\nisLocal\t1\n").contains("extras\trepeat\ttimer\tlyricsOff\tsignalInfo\tshuffle\n")
 }

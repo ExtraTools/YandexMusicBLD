@@ -13,7 +13,7 @@ import static app.local.yandexmusicbld.Core.*;
 // media metadata, bodies, headers, paths, exception text and free-form logs.
 // The single queue orders writes, export, the preview and an explicit clear.
 final class Journal {
-    private static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private static final ExecutorService worker=Workers.pool("log",1);
     private static final AtomicInteger pending=new AtomicInteger(),lost=new AtomicInteger();
     private static final long started=SystemClock.elapsedRealtime();
     private static final int CAP=1024;

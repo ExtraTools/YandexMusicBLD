@@ -9,8 +9,8 @@ import static app.local.yandexmusicbld.Core.*;
 // Only the index decides visibility. Playback rechecks individual files so the
 // OS reclaiming cache space cannot leave the player using a stale path.
 final class Offline {
-    private static final ExecutorService io=Executors.newSingleThreadExecutor();
-    private static final AtomicInteger generation=new AtomicInteger();
+    private static final ExecutorService io=Workers.pool("size",1);
+    private static final AtomicInteger generation=new AtomicInteger(),streamGeneration=new AtomicInteger();
     private static final class Snapshot {
         String owner="";
         long audio,stream,art;
@@ -35,6 +35,7 @@ final class Offline {
         void scan(File folder,boolean permanent){
             File[] files=folder.listFiles();
             if(files==null)return;
+            long now=System.currentTimeMillis();
             for(File f:files){
                 String name=f.getName();
                 if(!name.endsWith(permanent?".data":".audio"))continue;
@@ -42,14 +43,16 @@ final class Offline {
                 if(end<=0)continue;
                 String id=permanent?TrackKey.completed(name):name.substring(0,end);
                 long bytes=f.length();
-                if(!Store.trackKey(id)||bytes<=0||!permanent&&!CacheFiles.fresh(f,System.currentTimeMillis()))continue;
+                if(!Store.trackKey(id)||bytes<=0||!permanent&&!CacheFiles.fresh(f,now))continue;
                 if(permanent)put(id,bytes);
                 else{cached.add(id);stream+=bytes;}
             }
         }
-        boolean same(Snapshot other){
-            return owner.equals(other.owner)&&audio==other.audio&&stream==other.stream&&art==other.art&&
-                saved.equals(other.saved)&&cached.equals(other.cached)&&exports.equals(other.exports);
+        boolean sameLibrary(Snapshot other){
+            return owner.equals(other.owner)&&audio==other.audio&&saved.equals(other.saved)&&exports.equals(other.exports);
+        }
+        boolean sameStreams(Snapshot other){
+            return stream==other.stream&&cached.equals(other.cached);
         }
     }
     private static volatile Snapshot latest=new Snapshot();
@@ -66,28 +69,60 @@ final class Offline {
         latest.put(id,bytes);
         update();
     }
+    // No directory walk over permanent downloads, exported MediaStore rows
+    // or the artwork cache just because another stream finished. Full scans
+    // and stream-only scans run on a serial queue and publish in that order.
+    static void streamChanged(){
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()){
+            Net.ui.post(Offline::streamChanged);return;
+        }
+        String user=Net.uid();
+        if(!latest.owner.equals(user)){refresh();return;}
+        int ticket=streamGeneration.incrementAndGet();
+        io.execute(()->{
+            if(ticket!=streamGeneration.get())return;
+            Snapshot next=new Snapshot();
+            if(!user.isEmpty())next.scan(StreamCache.folder(user),false);
+            Net.ui.post(()->{
+                if(ticket!=streamGeneration.get()||!user.equals(Net.uid())||!user.equals(latest.owner))return;
+                if(latest.sameStreams(next))return;
+                latest.cached.clear();latest.cached.addAll(next.cached);latest.stream=next.stream;
+                updateSizes();
+            });
+        });
+    }
+    private static long lastScan=-1;
+    static void foreground(){
+        // One resume may follow another within the same permission flow.
+        // Changes to downloads, account and storage always call refresh()
+        // directly, independent of this short window.
+        if(lastScan>=0&&android.os.SystemClock.elapsedRealtime()-lastScan<2000&&latest.owner.equals(Net.uid()))return;
+        refresh();
+    }
     static void refresh(){
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()){
             Net.ui.post(Offline::refresh);return;
         }
+        lastScan=android.os.SystemClock.elapsedRealtime();
         String user=Net.uid();int ticket=generation.incrementAndGet();
-        File download=Transfers.folder(),cache=StreamCache.folder(),covers=Artwork.folder();
+        streamGeneration.incrementAndGet();
         additions.clear();if(!latest.owner.equals(user)){latest=new Snapshot();latest.owner=user;}
         io.execute(()->{
             if(ticket!=generation.get())return;
             Snapshot next=new Snapshot();next.owner=user;
             if(!user.isEmpty()){
-                next.scan(download,true);next.exports();
-                next.scan(cache,false);
+                next.scan(Transfers.folder(user),true);next.exports();
+                next.scan(StreamCache.folder(user),false);
             }
-            next.art=Artwork.size(covers);
+            next.art=Artwork.size(Artwork.folder());
             Net.ui.post(()->{
                 if(ticket!=generation.get()||!user.equals(Net.uid()))return;
                 for(Map.Entry<String,Long> delta:additions.entrySet()){
                     next.put(delta.getKey(),delta.getValue());
                 }
                 additions.clear();
-                if(!latest.same(next)){latest=next;update();}
+                if(!latest.sameLibrary(next)){latest=next;update();}
+                else if(!latest.sameStreams(next)||latest.art!=next.art){latest=next;updateSizes();}
             });
         });
     }

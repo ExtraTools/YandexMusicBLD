@@ -77,7 +77,7 @@ final class RsFonts {
         return manager!=null&&manager.getActiveNetwork()!=null&&!manager.isActiveNetworkMetered();
     }
     static void prepare(){
-        if(complete||RsResources.hasFonts()||Art.blood||SystemClock.elapsedRealtime()<retry||
+        if(complete||RsResources.hasFonts()||SystemClock.elapsedRealtime()<retry||
             app.checkSelfPermission("android.permission.INTERNET")!=PackageManager.PERMISSION_GRANTED||
             !running.compareAndSet(false,true))return;
         int epoch=Net.epoch;

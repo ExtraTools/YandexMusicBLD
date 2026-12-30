@@ -1,0 +1,82 @@
+package app.local.yandexmusicbld;
+
+import android.app.*;
+import android.content.pm.ApplicationInfo;
+import android.os.*;
+import java.io.*;
+import java.util.Arrays;
+import java.util.concurrent.atomic.*;
+import java.util.function.*;
+import static app.local.yandexmusicbld.Core.*;
+
+/** Exercise Activity pause/resume independently of the foreground player.
+ * The power keys are restricted to an unsecured, test-only emulator. */
+final class ScreenOffChecks {
+    private final Instrumentation test;
+    private final Main host;
+    private final Consumer<String> result;
+    private UiAutomation shell;
+    ScreenOffChecks(Instrumentation runner, Main activity, Consumer<String> record){
+        test=runner;host=activity;result=record;
+    }
+    private static void require(boolean value,String what){if(!value)throw new AssertionError(what);}
+    private void command(String cmd)throws IOException{
+        try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(shell.executeShellCommand(cmd))){
+            while(in.read()!=-1){}
+        }
+    }
+    private void until(String label,BooleanSupplier condition){
+        long deadline=SystemClock.elapsedRealtime()+60000;
+        AtomicBoolean ok=new AtomicBoolean();
+        do {
+            test.runOnMainSync(()->ok.set(condition.getAsBoolean()));
+            if(ok.get())return;
+            SystemClock.sleep(150);
+        }while(SystemClock.elapsedRealtime()<deadline);
+        throw new AssertionError("Timeout "+label);
+    }
+    private int position(){
+        AtomicInteger p=new AtomicInteger(-1);
+        test.runOnMainSync(()->{
+            if(Playback.playing()&&!Playback.waiting()&&Playback.error.isEmpty())p.set(Playback.elapsed());
+        });
+        return p.get();
+    }
+    void run()throws Exception{
+        PowerManager power=host.getSystemService(PowerManager.class);
+        require(("ranchu".equals(Build.HARDWARE)||"goldfish".equals(Build.HARDWARE))&&
+            (host.getApplicationInfo().flags&ApplicationInfo.FLAG_TEST_ONLY)!=0&&
+            host.checkSelfPermission("android.permission.INTERNET")!=0&&Fixtures.user.equals(Net.uid())&&
+            !host.getSystemService(KeyguardManager.class).isDeviceSecure()&&power.isInteractive(),
+            "Use an isolated, awake AVD without a screen lock");
+        shell=test.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+        String uri="content://app.local.yandexmusicbld.qa/flac";
+        Track song=new Track(uri,"Тест сна","FLAC",uri,"","FLAC",45000);
+        test.runOnMainSync(()->{
+            put("preload","0");put("autonext","1");put("repeat","off");put("shuffle","0");
+            put("motion","1");put("eco","0");put("transitions","1");
+            host.switchTab("home");
+            Core.select(Arrays.asList(song),0,false);
+        });
+        until("playing",()->Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+        Playback service=Playback.self;
+        try{
+            command("input keyevent KEYCODE_SLEEP");
+            until("screen off",()->!power.isInteractive()&&!host.active);
+            int begin=position();
+            long start=SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
+            SystemClock.sleep(15000);
+            long spent=android.os.Process.getElapsedCpuTime()-cpu,wall=SystemClock.elapsedRealtime()-start;
+            int end=position();
+            result.accept("sleep-window-ms="+wall+" progress-ms="+(end-begin)+" cpu-ms="+spent);
+            require(!power.isInteractive()&&begin>=0&&end-begin>5000,"no continuous background progress");
+        }finally{
+            command("input keyevent KEYCODE_WAKEUP");
+            command("wm dismiss-keyguard");
+        }
+        until("screen restored",()->power.isInteractive()&&host.active&&host.root.isShown());
+        require(Playback.self==service&&current()==song&&position()>0,"lost track on resume");
+        test.runOnMainSync(()->Playback.self.pause());
+        result.accept("background-resume");
+    }
+}

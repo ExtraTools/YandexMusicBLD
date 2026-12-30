@@ -9,15 +9,21 @@ import static app.local.yandexmusicbld.Core.*;
 // Source binding and closing may block on a document provider or a socket.
 // A player only joins the main-thread state machine after binding succeeded.
 final class Deck {
-    private static final ExecutorService opening=Executors.newFixedThreadPool(2);
-    private static final ExecutorService closing=Executors.newSingleThreadExecutor();
+    private static final ExecutorService opening=Workers.pool("open",2);
+    private static final ExecutorService closing=Workers.pool("close",1);
     final Track track;
     final int epoch=Net.epoch;
     final String quality=get("quality");
     final Playback service;
     private volatile boolean closed;
+    boolean opening(){return !closed&&!ready;}
+    private final MediaRequest openingRequest=new MediaRequest();
+    private FirstWave.Link link;
     MediaPlayer media;
     StreamCache cache;
+    // The extractor can synchronously ask for bytes in setDataSource,
+    // before bind() has published the player to the main looper.
+    private volatile StreamCache openingStream;
     boolean ready,local,buffering;
     int startAt,lastPosition,knownDuration;
     boolean retried;
@@ -25,13 +31,16 @@ final class Deck {
     String label="",url="",medium="";
     int channels,bits;
     private AudioHeader metadata;
+    private long sizeBytes;
     boolean measured;
     private long openedAt,bufferAt;
+    private long queuedMs,sourceMs,bindMs,publishMs,prepareAt;
     private VolumeShaper fade;
     private ToneControls tones;
 
     Deck(Playback service,Track track,int from){
         this.service=service;this.track=track;this.startAt=lastPosition=Math.max(0,from);
+        link=FirstWave.take(track,quality);
     }
     void open(String retry){
         openedAt=Journal.now();
@@ -39,6 +48,8 @@ final class Deck {
             MediaPlayer p=null;StreamCache data=null;
             try{
                 if(closed)return;
+                long begin=Journal.now();
+                queuedMs=Math.max(0,begin-openedAt);
                 String source=retry,fmt=track.format;
                 boolean saved=false;
                 if(source==null){
@@ -58,32 +69,49 @@ final class Deck {
                             source=Uri.fromFile(file).toString();fmt=StreamCache.label(file);saved=true;break;
                         case "stream":
                             if(closed||epoch!=Net.epoch||on("offline"))throw new InterruptedIOException();
-                            Net.Stream src=FirstWave.source(track,quality);source=src.url;fmt=src.label;
+                            long began=Journal.now();
+                            Net.Stream src=link==null?Net.source(track,quality):link.get();
+                            Journal.event("stream_resolved_ms",Journal.elapsed(began));
+                            source=src.url;fmt=src.label;
                             if(closed||epoch!=Net.epoch||on("offline"))throw new InterruptedIOException();
                             url=source;label=fmt;
-                            data=StreamCache.open(track,src,quality);
+                            long openingCache=Journal.now();
+                            data=StreamCache.playback(track,src,quality);
+                            openingStream=data;
+                            if(data!=null)Journal.event("stream_open_ms",Journal.elapsed(openingCache));
                             break;
                         case "login":throw new Net.Status(401);
                         default:reject("Трек не скачан. Проверь офлайн-режим");return;
                     }
-                }else fmt=label;
+                }else{fmt=label;medium="stream";}
                 if(closed||!track.local()&&(epoch!=Net.epoch||!saved&&on("offline")))throw new InterruptedIOException();
+                sourceMs=Journal.elapsed(begin);
+                long bindStart=Journal.now();
                 p=new MediaPlayer();p.setAudioAttributes(service.attrs());
                 p.setWakeMode(app,android.os.PowerManager.PARTIAL_WAKE_LOCK);
                 if(source.startsWith("content:")){
                     try(android.content.res.AssetFileDescriptor fd=app.getContentResolver().openAssetFileDescriptor(Uri.parse(source),"r")){
                         if(fd==null)throw new IOException();
-                        p.setDataSource(fd);
+                        sizeBytes=fd.getLength();p.setDataSource(fd);
                     }
                 }else if(source.startsWith("file:")){
                     String path=Uri.parse(source).getPath();
+                    sizeBytes=new File(path).length();
                     try{metadata=AudioHeader.inspect(new File(path));}catch(IOException ignored){}
                     p.setDataSource(path);
                 }
-                else if(data!=null)p.setDataSource(data);
+                else if(data!=null){sizeBytes=data.getSize();p.setDataSource(data);}
                 else p.setDataSource(Net.url(source).toString());
                 MediaPlayer handle=p;StreamCache stream=data;String result=fmt,path=source;boolean fileSource=saved;
-                Net.ui.post(()->bind(handle,stream,result,path,fileSource));
+                bindMs=Journal.elapsed(bindStart);
+                if(closed||!track.local()&&(epoch!=Net.epoch||!saved&&on("offline")))throw new InterruptedIOException();
+                // Decoding may begin while the notification, queue and
+                // cover are being published. Playback still starts on the
+                // main looper only after focus and selection are verified.
+                PendingEvents events=new PendingEvents();
+                prepare(handle,events);
+                publishMs=Journal.now();
+                Net.ui.post(()->bind(handle,stream,result,path,fileSource,events));
                 p=null;data=null;
             }catch(Exception e){
                 if(!closed)Journal.error("audio_open_error",medium,data!=null&&data.refusal()!=null?data.refusal():e,openedAt);
@@ -98,51 +126,115 @@ final class Deck {
             }
         };
         if(track.local())opening.execute(openSource);
-        else opening.execute(()->Net.run(epoch,openSource));
+        else opening.execute(()->Net.run(epoch,()->openingRequest.run(openSource)));
     }
     private void reject(String why){Net.ui.post(()->{if(!closed)service.deckError(this,why);});}
-    private void bind(MediaPlayer handle,StreamCache stream,String result,String source,boolean cached){
-        if(closed){dispose(handle,stream);return;}
-        media=handle;appliedSpeed=100;cache=stream;label=result;url=source;local=cached;
-        if(!track.local()&&(epoch!=Net.epoch||!cached&&on("offline"))){service.deckError(this,"Подключение изменилось");return;}
-        try{
-            media.setOnPreparedListener(p->{
+    // Deck creation runs on our non-looper executor. MediaPlayer delivers
+    // callbacks on Android's main looper. A very fast local source can
+    // report Prepared before the worker hands over ownership. Queue only
+    // those early callbacks, in order, and ignore them after a skip.
+    private void prepare(MediaPlayer handle,PendingEvents events) throws IOException {
+        handle.setOnPreparedListener(p->events.deliver(()->prepared(p)));
+        handle.setOnCompletionListener(p->events.deliver(()->{
+            if(!closed&&p==media)service.complete(this);
+        }));
+        handle.setOnErrorListener((p,what,extra)->{
+            events.deliver(()->{
                 if(closed||p!=media)return;
-                ready=true;identify();
-                try{knownDuration=p.getDuration();}catch(IllegalStateException ignored){}
-                Journal.operation("audio_ready",medium,knownDuration,Journal.span(openedAt)
-                    .n("hz",metadata==null?0:metadata.hz).n("channels",channels).n("bits",bits)
-                    .n("measured",measured?1:0).n("cache",cache!=null?1:0));
-                service.prepared(this);
+                ready=false;
+                Journal.event("media_error",extra,Journal.span(openedAt).n("what",what).n("position",lastPosition));
+                service.decoderError(this,what,extra);
             });
-            media.setOnCompletionListener(p->{if(!closed&&p==media)service.complete(this);});
-            media.setOnErrorListener((p,what,extra)->{
-                if(!closed&&p==media){
-                    ready=false;
-                    Journal.event("media_error",extra,Journal.span(openedAt).n("what",what).n("position",lastPosition));service.decoderError(this,what,extra);
-                }
-                return true;
-            });
-            media.setOnInfoListener((p,what,extra)->{
-                if(closed||p!=media)return false;
-                if(what==MediaPlayer.MEDIA_INFO_BUFFERING_START||what==MediaPlayer.MEDIA_INFO_BUFFERING_END){
+            return true;
+        });
+        handle.setOnInfoListener((p,what,extra)->{
+            if(what==MediaPlayer.MEDIA_INFO_BUFFERING_START||what==MediaPlayer.MEDIA_INFO_BUFFERING_END){
+                events.deliver(()->{
+                    if(closed||p!=media)return;
                     buffering=what==MediaPlayer.MEDIA_INFO_BUFFERING_START;
                     if(buffering){bufferAt=Journal.now();Journal.event("buffer_start",lastPosition);}
                     else if(bufferAt>0){Journal.event("buffer_end",lastPosition,Journal.span(bufferAt));bufferAt=0;}
                     service.buffered(this);
-                }
-                return false;
-            });
-            media.setOnSeekCompleteListener(p->{if(!closed&&p==media)service.seekDone(this);});
-            media.prepareAsync();
-        }catch(Exception e){Journal.error("audio_prepare_error",medium,e,openedAt);service.deckError(this,"Не удалось открыть аудио");}
+                });
+            }
+            return false;
+        });
+        handle.setOnSeekCompleteListener(p->events.deliver(()->{
+            if(!closed&&p==media)service.seekDone(this);
+        }));
+        prepareAt=Journal.now();
+        handle.prepareAsync();
+    }
+    private void bind(MediaPlayer handle,StreamCache stream,String result,String source,boolean cached,PendingEvents events){
+        Artwork.audioOpened(this);
+        if(closed){events.discard();dispose(handle,stream);return;}
+        if(link!=null){link.cancel();link=null;}
+        publishMs=Journal.elapsed(publishMs);
+        media=handle;appliedSpeed=100;cache=stream;openingStream=null;label=result;url=source;local=cached;
+        if(!track.local()&&(epoch!=Net.epoch||!cached&&on("offline"))){
+            events.discard();service.deckError(this,"Подключение изменилось");return;
+        }
+        events.attach();
+    }
+    private void prepared(MediaPlayer p){
+        if(closed||p!=media)return;
+        ready=true;
+        long prepareMs=Journal.elapsed(prepareAt);
+        try{knownDuration=p.getDuration();}catch(IllegalStateException ignored){}
+        identify();
+        averageBitrate();
+        Journal.operation("audio_ready",medium,knownDuration,Journal.span(openedAt)
+            .n("queue_ms",queuedMs).n("source_ms",sourceMs).n("bind_ms",bindMs)
+            .n("dispatch_ms",publishMs).n("prepare_ms",prepareMs)
+            .n("hz",metadata==null?0:metadata.hz).n("channels",channels).n("bits",bits)
+            .n("measured",measured?1:0).n("cache",cache!=null&&cache.persistent()?1:0)
+            .n("memory_stream",cache!=null&&!cache.persistent()?1:0));
+        service.prepared(this);
+    }
+    private void averageBitrate(){
+        // File size includes container overhead. Label it as an estimate.
+        int duration=length();
+        if(sizeBytes>0&&duration>0&&!label.isEmpty()&&!label.contains("кбит/с")){
+            long average=Math.round(8.0*sizeBytes/duration);
+            if(average>0&&average<=50000)label+=" · ≈ "+average+" кбит/с";
+        }
+    }
+    private void applyHeader(AudioHeader header){
+        metadata=header;
+        label=header.describe(label);
+        if(header.channels>0)channels=header.channels;
+        if(header.bits>0)bits=header.bits;
+        measured|=!header.codec.isEmpty()&&label.startsWith(header.codec);
+    }
+    private MediaRequest signalRequest;
+    void completeSignal(){
+        if(signalRequest!=null||closed||!ready||local||!"stream".equals(medium)||!url.startsWith("https://"))return;
+        if(label.contains("кГц")&&channels>0&&(!label.startsWith("FLAC")||bits>0))return;
+        if(on("offline")||epoch!=Net.epoch)return;
+        // The player has already started. Do not query speculative next tracks.
+        signalRequest=new MediaRequest();
+        final String link=url;
+        Net.async(epoch,signalRequest,()->{
+            try{
+                SignalProbe probe=new SignalProbe(link,()->!closed&&Net.epoch==epoch);
+                AudioHeader data=probe.read();
+                Net.ui.post(()->{
+                    if(closed||!ready||epoch!=Net.epoch||on("offline")||!service.ownsSignal(this))return;
+                    if(data.hz>0||data.bits>0||data.channels>0)applyHeader(data);
+                    if(sizeBytes<=0)sizeBytes=probe.size;
+                    averageBitrate();
+                    Journal.operation("audio_header",medium,data.hz,new TraceLine().n("bits",bits).n("channels",channels));
+                    service.signalChanged(this);
+                });
+            }catch(Exception unavailable){
+                // Optional detail. Failure must not pause or replace the stream.
+                if(!closed&&Net.epoch==epoch)Journal.event("audio_header_miss",0);
+            }
+        });
     }
     private void identify(){
         if(cache!=null)metadata=cache.audio();
-        if(metadata!=null){
-            label=metadata.describe(label);channels=metadata.channels;bits=metadata.bits;
-            measured=!metadata.codec.isEmpty()&&label.startsWith(metadata.codec);
-        }
+        if(metadata!=null)applyHeader(metadata);
         try{
             for(MediaPlayer.TrackInfo info:media.getTrackInfo()){
                 if(info.getTrackType()!=MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO)continue;
@@ -161,6 +253,10 @@ final class Deck {
                     int hz=media.getInteger(MediaFormat.KEY_SAMPLE_RATE);
                     if(hz>0)label+=(label.isEmpty()?"":" · ")+(hz%1000==0?String.valueOf(hz/1000):String.valueOf(hz/1000f).replace('.',','))+" кГц";
                 }
+                if(!label.isEmpty()&&!label.contains("кбит/с")&&media.containsKey(MediaFormat.KEY_BIT_RATE)){
+                    int rate=media.getInteger(MediaFormat.KEY_BIT_RATE);
+                    if(rate>=1000&&rate<=50000000)label+=" · "+Math.round(rate/1000f)+" кбит/с";
+                }
                 break;
             }
         }catch(Exception ignored){}
@@ -176,8 +272,19 @@ final class Deck {
     int length(){
         return knownDuration>0?knownDuration:track.ms;
     }
+    private long positionAt=-1;
+    void resetClock(){positionAt=-1;}
     int position(){
-        if(ready)try{int ms=media.getCurrentPosition();if(ms>=0)lastPosition=ms;}catch(Exception ignored){}
+        if(!ready)return lastPosition;
+        // Transport, notification, journal and session routinely ask in
+        // the same frame. Share one sample, never across a seek/pause.
+        long now=android.os.SystemClock.uptimeMillis();
+        if(positionAt<0||now-positionAt>=24){
+            try{
+                int ms=media.getCurrentPosition();
+                if(ms>=0){lastPosition=ms;positionAt=now;}
+            }catch(IllegalStateException ignored){}
+        }
         return lastPosition;
     }
     void volume(float gain){
@@ -212,6 +319,12 @@ final class Deck {
     void close(){
         if(closed)return;
         closed=true;
+        Artwork.audioOpened(this);
+        openingRequest.cancel();
+        StreamCache pending=openingStream;
+        if(pending!=null)pending.close();
+        if(signalRequest!=null)signalRequest.cancel();
+        if(link!=null)link.cancel();
         if(ready)try{media.setVolume(0,0);if(media.isPlaying())media.pause();}catch(Exception ignored){}
         unshape();releaseEffects();ready=false;
         dispose(media,cache);media=null;cache=null;

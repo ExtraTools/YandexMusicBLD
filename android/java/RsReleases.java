@@ -21,12 +21,12 @@ final class RsReleases {
     private final FrameLayout canvas;
     private final int page,gutter;
     private final boolean animate;
-    private static final String FIRST="Моя волна, поиск, коллекция и лайки. • Скачанные треки можно слушать без сети. • В оформлении появилась тема Blood.";
+    private static final String FIRST="Моя волна, поиск, коллекция и лайки. • Скачанные треки можно слушать без сети. • В профиле можно сменить баннер и настроить приложение.";
     RsReleases(Main host,FrameLayout layer){
         m=host;canvas=layer;
         page=Math.min(600,m.contentWidth());
         gutter=(m.contentWidth()-page)/2+16;
-        animate=on("motion")&&(!on("eco")||on("saveMotion"))&&ValueAnimator.areAnimatorsEnabled();
+        animate=RsStrip.effects();
     }
     void header(){
         m.inset(m.header,4,0);
@@ -123,7 +123,10 @@ final class RsReleases {
     private TextView heading;
     void revealHistory(){
         android.widget.ScrollView view=m.scroll;
-        view.post(()->{if(heading!=null&&m.releases==this&&m.scroll==view)view.scrollTo(0,Math.max(0,heading.getTop()-dp(8)));});
+        view.post(()->{if(heading!=null&&m.releases==this&&m.scroll==view){
+                int y=Math.max(0,heading.getTop()-dp(8));
+                if(animate)view.smoothScrollTo(0,y);else view.scrollTo(0,y);
+            }});
     }
     void title(){
         if(on("announcements")&&m.news.available())RsNews.row(m,gutter);
@@ -236,7 +239,9 @@ final class RsReleases {
         void toggle(View row,View notes,View arrow,boolean animate){
             if(progress!=null)progress.cancel();
             boolean open=!row.isSelected();row.setSelected(open);
-            arrow.animate().cancel();arrow.animate().rotation(open?0:180).setDuration(animate?180:0).start();
+            arrow.animate().cancel();
+            if(animate)arrow.animate().rotation(open?0:180).setDuration(190).setInterpolator(RsMotion.MOVE).start();
+            else arrow.setRotation(open?0:180);
             ViewGroup.LayoutParams lp=notes.getLayoutParams();
             int start=notes.getVisibility()==GONE?0:notes.getHeight();
             if(animate&&getWidth()>0){

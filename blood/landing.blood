@@ -368,8 +368,8 @@ test "concerts and album shelves match mobile RS with and without a rail" {
 fn explore(s:Map<str,str>) -> str {
     let page=val(s,"page")
     let title=match page {
-        "overview"=>if appearance(s)=="blood" { "Обзор" } else { "Что послушать" },
-        "concerts"=>if appearance(s)=="blood" { "Концерты" } else { "Концерты рядом" },
+        "overview"=>"Что послушать",
+        "concerts"=>"Концерты рядом",
         _=>val(s,"landingTitle"),
     }
     let ui=head(title,"back","search")

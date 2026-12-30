@@ -36,7 +36,7 @@ final class ScreenMemory {
     }
     static void save(Main h,Bundle out){
         h.remember();h.downloads.save(out);out.putBoolean("issuesOnly",h.issuesOnly);out.putInt("activeBand",h.activeBand);
-        out.putString("page",h.page);out.putString("tab",h.tab);out.putBoolean("savedOnly",h.savedOnly);
+        out.putString("page",h.page);out.putString("tab",h.tab);
         out.putBundle("positions",subset(h.positions));out.putBundle("offsets",subset(h.offsets));
         ArrayList<String> stack=new ArrayList<>();
         for(String page:h.stack){if(stack.size()>=48)break;stack.add(page);}
@@ -47,7 +47,7 @@ final class ScreenMemory {
     }
     static void restore(Main h,Bundle state,Object retained){
         h.downloads.restore(state);h.issuesOnly=state.getBoolean("issuesOnly");h.activeBand=Math.max(0,Math.min(9,state.getInt("activeBand",4)));
-        h.page=state.getString("page","home");h.tab=state.getString("tab","home");h.savedOnly=state.getBoolean("savedOnly");
+        h.page=state.getString("page","home");h.tab=state.getString("tab","home");
         restoreInts(state.getBundle("positions"),h.positions);restoreInts(state.getBundle("offsets"),h.offsets);
         ArrayList<String> previous=state.getStringArrayList("back");
         if(previous!=null)h.stack.addAll(previous);

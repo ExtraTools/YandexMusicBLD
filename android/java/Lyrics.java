@@ -65,7 +65,7 @@ final class Lyrics extends Dialog {
         if(Playback.playing())h.postDelayed(progress,on("eco")?980:430);
     }
     private void bindTransport(){
-        if(controls.button==null||controls.liked!=likes.contains(track.id)){
+        if(controls.button==null){
             foot.removeAllViews();
             host.add(foot,RsMini.build(host,span,true,this::dismiss,controls),span,64);
         }
@@ -84,9 +84,9 @@ final class Lyrics extends Dialog {
         }
         int from=v.getCurrentTextColor();
         if(from==to)return;
-        if(!fade||!v.isAttachedToWindow()){v.setTextColor(to);return;}
+        if(!fade||!v.isAttachedToWindow()||!RsStrip.effects()){v.setTextColor(to);return;}
         android.animation.ValueAnimator a=android.animation.ValueAnimator.ofArgb(from,to);
-        a.setDuration(280);
+        a.setDuration(250);a.setInterpolator(RsStrip.EASE);
         a.addUpdateListener(value->{
             if(v.getTag()==a&&v.isAttachedToWindow())v.setTextColor((Integer)value.getAnimatedValue());
             else value.cancel();
@@ -125,7 +125,7 @@ final class Lyrics extends Dialog {
         }
     };
     Lyrics(Main activity,Track t,Sheet data){
-        super(activity,light&&(blood||current()!=t)?android.R.style.Theme_Material_Light_NoActionBar:android.R.style.Theme_Material_NoActionBar);host=activity;track=t;sheet=data;immersive=!blood&&current()==t;
+        super(activity,light&&current()!=t?android.R.style.Theme_Material_Light_NoActionBar:android.R.style.Theme_Material_NoActionBar);host=activity;track=t;sheet=data;immersive=current()==t;
     }
     private boolean currentTrack(){return current()!=null&&current().id.equals(track.id);}
     void positionChanged(){
@@ -136,7 +136,7 @@ final class Lyrics extends Dialog {
         if(selected<0||scrolling)return;
         int row=selected+content.getHeaderViewsCount();
         int offset=immersive?topOffset():Math.max(dp(40),content.getHeight()/3);
-        if(immersive?RsStrip.effects():on("motion")&&!on("eco"))content.smoothScrollToPositionFromTop(row,offset,350);
+        if(immersive?RsStrip.effects():on("motion")&&RsStrip.animationsAllowed())content.smoothScrollToPositionFromTop(row,offset,350);
         else content.setSelectionFromTop(row,offset);
     }
     private int topOffset(){
@@ -174,8 +174,10 @@ final class Lyrics extends Dialog {
             }
             boolean manual=manualUntil>SystemClock.uptimeMillis()||scrolling;
             if(caption!=null){
-                caption.setText(!usable?"Сейчас играет другой трек":manual?"К текущей строке":"Нажми на строку для перехода");
-                caption.setTextColor(manual&&usable?MARK:DIM);
+                String instruction=!usable?"Сейчас играет другой трек":manual?"К текущей строке":"Нажми на строку для перехода";
+                int tint=manual&&usable?MARK:DIM;
+                if(!instruction.contentEquals(caption.getText()))caption.setText(instruction);
+                if(caption.getCurrentTextColor()!=tint)caption.setTextColor(tint);
             }
             if((changed||returnToLine)&&!manual&&usable){returnToLine=false;follow();}
             int upcoming=row+1<sheet.lines.size()?sheet.lines.get(row+1).ms:0;
@@ -213,7 +215,10 @@ final class Lyrics extends Dialog {
         control=transport(bar,Playback.playing()?"pause":"play");
         }
         content=host.add(root,new Gestures.Songs(host),-1,0,1);content.setDivider(null);
-        content.setVerticalFadingEdgeEnabled(!immersive);content.setFadingEdgeLength(dp(32));
+        // Native edge masking keeps the sloping cover colours visible
+        // through a partially scrolled lyric instead of cutting the glyphs.
+        content.setVerticalFadingEdgeEnabled(true);
+        content.setFadingEdgeLength(dp(immersive?26:32));
         content.setVerticalScrollBarEnabled(false);
         if(immersive){
             // Put the lead-in and tail in the scrolling content. Padding causes

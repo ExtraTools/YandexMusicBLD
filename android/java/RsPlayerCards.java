@@ -40,14 +40,23 @@ final class RsPlayerCards {
         }
         if(epoch!=Net.epoch){
             saved.clear();busy.clear();override.clear();pending.clear();summaries.clear();
-            playlists=ordered=Collections.emptyList();loadingLists=loadingLikes=likesComplete=false;
+            playlists=ordered=Collections.emptyList();sortedSource=null;
+            loadingLists=loadingLikes=likesComplete=false;
             checkedLists=checkedLikes=0;epoch=Net.epoch;
         }
     }
-    void display(LinearLayout view,Track track){
-        detach();body=view;song=track;
-        width=m.deck.bodyWidth();side=m.deck.side();
-        ordered=Browse.ordered(playlists,number("listSort",0));
+    private List<Browse.Entry> sortedSource;
+    private int sort;
+    boolean display(LinearLayout view,Track track){
+        if(body!=view||song!=track){
+            detach();body=view;song=track;
+            width=m.deck.bodyWidth();side=m.deck.side();
+        }
+        int order=number("listSort",0);
+        if(playlists==sortedSource&&sort==order)return false;
+        sortedSource=playlists;sort=order;
+        ordered=Browse.ordered(playlists,order);
+        return true;
     }
     private boolean currentScreen(){
         return body!=null&&m.active&&song==current()&&epoch==Net.epoch&&m.deck!=null&&
@@ -142,10 +151,12 @@ final class RsPlayerCards {
     }
     void quick(int index){
         Browse.Entry list=ordered.get(index);Track t=song;
-        LinearLayout row=m.add(body,m.row(),F,80);
+        int step=m.deck.playlistStep(ordered.size());
+        int gap=step/6,art=step-gap;
+        LinearLayout row=m.add(body,m.row(),F,art);
         row.setPadding(dp(side),0,dp(14),0);
         if(Artwork.visible()){
-            CoverView picture=m.add(row,new CoverView(m),80,80);
+            CoverView picture=m.add(row,new CoverView(m),art,art);
             list.bind(picture,dp(96));m.spacer(row,12);
         }
         LinearLayout copy=m.add(row,m.col(),0,W,1);
@@ -155,7 +166,7 @@ final class RsPlayerCards {
         add.setContentDescription("Добавить в "+list.title);
         add.setOnClickListener(v->{if(currentScreen()&&t==current())m.browse.edit(t,list.id,false);});
         row.setOnClickListener(v->{if(currentScreen())m.browse.openEntry(list);});
-        Gestures.protect(add);Gestures.protect(row);m.spacer(body,16);
+        Gestures.protect(add);Gestures.protect(row);m.spacer(body,gap);
     }
     private Typeface headline(int weight){
         Typeface t=RsResources.type(weight,true);
@@ -177,7 +188,7 @@ final class RsPlayerCards {
         }
         m.spacer(body,32);
         bar.setOnScrollChangeListener((v,x,y,prev,py)->{savedOffset=x;showNearby();});
-        bar.post(()->{if(rail==bar){bar.scrollTo(savedOffset,0);showNearby();}});
+        Gestures.firstLayout(bar,()->{if(rail==bar){bar.scrollTo(savedOffset,0);showNearby();}});
     }
     private void showNearby(){
         if(!currentScreen()||!enabled||rail==null||rail.getWidth()==0)return;

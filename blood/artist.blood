@@ -25,10 +25,7 @@ fn artistBrief(data:std.json.Cursor) -> str {
     "$likes\t$text"
 }
 fn artistModules(s:Map<str,str>) -> str {
-    if appearance(s)!="blood" {
-        return "artistPopular\tПопулярные альбомы\nartistRelease\tНовый релиз\nartistMixes\tПлейлисты, где встречается\nartistComps\tСборники\nartistSimilar\tПохожие исполнители\n"
-    }
-    "artistRelease\tНовый релиз\nartistPopular\tПопулярные альбомы\nartistMixes\tПлейлисты с исполнителем\nartistComps\tСборники\nartistSimilar\tПохожие исполнители\n"
+    return "artistPopular\tПопулярные альбомы\nartistRelease\tНовый релиз\nartistMixes\tПлейлисты, где встречается\nartistComps\tСборники\nartistSimilar\tПохожие исполнители\n"
 }
 fn artistPage(s:Map<str,str>) -> str {
     let count=std.num.min(n(s,"visible"),5)
@@ -100,5 +97,5 @@ test "artist brief and shelf order in the standard theme" {
     let sample=r#"{"result":{"artist":{"likesCount":62462,"description":{"text":"Группа\nиз Перми"}}}}"#
     assert decode("artistBrief",sample)?=="62 462\tГруппа из Перми"
     assert dispatch("op\tartistModules").starts_with("artistPopular\tПопулярные альбомы\nartistRelease")
-    assert dispatch("op\tartistModules\ntheme\tblood").starts_with("artistRelease")
+    assert dispatch("op\tartistModules\ntheme\tblood").starts_with("artistPopular")
 }

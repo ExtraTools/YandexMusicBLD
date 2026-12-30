@@ -23,6 +23,7 @@ final class Likes {
         final LinkedHashSet<String> order=new LinkedHashSet<>();
         final List<Track> tracks=new ArrayList<>();
         int skipped,missing;
+        boolean fetched;
     }
     static Snapshot references(byte[] body)throws IOException{
         Snapshot snapshot=new Snapshot();
@@ -72,6 +73,7 @@ final class Likes {
             if(batches.isEmpty())continue;
             for(String group:batches.split("\n")){
                 Net.guard();
+                snapshot.fetched=true;
                 for(Track t:resolve(group))if(order.contains(t.id))models.put(t.id,t);
             }
         }
@@ -86,46 +88,84 @@ final class Likes {
         if(!order.isEmpty()&&snapshot.tracks.isEmpty())throw new IOException();
         return snapshot;
     }
-    private static void commit(Snapshot snapshot,Set<String> before,boolean full,boolean manual){
-        List<Track> result=snapshot.tracks;
-        LinkedHashSet<String> updated=new LinkedHashSet<>();
-        for(String key:likes)if(key.startsWith("content:"))updated.add(key);
-        LinkedHashSet<String> remote=new LinkedHashSet<>();
-        // Keep a cached track if the detail endpoint omitted it. If even one
-        // reference could not be decoded, the snapshot proves additions but
-        // cannot prove removals. Concurrent taps are reconciled below.
-        if(snapshot.missing==0)remote.addAll(snapshot.order);
-        else{
-            HashSet<String> resolved=new HashSet<>();
-            for(Track t:result)resolved.add(t.id);
-            for(String key:snapshot.order)if(resolved.contains(key)||library.lookup(key)!=null)remote.add(key);
-        }
-        if(snapshot.skipped>0)for(String id:before)if(Store.trackKey(id))remote.add(id);
-        if(before.equals(likes)){
-            updated.addAll(remote);
-        }else{
-            // Bound the size of the three CSV fields entering one native call.
-            if(remote.size()+likes.size()+before.size()<60000){
-                String rows=call("mergeLikes","before",cloudIds(before),"current",cloudIds(likes),"remote",cloudIds(remote));
-                if(!rows.isEmpty())Collections.addAll(updated,rows.split(","));
-            }else{
-                Set<String> gone=new HashSet<>(before);gone.removeAll(likes);
-                for(String id:likes)if(!before.contains(id))updated.add(id);
-                for(String id:remote)if(!gone.contains(id))updated.add(id);
+    private static boolean sameOrder(Set<String> a,Set<String> b){
+        if(a.size()!=b.size())return false;
+        Iterator<String> other=b.iterator();
+        for(String id:a)if(!id.equals(other.next()))return false;
+        return true;
+    }
+    // Captured on the main looper. No worker iterates the live library,
+    // modifies preferences or retains an Activity. A second capture is
+    // needed if the user likes a track or adds files while a GET is pending.
+    private static final class State {
+        final long revision=library.revision();
+        final Set<String> ids=new LinkedHashSet<>(likes);
+        final List<Track> catalog=new ArrayList<>(library);
+        boolean current(){return revision==library.revision()&&sameOrder(ids,likes);}
+    }
+    static final class Plan {
+        final LinkedHashSet<String> order=new LinkedHashSet<>();
+        final UserLibrary.Favorites saved;
+        final IndexedLibrary songs;
+        final List<Track> cloud;
+        Plan(Snapshot snapshot,Set<String> before,Set<String> current,List<Track> cached,boolean full){
+            for(String key:current)if(key.startsWith("content:"))order.add(key);
+            Set<String> remote=snapshot.order;
+            // Keep a cached track if the detail endpoint omitted it. If even
+            // one reference is unknown, the response cannot prove removals.
+            if(snapshot.missing>0){
+                Set<String> known=new HashSet<>();
+                for(Track t:snapshot.tracks)known.add(t.id);
+                for(Track t:cached)known.add(t.id);
+                remote=new LinkedHashSet<>();
+                for(String key:snapshot.order)if(known.contains(key))remote.add(key);
             }
+            if(snapshot.skipped>0){
+                if(remote==snapshot.order)remote=new LinkedHashSet<>(remote);
+                for(String id:before)if(Store.trackKey(id))remote.add(id);
+            }
+            if(before==current||before.equals(current))order.addAll(remote);
+            else if(remote.size()+current.size()+before.size()<60000){
+                String rows=call("mergeLikes","before",cloudIds(before),"current",cloudIds(current),"remote",cloudIds(remote));
+                if(!rows.isEmpty())Collections.addAll(order,rows.split(","));
+            }else{
+                Set<String> gone=new HashSet<>(before);gone.removeAll(current);
+                for(String id:current)if(!before.contains(id))order.add(id);
+                for(String id:remote)if(!gone.contains(id))order.add(id);
+            }
+            saved=sameOrder(order,current)?null:new UserLibrary.Favorites(order);
+            // Common path: the server returned the same IDs and every
+            // model was already in memory. Do not copy or reindex tracks.
+            if(snapshot.tracks.isEmpty()||!full&&!snapshot.fetched&&saved==null){
+                songs=null;cloud=null;return;
+            }
+            Map<String,Track> combined=new LinkedHashMap<>();
+            for(Track t:cached)combined.putIfAbsent(t.id,t);
+            boolean changed=false;
+            for(Track t:snapshot.tracks)if(!t.sameSong(combined.put(t.id,t)))changed=true;
+            if(!changed){songs=null;cloud=null;return;}
+            songs=new IndexedLibrary();songs.addAll(combined.values());songs.prepareIndex();
+            cloud=new ArrayList<>(songs.size()-songs.deviceCount());
+            for(Track t:songs)if(!t.local())cloud.add(t);
         }
-        boolean newOrder=!new ArrayList<>(updated).equals(new ArrayList<>(likes));
-        if(newOrder){likes.clear();likes.addAll(updated);persistLikes();}
-        if(!result.isEmpty()&&(full||newOrder||library.size()<updated.size())){
-            Core.mergeCloud(result);
+    }
+    private static void commit(Snapshot snapshot,Plan plan,boolean full,boolean manual){
+        boolean newOrder=plan.saved!=null,newModels=plan.songs!=null;
+        if(newOrder){
+            likes.clear();likes.addAll(plan.order);
+            plan.saved.save();
+        }
+        if(newModels){
+            library.adopt(plan.songs);
+            Store.writeSnapshot(Store.userKey("library"),plan.cloud);
         }
         String now=String.valueOf(System.currentTimeMillis()/1000);
         put(Store.userKey("checkedLikes"),now);
         if(full&&snapshot.missing==0)put(Store.userKey("checkedModels"),now);
         if(Playback.self!=null&&newOrder)Playback.self.publish(false);
-        update();
+        updatePart(newModels||newOrder?UI_LIKED:UI_LIKES_SYNC);
         if(manual&&listener!=null)hint(snapshot.skipped+snapshot.missing>0
-            ?"Часть треков недоступна. Загружено "+result.size()
+            ?"Часть треков недоступна. Загружено "+snapshot.tracks.size()
             :"Треков в лайках · "+likes.size());
     }
     static void refresh(boolean manual){
@@ -137,28 +177,37 @@ final class Likes {
             "details",get(Store.userKey("checkedModels")),"now",System.currentTimeMillis()/1000);
         if(plan.equals("skip"))return;
         boolean full=plan.equals("refresh");
-        Set<String> before=new LinkedHashSet<>(likes);
-        List<Track> cached=full?Collections.emptyList():new ArrayList<>(library);
+        State initial=new State();
         active=e;
         if(manual&&listener!=null)hint("Обновляем лайки…");
         Journal.operation("api_start","likes",0);long begun=SystemClock.elapsedRealtime();
-        update();
+        prepare(e,initial.ids,initial,null,full,manual,begun);
+    }
+    private static void prepare(int e,Set<String> before,State state,Snapshot fetched,
+                                boolean full,boolean manual,long begun){
         Net.async(e,()->{
             try{
-                Snapshot result=fetch(cached,full);
-                Journal.operation("api_success_ms","likes",(int)Math.min(Integer.MAX_VALUE,SystemClock.elapsedRealtime()-begun));
+                Snapshot result=fetched!=null?fetched:fetch(state.catalog,full);
+                if(fetched==null)Journal.operation("api_success_ms","likes",(int)Math.min(Integer.MAX_VALUE,SystemClock.elapsedRealtime()-begun));
+                Plan plan=new Plan(result,before,state.ids,state.catalog,full);
                 Net.ui.post(()->{
                     if(e!=Net.epoch)return;
+                    if(!on("offline")&&!state.current()){
+                        // Reuse the server response. Preserve intervening
+                        // local actions without issuing another request.
+                        prepare(e,before,new State(),result,full,manual,begun);
+                        return;
+                    }
                     active=-1;failedSession=-1;
-                    if(!on("offline"))commit(result,before,full,manual);
-                    else update();
+                    if(!on("offline"))commit(result,plan,full,manual);
+                    else updatePart(UI_LIKES_SYNC);
                 });
             }catch(Exception ex){
                 Journal.error("api_error","likes",ex,begun);
                 Net.ui.post(()->{
                     if(e!=Net.epoch)return;
                     active=-1;failedSession=e;retryAt=SystemClock.elapsedRealtime()+60000;
-                    update();if(listener!=null&&manual)hint(Net.explain(ex));
+                    updatePart(UI_LIKES_SYNC);if(listener!=null&&manual)hint(Net.explain(ex));
                 });
             }
         });

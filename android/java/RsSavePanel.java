@@ -23,7 +23,8 @@ final class RsSavePanel {
     private final String[][] tiers=new String[4][];
     private final TextView submit,destination,caption;
     private int selected;
-    private boolean inherited;
+    private boolean inherited,reading,confirmWhenReady;
+    private long available=-1;
 
     static void preferences(Main m){open(m,Collections.emptyList(),false,0);}
     static void tracks(Main m,List<Track> items,boolean review,long seconds){open(m,items,review,seconds);}
@@ -67,6 +68,7 @@ final class RsSavePanel {
             choices[i]=new RsQuality.Option(host,list,t[1],t[2],t[3],false);
             choices[i].row.setOnClickListener(v->{
                 if(!current())return;
+                if(selected!=index)confirmWhenReady=false;
                 selected=index;inherited=false;update();
             });
         }
@@ -79,6 +81,7 @@ final class RsSavePanel {
         submit=m.add(bottom,m.button("",heading[2]),F,52);
         submit.setOnClickListener(v->confirm());
         update();sheet.present();
+        if(!prefs)checkSpace();
     }
     private boolean current(){
         return host.options==sheet.dialog&&host.active&&!host.isFinishing()&&sheet.dialog.isShowing()
@@ -100,17 +103,17 @@ final class RsSavePanel {
         String[] t=tiers[selected];
         long bytes=Long.parseLong(t[4]);
         String[] plan=call("saveSheet","signed",1,"count",incoming.size(),"quality",t[0],
-            "estimate",on("saveCopies")?bytes*2:bytes,"copies",get("saveCopies"),
-            "free",host.getFilesDir().getUsableSpace(),"offline",get("offline"),
+            "estimate",available<0?0:on("saveCopies")?bytes*2:bytes,"copies",get("saveCopies"),
+            "free",available,"offline",get("offline"),
             "wifiOnly",get("wifi"),"wifi",!on("wifi")||Net.transport()==2?1:0).split("\t",-1);
         boolean storage="storage".equals(plan[3]);
         String path=on("saveCopies")?PublicAudio.rootName()+"/"+call("saveFolder","quality",t[0],"group",group)+"/":
-            "Мне нравится · Скачанные";
+            "Загрузки · Скачанные";
         destination.setText(plan[4].isEmpty()?path:plan[4]+"\n"+path);
         destination.setTextColor(storage?MARK:DIM);
         submit.setText(plan[2]);submit.setAlpha(storage?.55f:1f);
         submit.setContentDescription(plan[2]+". "+t[3]+". "+plan[1]);
-        if(sheet.dialog.isShowing())sheet.size(true);
+        if(sheet.dialog.isShowing())sheet.fit();
         return plan;
     }
     private void confirm(){
@@ -119,7 +122,27 @@ final class RsSavePanel {
             put("downloadQuality",inherited?"":tiers[selected][0]);
             sheet.dialog.dismiss();host.changed();return;
         }
-        String[] plan=update();
+        if(confirmWhenReady)return;
+        confirmWhenReady=true;
+        checkSpace();
+    }
+    private void checkSpace(){
+        if(reading)return;
+        reading=true;
+        Main.worker.execute(()->{
+            long space=app.getFilesDir().getUsableSpace();
+            Net.ui.post(()->{
+                reading=false;
+                boolean submitNow=confirmWhenReady;
+                confirmWhenReady=false;
+                if(!current())return;
+                available=space;
+                String[] plan=update();
+                if(submitNow)submitPlan(plan);
+            });
+        });
+    }
+    private void submitPlan(String[] plan){
         if("storage".equals(plan[3])){
             host.toast(plan[4]);sheet.scroll.fullScroll(View.FOCUS_DOWN);return;
         }

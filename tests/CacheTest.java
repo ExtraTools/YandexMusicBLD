@@ -29,6 +29,11 @@ final class CacheTest {
             require(!interrupted.exists()&&active.isFile()&&removed.equals(Collections.singleton(expired.getName())));
             CacheFiles.streams(dir,128,now,removed::add);
             require(!boundary.exists()&&newest.isFile()&&guarded.isFile()&&removed.size()==2);
+            File replaced=make(dir,"7-high.audio",now-5000);
+            require(!CacheFiles.streams(dir,128,now,removed::add,replaced));
+            require(newest.isFile()&&replaced.isFile());
+            require(CacheFiles.streams(dir,0,now,removed::add,replaced));
+            require(!newest.exists()&&replaced.isFile()&&guarded.isFile()&&active.isFile());
             CacheFiles.Covers covers=new CacheFiles.Covers();
             File folder=Files.createDirectory(root.resolve("covers")).toFile();
             File oldest=make(folder,"old",now-5000);

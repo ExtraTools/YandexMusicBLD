@@ -26,29 +26,23 @@ fn motion(s:Map<str,str>) -> str {
     if yes(s,"eco") || !yes(s,"transitions") || !yes(s,"systemAnimation") { return "" }
     let from=val(s,"from")
     let to=val(s,"to")
-    if from=="" || to==from { return "" }
-    if !yes(s,"blood") {
-        if from=="player" && to=="queue" || from=="queue" && to=="player" { return "" }
-        if to=="player" { return "rise\t280\t0" }
-        if from=="player" && yes(s,"return") { return "return\t280\t0" }
-        let source=tabNumber(from)
-        let target=tabNumber(to)
-        if yes(s,"return") || source>0 && target>0 && source>target {return "back\t170\t16"}
-        return "forward\t170\t16"
-    }
-    if to=="player" { return "rise\t240\t32" }
-    if from=="player" && yes(s,"return") { return "return\t150\t9" }
-    let left=tabNumber(from)
-    let right=tabNumber(to)
-    if left>0 && right>0 {
-        if left<right { return "forward\t185\t17" }
-        return "back\t185\t17"
-    }
-    if yes(s,"return") { return "back\t165\t22" }
-    "forward\t200\t24"
+    if from=="" || to==from && !yes(s,"nested") { return "" }
+    if from=="player" && to=="queue" { return "forward\t205\t12" }
+    if from=="queue" && to=="player" { return "back\t205\t12" }
+    if to=="player" { return "rise\t310\t0" }
+    if from=="player" && yes(s,"return") { return "return\t250\t0" }
+    let order=tabOrder(val(s,"tabs"))
+    let source=tabNumber(from,order)
+    let target=tabNumber(to,order)
+    if yes(s,"return") || source>0 && target>0 && source>target {return "back\t215\t16"}
+    return "forward\t235\t18"
 }
-fn tabNumber(page:str) -> u64 {
-    match page { "home"=>1,"collection"=>2,"likes"=>3,_=>0 }
+fn tabNumber(page:str,order:str) -> u64 {
+    let list=order.split(",")
+    for i in 0..list.len() {
+        if list[i]==page { return i+1 }
+    }
+    0
 }
 fn queueEdit(s:Map<str,str>) -> str {
     let count=n(s,"count")
@@ -100,8 +94,20 @@ test "RS strip and navigation match the mobile gesture thresholds" {
     assert dispatch("${a}dx\t59\ndy\t66")=="ignore"
     assert dispatch("${a}dx\t70\ndy\t10\ncancel\t1")=="ignore"
     let nav="op\tmotion\nfrom\thome\nsystemAnimation\t1\ntransitions\t1\n"
-    assert dispatch("${nav}to\tplayer")=="rise\t280\t0"
-    assert dispatch("${nav}to\tlikes")=="forward\t170\t16"
-    assert dispatch("${nav}to\tlikes\nreturn\t1")=="back\t170\t16"
-    assert dispatch("${nav}to\tplayer\nblood\t1")=="rise\t240\t32"
+    assert dispatch("${nav}to\tplayer")=="rise\t310\t0"
+    assert dispatch("${nav}to\tlikes")=="forward\t235\t18"
+    assert dispatch("${nav}to\tlikes\nreturn\t1")=="back\t215\t16"
+    assert dispatch("${nav}to\tplayer\nblood\t1")=="rise\t310\t0"
+}
+
+
+test "nested catalog transitions and custom tab directions" {
+    let nav="op\tmotion\nsystemAnimation\t1\ntransitions\t1\n"
+    let record="${nav}from\tlisting\nto\tlisting\n"
+    assert dispatch(record)==""
+    assert dispatch("${record}nested\t1").starts_with("forward")
+    assert dispatch("${record}nested\t1\nreturn\t1").starts_with("back")
+    assert dispatch("${nav}from\thome\nto\tlikes\ntabs\tlikes,home,collection").starts_with("back")
+    assert dispatch("${nav}from\tplayer\nto\tqueue").starts_with("forward")
+    assert dispatch("${nav}from\tqueue\nto\tplayer").starts_with("back")
 }

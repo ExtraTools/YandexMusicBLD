@@ -9,20 +9,45 @@ import static app.local.yandexmusicbld.Core.*;
  * memory, expire and do not open audio, start a service or send play events. */
 final class FirstWave {
     private static FirstWave slot;
-    private static volatile FirstWave reservation;
+    private static Link reservation;
+    private final MediaRequest pending=new MediaRequest();
     private static long quietUntil;
     private final long revision=playRevision,created=SystemClock.elapsedRealtime();
     private final int epoch=Net.epoch;
     private final String seed,key,quality=get("quality");
     private WeakReference<Main> requester;
-    private boolean restarted;
+    private boolean restarted,showLoading;
+    private String title="";
+    // The title travels with the accepted request, even when the visible rail
+    // has already changed. In private mode retain it only in this process.
+    private static String privateTitle="",privateSession="";
+    private static int privateEpoch=-1;
+    static String activeName(String fallback){
+        if(on("private")&&privateEpoch==Net.epoch&&!privateTitle.isEmpty()&&privateSession.equals(get("session")))return privateTitle;
+        String id=get("station");
+        if(!id.isEmpty()&&"Моя волна".equals(fallback))
+            return Wheel.name(id,"favorites".equals(id)||"user:favorite".equals(id)?"Любимые":fallback);
+        return fallback;
+    }
+    private String origin(){
+        boolean hidden=on("private");
+        privateTitle=hidden?title:"";privateEpoch=epoch;privateSession=hidden?result.session:"";
+        String label=hidden?"":title;
+        if(!hidden&&label.isEmpty()&&!seed.isEmpty())label=Wheel.name(seed,"");
+        return call("origin","radio",1,"station",seed,"heading",label);
+    }
     private Net.Batch result;
-    private FutureTask<Net.Stream> file;
+    private Link file;
     private FirstWave(String seed,String key){this.seed=seed;this.key=key;}
     private static String keyOf(String seed){
         return String.join("\n",Net.uid(),seed,get("family"),get("lessAi"),prefs.contains("waveOptions")?get("waveOptions"):"-",get("quality"));
     }
     static void invalidate(){
+        if(slot!=null){
+            slot.pending.cancel();
+            if(slot.file!=null)slot.file.cancel();
+        }
+        if(reservation!=null)reservation.cancel();
         slot=null;reservation=null;quietUntil=0;
     }
     // The preview is UI state only. It must not publish a MediaSession,
@@ -34,16 +59,17 @@ final class FirstWave {
     }
     static boolean loading(){
         FirstWave v=slot;
-        return current()==null&&v!=null&&v.valid()&&v.result==null&&v.seed.isEmpty();
+        return current()==null&&v!=null&&v.showLoading&&v.result==null&&v.seed.isEmpty()&&v.valid();
     }
     static boolean primed(){
-        return slot!=null&&slot.result!=null&&slot.file!=null&&slot.file.isDone();
+        return slot!=null&&slot.result!=null&&slot.file!=null&&slot.file.task.isDone();
     }
     static void maybe(Main main){
         if(!main.active||!"home".equals(main.page)||current()!=null||!on("preload")||!Net.signed()||on("offline"))return;
         request(main,"",false);
     }
-    static void request(Main host,String seed,boolean play){
+    static void request(Main host,String seed,boolean play){request(host,seed,play,"");}
+    static void request(Main host,String seed,boolean play,String title){
         String key=keyOf(seed);
         long now=SystemClock.elapsedRealtime();
         boolean same=slot!=null&&slot.epoch==Net.epoch&&slot.revision==playRevision&&slot.key.equals(key);
@@ -56,21 +82,35 @@ final class FirstWave {
         if("skip".equals(action))return;
         boolean fresh=action.equals("prepare")||action.equals("fetch");
         if(fresh){
-            slot=new FirstWave(seed,key);reservation=null;
+            invalidate();
+            slot=new FirstWave(seed,key);
             if(!play)quietUntil=now+120000;
-            if(seed.isEmpty()&&current()==null)update();
         }
+        boolean announce=false;
         if(play){
-            boolean repeated=slot.requester!=null;
+            String label=clean(title).trim();
+            slot.title=label.length()>300?label.substring(0,label.offsetByCodePoints(0,Math.min(299,label.codePointCount(0,label.length()))))+"…":label;
+            announce=slot.requester==null;
             slot.requester=new WeakReference<>(host);
             if(action.equals("start")){slot.launch();return;}
-            if(!repeated)host.toast("Настраиваем волну…");
         }
         if(fresh)slot.fetch();
+        // Fast results go directly to the song. Never rebuild the home screen
+        // or launch a system toast in front of the first network request.
+        if(announce)Net.ui.postDelayed(slot::showPending,320);
+    }
+    private void showPending(){
+        if(result!=null||requester==null||!valid())return;
+        Main host=requester.get();
+        if(host==null||!host.active||host.isDestroyed())return;
+        if(current()==null&&seed.isEmpty()&&"home".equals(host.page)){
+            showLoading=true;
+            if(!host.showPendingWave())update();
+        }else host.toast("Настраиваем волну…");
     }
     private void fetch(){
         Journal.operation("api_start","wave",0);
-        Net.async(epoch,()->{
+        Net.station(epoch,pending,()->{
             try{
                 Net.guard();Net.Batch ready=Net.batch("wave",seed,"");
                 Journal.operation("api_success_ms","wave",(int)(SystemClock.elapsedRealtime()-created));
@@ -92,8 +132,10 @@ final class FirstWave {
             "pressed",requester!=null?1:0,"active",owner!=null&&owner.active&&!owner.isDestroyed()?1:0,
             "restarted",restarted?1:0);
         if("refresh".equals(decision)){
-            slot=new FirstWave(seed,keyOf(seed));slot.requester=requester;slot.restarted=true;
-            slot.fetch();return;
+            slot=new FirstWave(seed,keyOf(seed));slot.requester=requester;slot.title=title;slot.restarted=true;
+            slot.fetch();
+            if(requester!=null)Net.ui.postDelayed(slot::showPending,320);
+            return;
         }
         if(!"accept".equals(decision)){slot=null;return;}
         if(!error.isEmpty()){
@@ -110,8 +152,7 @@ final class FirstWave {
         Track first=batch.tracks.get(0);
         if(seed.isEmpty()&&current()==null)update();
         if(Offline.playable(first))return;
-        file=new FutureTask<>(()->{Net.guard();return Net.source(first,quality);});
-        Net.async(epoch,file);
+        file=new Link(first,quality,true);
     }
     // A tap on the preview opens the cover in the paused player. Keep the
     // prefetched stream available to Play without starting a service here.
@@ -119,9 +160,9 @@ final class FirstWave {
         FirstWave ready=slot;
         if(expected==null||expected!=preview()||ready==null||!screen.active)return;
         slot=null;
-        if(ready.file!=null)reservation=ready;
+        reservation=ready.file;
         prefs.edit().putString("session",ready.result.session).putString("station",ready.seed).apply();
-        selectQueue(ready.result.tracks,0,true,0,call("origin","radio",1,"station",ready.seed),true,false);
+        selectQueue(ready.result.tracks,0,true,0,ready.origin(),true,false);
         screen.go("player");
     }
     private void launch(){
@@ -129,24 +170,81 @@ final class FirstWave {
         Main host=requester.get();
         slot=null;
         if(host==null||!host.active||host.isDestroyed())return;
-        if(file!=null)reservation=this;
+        // An explicit Play can resolve the selected URL while Android
+        // creates the foreground service. Never open audio during a preview.
+        Track first=result.tracks.get(0);
+        if(file==null&&!Offline.playable(first))file=new Link(first,quality,false);
+        reservation=file;
         prefs.edit().putString("session",result.session).putString("station",seed).apply();
-        select(result.tracks,0,true,0,call("origin","radio",1,"station",seed));
+        select(result.tracks,0,true,0,origin());
     }
-    // Deck calls this on its worker. Reserving by identity makes a stale
-    // file URL unusable after an account, quality or selection change.
-    static Net.Stream source(Track t,String quality)throws Exception{
-        FirstWave slot=reservation;
-        if(slot!=null&&slot.epoch==Net.epoch&&slot.result.tracks.get(0)==t&&slot.quality.equals(quality)
-                &&SystemClock.elapsedRealtime()-slot.created<120000&&on("preload")){
-            reservation=null;
-            try{
-                Net.Stream prepared=slot.file.get(20,TimeUnit.SECONDS);
-                Net.guard();Journal.event("first_wave_ready",1);return prepared;
-            }catch(ExecutionException|TimeoutException e){
-                if(e.getCause() instanceof Net.Status)throw (Net.Status)e.getCause();
-            }
+    // Explicit non-radio selections can use the same head start while
+    // Android creates a cold service. Do not fetch a speculative track or
+    // duplicate an already warm decoder. Discard a superseded station too.
+    static void selected(Track song){
+        if(slot!=null&&slot.revision!=playRevision){
+            slot.pending.cancel();
+            if(slot.file!=null)slot.file.cancel();
+            slot=null;
         }
-        return Net.source(t,quality);
+        String quality=get("quality");
+        boolean eligible=song!=null&&!song.local()&&!on("offline")&&Net.signed()
+            &&(!on("family")||!song.explicit);
+        if(reservation!=null){
+            if(eligible&&reservation.matches(song,quality))return;
+            reservation.cancel();reservation=null;
+        }
+        if(!eligible||Playback.self!=null||Offline.playable(song))return;
+        reservation=new Link(song,quality,false);
+    }
+    // Selection and transfer of ownership happen on the main looper. A
+    // pending link retains a single track, never its activity or full batch.
+    static Link take(Track track,String quality){
+        Link link=reservation;
+        if(link==null)return null;
+        reservation=null;
+        if(link.matches(track,quality))return link;
+        link.cancel();return null;
+    }
+    static final class Link {
+        private final Track track;
+        private final String quality;
+        private final boolean speculative;
+        private final int epoch=Net.epoch;
+        private final long created=SystemClock.elapsedRealtime();
+        private final MediaRequest request=new MediaRequest();
+        private final FutureTask<Net.Stream> task;
+        Link(Track song,String pref,boolean preview){
+            track=song;quality=pref;speculative=preview;
+            task=new FutureTask<>(()->{
+                Net.guard();
+                if(track.local()||Transfers.saved(track)||StreamCache.find(track)!=null)return null;
+                return Net.source(track,quality);
+            });
+            Net.station(epoch,request,task);
+        }
+        boolean matches(Track song,String pref){
+            return track==song&&epoch==Net.epoch&&quality.equals(pref)&&!task.isCancelled()
+                &&SystemClock.elapsedRealtime()-created<120000&&(!speculative||on("preload"));
+        }
+        void cancel(){task.cancel(false);request.cancel();}
+        Net.Stream get()throws Exception{
+            // The station workers may both be busy. FutureTask also lets
+            // the decoder claim queued work without starting a second GET.
+            task.run();
+            try{
+                Net.Stream ready=task.get(30,TimeUnit.SECONDS);
+                Net.guard();
+                if(ready!=null){Journal.event("first_wave_ready",speculative?1:0);return ready;}
+            }catch(ExecutionException e){
+                if(!speculative||e.getCause() instanceof Net.Status){
+                    if(e.getCause() instanceof Exception)throw (Exception)e.getCause();
+                    throw e;
+                }
+            }catch(TimeoutException timeout){
+                cancel();throw new java.net.SocketTimeoutException();
+            }
+            Net.guard();return Net.source(track,quality);
+        }
     }
 }

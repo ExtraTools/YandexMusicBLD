@@ -89,7 +89,6 @@ final class RsResources {
     }
     static Typeface type(int weight,boolean hero){
         RsResources r=cached;
-        if(Art.blood)return null;
         if(r==null)return RsFonts.type(weight,hero);
         if(hero&&r.headline!=null)return r.headline;
         if(weight>=780&&r.display!=null)return r.display;
@@ -153,7 +152,6 @@ final class RsResources {
         }
     }
     static Drawable symbol(String id){
-        if(Art.blood)return null;
         Drawable original=optional(id);
         if(original!=null)return original;
         int local=bundled(id);
@@ -161,7 +159,7 @@ final class RsResources {
     }
     private static Drawable optional(String id){
         RsResources r=cached;
-        if(r==null||Art.blood)return null;
+        if(r==null)return null;
         Drawable.ConstantState state=r.shapes.get(id);
         if(state==null)return null;
         try{return state.newDrawable().mutate();}catch(RuntimeException unavailable){return null;}

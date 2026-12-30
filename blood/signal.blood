@@ -27,12 +27,46 @@ test "short signal stays centred when bitrate arrives" {
     assert dispatch("op\tsignalCaption\nformat\tMP3 · 192 кбит/с")=="MP3"
     assert dispatch("op\tsignalCaption\nformat\tsave:auto")==""
 }
+// A prepared stream identifies the format selected by the server, even on
+// Android versions that omit TrackInfo.getFormat(). A preference alone says
+// nothing about the encoding of a file or of the current selection.
+fn hasLosslessSource(s:Map<str,str>,codec:str) -> bool {
+    let source=yes(s,"observed") || (yes(s,"actual") && val(s,"medium")=="stream")
+    source && (codec=="FLAC" || codec=="ALAC")
+}
+fn signalChip(s:Map<str,str>) -> str {
+    let format=val(s,"format")
+    if format=="" || format.starts_with("save:") || format.starts_with("Формат пока") { return "Определяем…" }
+    let parts=format.split(" · ")
+    let codec=parts[0].clone()
+    let rate=""
+    let quality=""
+    for part in parts {
+        if part.ends_with(" кГц") { rate=part.clone() }
+        if part.ends_with(" кбит/с") { quality=part.clone() }
+    }
+    if hasLosslessSource(s,codec) { quality="Без потерь" }
+    if quality!="" && rate!="" { return "$quality · $rate" }
+    if quality!="" { return quality }
+    if rate!="" { return "$codec · $rate" }
+    let from=sourceName(s)
+    if from!="" { return "$codec · $from" }
+    codec
+}
+test "now-playing chip reports the selected stream instead of the preference" {
+    assert dispatch("op\tsignalChip\nformat\tFLAC\nactual\t1\nmedium\tstream")=="Без потерь"
+    assert dispatch("op\tsignalChip\nformat\tFLAC · 44,1 кГц · ≈ 905 кбит/с\nobserved\t1")=="Без потерь · 44,1 кГц"
+    assert dispatch("op\tsignalChip\nformat\tMP3 · 192 кбит/с · 48 кГц\nquality\tlossless")=="192 кбит/с · 48 кГц"
+    assert dispatch("op\tsignalChip\nformat\tAAC · 256 кбит/с\nquality\tlossless")=="256 кбит/с"
+    assert dispatch("op\tsignalChip\nformat\tsave:lossless")=="Определяем…"
+    assert dispatch("op\tsignalChip\nformat\tFLAC\nquality\tlossless")=="FLAC"
+}
 fn signalCard(s:Map<str,str>) -> str {
     let parts=val(s,"format").split(" · ")
     let codec=if parts.len()>0 && !parts[0].is_empty() { parts[0].clone() } else { "Аудио" }
     let from=sourceName(s)
     let verified=yes(s,"observed")
-    let lossless=verified && (codec=="FLAC" || codec=="ALAC")
+    let lossless=hasLosslessSource(s,codec)
     let badge=if lossless { "Без потерь" } else if verified || yes(s,"actual") { "Сейчас" } else { "Файл" }
     let rows=Vec.new<str>()
     rows.push("Качество звука\t$codec\t$badge")

@@ -1,7 +1,6 @@
 package app.local.yandexmusicbld;
 
 import android.content.*;
-import android.graphics.drawable.*;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.view.*;
@@ -19,7 +18,7 @@ import static app.local.yandexmusicbld.Main.W;
  * capped at two concurrent reads. A failing block never hides other rows. */
 final class Landing {
     final Main host;
-    private static final ExecutorService reads=Executors.newFixedThreadPool(2);
+    private static final ExecutorService reads=Workers.pool("feed",2);
     private final Map<String,String> labels=new HashMap<>();
     private final Map<String,Page> pages=new LinkedHashMap<String,Page>(20,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<String,Page> e){return size()>12;}
@@ -128,28 +127,7 @@ final class Landing {
         return key.equals("overview")||key.equals("concerts")||key.startsWith("landing/")||key.startsWith("tag/");
     }
     void shortcuts(){
-        if(!blood){new RsShelves(host).shortcuts();return;}
-        String[] ids={"main/1","non_music/0","kids/0","non_music/1"};
-        String[] text={"Тренды","Книги","Детям","Подкасты"};
-        String[] icons={"wave","folder","like","radio"};
-        int[] colors={0xffa20836,0xff7c1d47,0xff943534,0xff5d2b63};
-        for(int i=0;i<4;i+=2){
-            LinearLayout row=host.add(host.body,host.row(),F,82);host.inset(row,16,5);
-            for(int j=i;j<i+2;j++){
-                int k=j;
-                if(j>i)host.spacer(row,10);
-                LinearLayout tile=host.add(row,host.row(),0,F,1);host.inset(tile,10,0);
-                GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.BL_TR,new int[]{0xff24121c,colors[k]});
-                g.setCornerRadius(dp(18));tile.setBackground(g);
-                host.add(tile,host.one(text[k],15,810,WHITE),0,F,1);host.add(tile,new Art(host,icons[k],0xffffcfd8,24),32,48);
-                host.hit(tile,"",text[k]);tile.setOnClickListener(v->visit("landing/"+ids[k],text[k]));
-            }
-        }
-        LinearLayout row=host.add(host.body,host.row(),F,61);host.inset(row,16,7);
-        TextView chart=host.add(row,host.button("chart","Чарт"),0,F,1);
-        chart.setTextColor(PAPER);chart.setBackground(rounded(PANEL,dp(22)));host.spacer(row,9);
-        TextView shows=host.add(row,host.button("concerts","Концерты"),0,F,1);
-        shows.setTextColor(PAPER);shows.setBackground(rounded(PANEL,dp(22)));
+        new RsShelves(host).shortcuts();
     }
     static List<Browse.Entry> parse(String data){
         List<Browse.Entry> out=new ArrayList<>();
@@ -193,7 +171,7 @@ final class Landing {
     private void start(Page p,String name){
         String key=p.key;
         if(key.equals("concerts")||key.startsWith("tag/")){
-            p.groups.add(new Def(key.equals("concerts")?(blood?"Концерты для тебя":"Концерты для вас"):name,key));
+            p.groups.add(new Def(key.equals("concerts")?"Концерты для вас":name,key));
             p.loaded=true;
             return;
         }
@@ -209,8 +187,8 @@ final class Landing {
                     String[] f=line.split("\t",-1);
                     if(f.length==3&&f[0].equals("tab"))labels.add(f[2]);
                     else if(f.length>=4){
-                        if(!blood&&skip(f[1]))continue;
-                        String caption=f[2].isEmpty()?(blood?name:f[1].startsWith("MIXES")?"Подборки музыки":""):f[2];
+                        if(skip(f[1]))continue;
+                        String caption=f[2].isEmpty()?(f[1].startsWith("MIXES")?"Подборки музыки":""):f[2];
                         boolean more=f.length>=5&&f[4].equals("more");
                         Browse.Entry target=more&&f.length==8&&!f[5].isEmpty()?
                             new Browse.Entry(f[5],f[6],f[7],caption,""):null;
@@ -232,7 +210,6 @@ final class Landing {
     }
     private void read(Page p,Def group){
         group.queued=true;
-        boolean rs=!blood;
         boolean usePanes=FeedPanes.supported(group.kind);
         boolean promo=group.kind.equals("ALBUM_PROMO")||group.kind.equals("SIMPLE_ALBUM_PROMO");
         reads.execute(()->Net.run(p.epoch,()->{
@@ -250,7 +227,7 @@ final class Landing {
                         items.addAll(parse(Net.decode("editorial",bytes)));
                     }else if(group.kind.equals("LIKES_AND_HISTORY")){
                         items.addAll(parse(Net.decode("pair",bytes)));
-                    }else if(rs&&(group.chart()||group.openList())){
+                    }else if(group.chart()||group.openList()){
                         songs.decode(bytes,group.chart());
                         items.addAll(songs.entries);
                     }
@@ -282,7 +259,7 @@ final class Landing {
     private void paint(Page p){
         if(!current(p))return;
         surface.removeAllViews();
-        if(!blood&&p.tabs.size()>1&&(p.key.equals("search")||p.key.startsWith("landing/Search/"))){
+        if(p.tabs.size()>1&&(p.key.equals("search")||p.key.startsWith("landing/Search/"))){
             RsCatalog.chips(host,surface,p.tabs,p.tab,k->{
                 if(!current(p)||p.tab==k)return;
                 if(p.key.equals("search")){
@@ -290,23 +267,6 @@ final class Landing {
                     if(host.list!=null)host.list.setSelection(0);
                 }else visit("landing/Search/"+k,p.tabs.get(k));
             });
-        }else if(p.tabs.size()>1&&blood){
-            HorizontalScrollView bar=host.add(surface,new HorizontalScrollView(host),F,59);
-            bar.setHorizontalScrollBarEnabled(false);
-            LinearLayout lane=host.row();bar.addView(lane,new FrameLayout.LayoutParams(W,F));host.inset(lane,16,7);
-            for(int i=0;i<p.tabs.size();i++){
-                final int k=i;String label=p.tabs.get(i);
-                if(label.isEmpty())continue;
-                TextView t=host.add(lane,host.one(label,14,750,PAPER),W,F);
-                host.inset(t,17,0);host.spacer(lane,7);host.hit(t,"",label);
-                boolean sel=i==p.tab;t.setTextColor(sel?ON_ACCENT:PAPER);t.setBackground(sel?primaryFill(dp(22)):rounded(PANEL,dp(22)));t.setSelected(sel);
-                if(sel)t.post(()->bar.scrollTo(Math.max(0,t.getLeft()-dp(20)),0));
-                t.setOnClickListener(v->{
-                    if(sel)return;
-                    String[] path=p.key.split("/");
-                    visit("landing/"+(p.key.equals("search")?"Search":path.length==3?path[1]:"main")+"/"+k,label);
-                });
-            }
         }
         LinearLayout groups=host.add(surface,host.col(),F,W);groups.setTag("shelves");
         host.add(surface,host.col(),F,W).setTag("bottom");
@@ -325,19 +285,19 @@ final class Landing {
             loaded++;failed|=def.failed;
             // Do not insert a slow first row above an already visible album.
             // Failed shelves still count as resolved and do not block later ones.
-            if(def.items.isEmpty()||!blood&&!ordered)continue;
+            if(def.items.isEmpty()||!ordered)continue;
             found=true;
             if(slot.getChildCount()==0)block(p,def,slot);
         }
         boolean more=p.count<p.groups.size();
         if(!p.loaded||loaded<Math.min(p.count,p.groups.size())){
-            if(!blood&&!found&&p.tabs.size()<2)busy(tail);
+            if(!found&&p.tabs.size()<2)busy(tail);
             else addLabel(tail,found?"Загружаем подборки…":"Загрузка…");
             return;
         }
         if(!found&&!failed&&!more){
             String empty=p.key.equals("concerts")?"Пока нет концертов по твоим интересам":"Здесь пока пусто";
-            if(blood)addLabel(tail,empty);else RsCatalog.empty(host,tail,p.key.equals("search"),empty);
+            RsCatalog.empty(host,tail,p.key.equals("search"),empty);
         }
         if(failed){
             TextView retry=host.add(tail,host.one(found?"Повторить загрузку пропущенных разделов":"Повторить загрузку",14,720,MARK),F,55);
@@ -348,13 +308,7 @@ final class Landing {
                 fill(p);
             });
         }
-        if(more&&!blood){
-            host.add(tail,new NextBatch(p),F,1);
-        }else if(more){
-            LinearLayout box=host.add(tail,host.row(),F,68);host.inset(box,17,10);
-            TextView next=host.add(box,host.button("","Больше подборок"),F,F);
-            next.setTextColor(PAPER);next.setBackground(rounded(PANEL,dp(24)));next.setOnClickListener(v->{p.count+=5;fill(p);});
-        }
+        if(more)host.add(tail,new NextBatch(p),F,1);
     }
     /** Request the next shelves just before their space comes into view.
      * Register only for the lifetime of this footer. A hidden search header
@@ -458,21 +412,21 @@ final class Landing {
         });
     }
     private void block(Page p,Def g,LinearLayout slot){
-        if(!blood&&p.key.startsWith("tag/")){
+        if(p.key.startsWith("tag/")){
             new RsCatalog(host,host.browse).tagGrid(g.items);return;
         }
-        if(!blood&&g.kind.equals("HISTORY")){
+        if(g.kind.equals("HISTORY")){
             new RsShelves(host).heading(slot,g.title,g.more?()->expand(g):null);
             new RsCatalog(host,host.browse).rows(slot,g.items);return;
         }
-        if(blood||g.items.get(0).track==null){shelf(g,slot,p.key.equals("concerts"));return;}
+        if(g.items.get(0).track==null){shelf(g,slot,p.key.equals("concerts"));return;}
         new RsShelves(host).heading(slot,g.title,g.expandable()?()->expand(g):null);
         List<Track> songs=new ArrayList<>();
         for(Browse.Entry e:g.items)songs.add(e.track);
         for(int i=0;i<Math.min(5,songs.size());i++){
             int index=i;
             Browse.Entry e=g.items.get(i);
-            LinearLayout row=host.add(slot,host.rankedRow(e.track,e.scope.isEmpty()?0:Integer.parseInt(e.scope)),F,76);
+            LinearLayout row=host.add(slot,host.rankedRow(e.track,e.scope.isEmpty()?0:Integer.parseInt(e.scope)),F,W);
             host.hit(row,"",e.title+", "+e.sub);row.setTag(e);
             row.setOnClickListener(v->{
                 if(!current(p))return;
@@ -485,37 +439,6 @@ final class Landing {
         }
     }
     void shelf(Def g,LinearLayout slot,boolean tall){
-        if(!blood){new RsShelves(host).shelf(g,slot,tall);return;}
-        LinearLayout title=host.add(slot,host.row(),F,W);host.inset(title,18,8);
-        TextView name=host.add(title,host.txt(g.title,19,800,PAPER),0,W,1);
-        name.setMaxLines(2);name.setMinHeight(dp(39));name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        if(g.items.size()>1){
-            host.add(title,new Art(host,"right",DIM,19),34,40);host.hit(title,"",g.title+", открыть все");
-            title.setOnClickListener(v->host.browse.showCards(g.items,g.title));
-        }
-        int width=Math.min(tall?202:146,host.getResources().getConfiguration().screenWidthDp*42/100);
-        HorizontalScrollView box=host.add(slot,new HorizontalScrollView(host),F,W);box.setHorizontalScrollBarEnabled(false);
-        LinearLayout row=host.row();box.addView(row,new FrameLayout.LayoutParams(W,W));host.inset(row,12,0);
-        ArrayList<ImageView> pictures=new ArrayList<>();
-        for(int i=0;i<Math.min(10,g.items.size());i++){
-            Browse.Entry e=g.items.get(i);
-            LinearLayout tile=host.add(row,host.col(),width+10,W);
-            tile.setPadding(dp(5),0,dp(5),dp(10));host.hit(tile,"",e.title+", "+e.sub);
-            tile.setOnClickListener(v->host.browse.openEntry(e));
-            ImageView image=host.add(tile,new CoverView(host),width,width);pictures.add(image);
-            image.setBackground(rounded(PANEL,dp(14)));host.spacer(tile,7);
-            TextView t=host.add(tile,host.txt(e.title,14,740,PAPER),F,W);t.setLines(tall?2:1);t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            TextView h=host.add(tile,host.txt(e.sub,12,580,DIM),F,W);h.setLines(tall?2:1);h.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        }
-        Runnable refresh=()->{
-            int from=Math.max(0,box.getScrollX()/dp(width+10)-1);
-            int until=Math.min(pictures.size(),from+box.getWidth()/dp(width+10)+4);
-            for(int i=from;i<until;i++){
-                ImageView image=pictures.get(i);if(image.getTag()==null)g.items.get(i).bind(image,200);
-            }
-        };
-        box.setOnScrollChangeListener((v,x,y,oldX,oldY)->{g.offset=x;refresh.run();});
-        box.post(()->{box.scrollTo(g.offset,0);refresh.run();});
+        new RsShelves(host).shelf(g,slot,tall);
     }
 }
-

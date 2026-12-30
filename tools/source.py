@@ -6,17 +6,18 @@ from pathlib import Path
 import stat
 import sys
 import zipfile
+from history import current_version
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "YandexMusicBLD-0.1.0"
+NAME = "YandexMusicBLD-" + current_version()[0]
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
-    "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png", "docs/screens/blood.png",
+    "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png",
     "android/AndroidManifest.xml", "android/bridge.c", "android/res/drawable/alpha.webp",
     "android/assets/Manrope.ttf", "android/assets/update-wave.png", "android/assets/update-digits.png", "android/assets/wave.agsl", "tools/paths.json", "tests/clang",
 ]
 GLOBS = [
-    "android/res/anim/*.xml", "android/res/drawable-nodpi/alpha_version.png", "android/res/drawable-nodpi/station_light.png",
+    "android/res/anim/*.xml", "android/res/drawable-nodpi/station_light.png",
     "android/java/*.java", "android/assets/*.txt", "android/res/values*/*.xml", "android/res/drawable/*.xml", "android/res/mipmap-anydpi-*/*.xml", "blood/*.blood",
     "tests/compare.html", "tests/*.py", "tests/*.sh", "tests/*.c", "tests/*.java", "tests/java/*.java",
     "tools/*.py", "docs/*.md", "docs/*.svg", "docs/*.example.json",

@@ -5,6 +5,7 @@ from pathlib import Path
 import html
 import struct
 import argparse
+from history import current_version
 
 ROOT = Path(__file__).resolve().parents[1]
 ITEMS = [
@@ -35,7 +36,6 @@ ITEMS = [
     ("journal-issues","Проблемы"),
     ("cloud-nav","Нижняя панель"),
     ("updates-dark","Обновления"),
-    ("blood-updates","Тема Blood"),
     ("updates-light","Светлая тема"),
     ("player-landscape","Плеер в альбомном режиме"),
     ("home","Первый запуск"),
@@ -58,7 +58,7 @@ def generate(screens, out, draft=False):
         options.append(f'<option value="{name}">{idx:02d}　{title}</option>')
         sections.append(f'<figure id="{name}" role="group" aria-label="{idx}. {title}"><img width="{w}" height="{h}" alt="{title}" src="data:image/png;base64,{data(path)}"><figcaption>{title}</figcaption></figure>')
     if not sections:raise ValueError("No screenshots")
-    result=(PAGE.replace("@icon",data(ROOT/"android/res/drawable/alpha.webp"))
+    result=(PAGE.replace("@version",current_version()[0]).replace("@icon",data(ROOT/"android/res/drawable/alpha.webp"))
         .replace("@font",data(ROOT/"android/assets/Manrope.ttf"))
         .replace("@list","".join(nav)).replace("@options","".join(options))
         .replace("@screens","".join(sections)).replace("@total",str(len(sections))))
@@ -71,7 +71,7 @@ PAGE="""<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline';style-src 'unsafe-inline'; font-src data:;img-src data:">
-<title>YandexMusicBLD · 0.1.0</title>
+<title>YandexMusicBLD · @version</title>
 <style>
 @font-face{font-family:Manrope;src:url(data:font/ttf;base64,@font) format('truetype');font-weight:300 800;font-display:swap}
 :root{color:#faf7f8;background:#080608;font:550 16px Manrope,sans-serif;--red:#ff3856;--grey:#ada3ad;--rule:#ffffff12;--max:1150px}
@@ -124,7 +124,7 @@ label{position:relative}label:after{content:"";position:absolute;right:13px;top:
 </style>
 <noscript><style>footer button,footer label{display:none}footer{display:flex;justify-content:center}figcaption{display:block}figure{grid-template-rows:minmax(0,1fr) auto;gap:5px}</style></noscript>
 <main>
-<header><img alt="" src="data:image/webp;base64,@icon"><h1>YandexMusicBLD</h1><b>Alpha 0.1.0</b></header>
+<header><img alt="" src="data:image/webp;base64,@icon"><h1>YandexMusicBLD</h1><b>Alpha @version</b></header>
 <nav aria-label="Экраны">@list</nav>
 <section aria-label="Снимки приложения" tabindex="0">@screens</section>
 <footer><span>Android · снимки с эмулятора · тестовые данные</span>
@@ -165,7 +165,7 @@ show(0);
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--screens",type=Path,default=ROOT/"build/screens")
-    p.add_argument("--out",type=Path,default=ROOT/"build/YandexMusicBLD-0.1.0.html")
+    p.add_argument("--out",type=Path,default=ROOT/f"build/YandexMusicBLD-{current_version()[0]}.html")
     p.add_argument("--draft",action="store_true")
     args=p.parse_args()
     generate(args.screens,args.out,args.draft)

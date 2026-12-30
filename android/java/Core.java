@@ -12,11 +12,31 @@ final class Core {
     static native byte[] catalog(byte[] kind,byte[] input);
     static native long[] order(int count,int first,long seed);
     static String clean(String s) { return s==null ? "" : s.replace('\n',' ').replace('\t',' ').replace('\r',' ').replace('\0',' '); }
+    // These Blood policies have no state beyond the supplied viewport and
+    // options. Keep their answers across redraws and returns. Network data,
+    // page contents, playback decisions and user input never go in this LRU.
+    private static final android.util.LruCache<String,String> layouts=new android.util.LruCache<>(64);
+    static void trimLayouts(){layouts.evictAll();}
+    private static boolean layoutPolicy(String op){
+        switch(op){
+            case "rsChrome":case "rsWave":case "motion":case "entityLayout":
+            case "filter":case "saveLabel":return true;
+            default:return false;
+        }
+    }
     static String call(String op, Object... args) {
-        StringBuilder q=new StringBuilder("op\t").append(op).append('\n');
+        StringBuilder q=new StringBuilder(24+args.length*9).append("op\t").append(op).append('\n');
         for(int i=0;i<args.length;i+=2)
             q.append(args[i]).append('\t').append(clean(String.valueOf(args[i+1]))).append('\n');
-        return new String(dispatch(q.toString().getBytes(StandardCharsets.UTF_8)),StandardCharsets.UTF_8);
+        String input=q.toString();
+        boolean keep=layoutPolicy(op)&&input.length()<=384&&input.indexOf('/')<0;
+        if(keep){
+            String saved=layouts.get(input);
+            if(saved!=null)return saved;
+        }
+        String result=new String(dispatch(input.getBytes(StandardCharsets.UTF_8)),StandardCharsets.UTF_8);
+        if(keep&&result.length()<=512)layouts.put(input,result);
+        return result;
     }
     static String journalLabels(String text){
         return new String(dispatch(("op\tlogLabels\n"+text).getBytes(StandardCharsets.US_ASCII)),StandardCharsets.UTF_8);
@@ -32,7 +52,7 @@ final class Core {
         final String id,title,artist,source,cover,format,albumId,artistId;
         final int ms;
         final long localBytes;
-        private String searchable;
+        private volatile String searchable;
         private String published;
         private long relativeDay=Long.MIN_VALUE;
         String episodeDate(){
@@ -43,6 +63,12 @@ final class Core {
             }
             return published;
         }
+        // Initialise the locale data only on screens that use calendar dates.
+        private static final class Dates {
+            static final Locale RU=Locale.forLanguageTag("ru");
+            static final java.time.format.DateTimeFormatter MONTH=java.time.format.DateTimeFormatter.ofPattern("d MMMM",RU);
+            static final java.time.format.DateTimeFormatter YEAR=java.time.format.DateTimeFormatter.ofPattern("d MMMM uuuu 'г.'",RU);
+        }
         static String episodeDay(String raw,java.time.LocalDate today,java.time.ZoneId zone){
             if(raw==null||raw.length()<10||raw.length()>40)return "";
             try{
@@ -50,8 +76,7 @@ final class Core {
                     java.time.OffsetDateTime.parse(raw).atZoneSameInstant(zone).toLocalDate();
                 if(date.equals(today))return "Сегодня";
                 if(date.equals(today.minusDays(1)))return "Вчера";
-                return date.format(java.time.format.DateTimeFormatter.ofPattern(
-                    date.getYear()==today.getYear()?"d MMMM":"d MMMM uuuu 'г.'",Locale.forLanguageTag("ru")));
+                return date.format(date.getYear()==today.getYear()?Dates.MONTH:Dates.YEAR);
             }catch(java.time.DateTimeException bad){return "";}
         }
         static String normalize(String text){
@@ -68,16 +93,26 @@ final class Core {
         boolean matches(String[] terms){
             if(terms==null)return false;
             if(terms.length==0)return true;
-            if(searchable==null)searchable=normalize(artist+" "+title);
-            for(String term:terms)if(!searchable.contains(term))return false;
+            String text=searchable;
+            if(text==null)searchable=text=normalize(artist+" "+title);
+            for(String term:terms)if(!text.contains(term))return false;
             return true;
         }
         final String type,batch,style;
         final int queueRank;
         final boolean explicit;
         private static final String OLD_TAG="  🅴";
+        // A queue occurrence has independent identity and shuffle rank.
+        // Text, local file size and other immutable metadata are already
+        // validated. No JSON round trip or URI parsing is needed here.
+        private Track(Track t,int rank){
+            id=t.id;title=t.title;artist=t.artist;source=t.source;cover=t.cover;
+            format=t.format;ms=t.ms;albumId=t.albumId;artistId=t.artistId;
+            type=t.type;batch=t.batch;style=t.style;localBytes=t.localBytes;
+            explicit=t.explicit;queueRank=rank;searchable=t.searchable;
+        }
         Track atRank(int rank){
-            return new Track(id,title,artist,source,cover,format,ms,albumId,artistId,type,batch,rank,explicit?1:0,style);
+            return new Track(this,rank);
         }
         String look(int field){
             if(style.length()==0)return "";
@@ -135,7 +170,9 @@ final class Core {
         @Override public Track set(int slot,Track item){
             Track before=super.set(slot,item);forgetIndex();return before;
         }
-        void forgetIndex(){byId=null;}
+        private int replacements;
+        long revision(){return ((long)modCount<<32)|(replacements&0xffffffffL);}
+        void forgetIndex(){byId=null;replacements++;}
         private void ensureIndex(){
             if(byId!=null&&indexedAt==modCount)return;
             byId=new HashMap<>((int)(size()/0.75)+1);local=0;
@@ -162,7 +199,10 @@ final class Core {
     static String get(String k){return prefs.getString(k,"");}
     static boolean on(String key){return get(key).equals("1");}
     static void put(String k,String v){prefs.edit().putString(k,v).apply();}
-    static int number(String k,int d){try{return Integer.parseInt(get(k));} catch(Exception e){return d;}}
+    static int number(String k,int d){
+        String value=get(k);if(value.isEmpty())return d;
+        try{return Integer.parseInt(value);}catch(NumberFormatException e){return d;}
+    }
     static String dump(List<Track> items) {
         JSONArray array=new JSONArray();
         for(Track t:items) array.put(t.json());
@@ -170,8 +210,10 @@ final class Core {
     }
     static void load(List<Track> items,String name){
         if(Store.read(name,items))return;
+        String old=get(name);
+        if(old.isEmpty())return;
         try {
-            JSONArray a=new JSONArray(get(name));
+            JSONArray a=new JSONArray(old);
             for(int i=0;i<a.length();i++)items.add(new Track(a.getJSONArray(i)));
         } catch(JSONException ignored){}
     }
@@ -180,8 +222,16 @@ final class Core {
         if(prefs!=null)return;
         app=c.getApplicationContext();
         prefs=app.getSharedPreferences("bld",0);
+        // A retired palette must not select a different screen layout after an upgrade.
+        if("blood".equals(get("theme")))put("theme",on("amoled")?"amoled":"dark");
         Journal.install();
-        for(String k:new String[]{"motion","transitions","covers","autonext","autowave","resume","diagnostics","seamless"})if(!prefs.contains(k))put(k,"1");
+        SharedPreferences.Editor defaults=null;
+        for(String k:new String[]{"motion","transitions","covers","autonext","autowave","resume","diagnostics","seamless"}){
+            if(prefs.contains(k))continue;
+            if(defaults==null)defaults=prefs.edit();
+            defaults.putString(k,"1");
+        }
+        if(defaults!=null)defaults.apply();
         Journal.booted();
     }
     static void saveLibrary(){Store.saveLibrary();}
@@ -194,20 +244,20 @@ final class Core {
         if(Playback.self!=null)Playback.self.editedQueue();
     }
     static void persistLikes(){
-        prefs.edit().putString("likedOrder",new JSONArray(likes).toString()).remove("likes").apply();
-        UserLibrary.rememberLikes();
+        new UserLibrary.Favorites(likes).save();
     }
     static int localCount(){return library.deviceCount();}
+    static long historyRevision;
     static void heard(Track t){
         if(t==null)return;
         if(!history.isEmpty()&&history.get(0).id.equals(t.id))return;
         history.removeIf(x->x.id.equals(t.id));history.add(0,t);
         if(history.size()>160)history.subList(160,history.size()).clear();
-        Store.writeUser("history",history);update();
+        Store.writeUser("history",history);historyRevision++;updateTransport();
     }
     static void enqueue(Track t,boolean next){
         if(queue.isEmpty()||index<0){select(Collections.singletonList(t),0,false);return;}
-        queue.add(next?index+1:queue.size(),new Track(t.json()));
+        queue.add(next?index+1:queue.size(),t.atRank(-1));
         saveQueue();
     }
     static void removeQueued(Track t,int at){
@@ -223,16 +273,17 @@ final class Core {
         library.clear();library.addAll(indexMap.values());
     }
     static void add(Track t){library.removeIf(x->x.id.equals(t.id));library.add(0,t);}
-    static void mergeCloud(Collection<Track> items){
-        if(!Net.signed())return;
+    static boolean mergeCloud(Collection<Track> items){
+        if(!Net.signed())return false;
         for(Track t:items){
             if(t.sameSong(library.lookup(t.id)))continue;
             merge(items,false);
             List<Track> saved=new ArrayList<>(Math.max(0,library.size()-localCount()));
             for(Track song:library)if(!song.local())saved.add(song);
             Store.writeUser("library",saved);
-            return;
+            return true;
         }
+        return false;
     }
     static void select(List<Track> items,int pos,boolean radio){
         select(items,pos,radio,0);
@@ -261,7 +312,9 @@ final class Core {
         List<Track> snapshot=shuffle?QueueOrder.permute(items,pos):new ArrayList<>(items);
         if(shuffle)pos=0;
         Playback.discardSeek();playRevision++;lineupRevision++;queue.clear();queue.addAll(snapshot);index=pos;
-        Store.writeUser("queue",queue);
+        // This private snapshot already owns its contents. A second copy
+        // of a long playlist on every selection adds no isolation.
+        Store.writeSnapshot(Store.userKey("queue"),snapshot);
         SharedPreferences.Editor state=prefs.edit();
         if(!"keep".equals(source))state.putString("origin",source);
         state.putString("index",String.valueOf(pos)).putString("elapsed",Integer.toString(Math.max(0,seek))).putString("wave",radio?"1":"0").apply();
@@ -283,24 +336,40 @@ final class Core {
     static void send(String action){
         Intent i=new Intent(app,Playback.class).setAction(action);
         if(current()==null)return;
+        if("start".equals(action)){
+            FirstWave.selected(current());
+            i.putExtra(Playback.SELECTION,playRevision);
+        }
         // A skip at the end of a dormant queue can be a no-op. It is
         // initiated by a visible activity and must not promise a new FGS.
         boolean skip="next".equals(action)||"prev".equals(action)||"dislike".equals(action);
         if(Playback.self!=null||skip)app.startService(i);else app.startForegroundService(i);
     }
-    interface ScreenUpdates { void refresh(boolean rebuild); }
+    // Independent signals can arrive in the same frame during startup.
+    // Keep them all. A full invalidation always wins over selective binding.
+    static final int UI_SIZES=1,UI_LIKES_SYNC=2,UI_RECOMMENDATIONS=4,
+        UI_AVATAR=8,UI_RELEASES=16,UI_LIKED=32,UI_TRANSPORT=64,UI_FULL=128;
+    interface ScreenUpdates { void refresh(int changes); }
     static ScreenUpdates listener;
-    private static boolean due,layoutDirty;
-    static void update(){requestFrame(true);}
-    static void updateTransport(){requestFrame(false);}
-    private static void requestFrame(boolean rebuild){
-        if(listener==null)return;
-        // A queue, library or screen change always wins over a simultaneous seek.
-        layoutDirty|=rebuild;
-        if(due)return;
-        due=true;android.view.Choreographer.getInstance().postFrameCallback(when->{
-            boolean full=layoutDirty;layoutDirty=false;due=false;
-            if(listener!=null)listener.refresh(full);
+    private static int pendingUi;
+    static long layoutRevision;
+    static void updateSizes(){updatePart(UI_SIZES);}
+    static void update(){layoutRevision++;updatePart(UI_FULL);}
+    static void updateTransport(){updatePart(UI_TRANSPORT);}
+    static void updatePart(int changes){
+        if(listener==null){
+            // No foreground target. Rebind the next time it becomes visible.
+            if((changes&~(UI_FULL|UI_SIZES|UI_TRANSPORT))!=0)layoutRevision++;
+            return;
+        }
+        boolean scheduled=pendingUi!=0;
+        pendingUi|=changes;
+        if(scheduled)return;
+        android.view.Choreographer.getInstance().postFrameCallback(when->{
+            int flags=pendingUi;
+            pendingUi=0;
+            if(listener!=null)listener.refresh(flags);
+            else if((flags&~(UI_FULL|UI_SIZES|UI_TRANSPORT))!=0)layoutRevision++;
         });
     }
     static void moveQueued(int from,int to){
@@ -308,5 +377,8 @@ final class Core {
         if("ignore".equals(newIndex))return;
         Track moved=queue.remove(from);queue.add(to,moved);index=Integer.parseInt(newIndex);saveQueue();update();
     }
-    static String clock(int ms){int s=Math.max(0,ms)/1000;return String.format(Locale.ROOT,"%d:%02d",s/60,s%60);}
+    static String clock(int ms){
+        int s=Math.max(0,ms)/1000,seconds=s%60;
+        return (s/60)+(seconds<10?":0":":")+seconds;
+    }
 }

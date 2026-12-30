@@ -56,7 +56,31 @@ final class UserLibrary {
         if(index<0||index>=queue.size())index=queue.isEmpty()?-1:0;
         Playback.actualFormat="";Playback.error="";
     }
-    static void rememberLikes(){
+    /** Prepare the ordered local and account copies in a single pass.
+     * The owner checks the auth generation before publishing the result. */
+    static final class Favorites {
+        final String json,remote;
+        Favorites(Collection<String> ids){
+            StringBuilder all=new StringBuilder(ids.size()*12+2).append('[');
+            StringBuilder cloud=new StringBuilder(ids.size()*10);
+            for(String id:ids){
+                if(all.length()>1)all.append(',');
+                if(Store.trackKey(id)){
+                    // Track keys contain only ASCII letters, numbers, - and _.
+                    all.append('"').append(id).append('"');
+                    if(cloud.length()!=0)cloud.append(',');
+                    cloud.append(id);
+                }else all.append(org.json.JSONObject.quote(id));
+            }
+            json=all.append(']').toString();remote=cloud.toString();
+        }
+        void save(){
+            SharedPreferences.Editor state=prefs.edit().putString("likedOrder",json).remove("likes");
+            if(Net.signed())state.putString(Store.userKey("savedLikes"),remote);
+            state.apply();
+        }
+    }
+    private static void rememberLikes(){
         if(!Net.signed())return;
         StringJoiner order=new StringJoiner(",");
         for(String id:likes)if(Store.trackKey(id))order.add(id);
@@ -90,7 +114,7 @@ final class UserLibrary {
         library.removeIf(t->!t.local());library.forgetIndex();likes.removeIf(id->!id.startsWith("content:"));
         history.clear();history.addAll(deviceHistory());
         prefs.edit().remove("uid").remove("login").remove("profileName").remove("profileIcon").remove("queue").remove("access").remove("refreshToken")
-            .remove("likedOrder").remove("likes").apply();
+            .remove("likedOrder").remove("likes").remove(StationSnapshot.KEY).apply();
         restoreQueue("device",null);persistLikes();
         FirstWave.invalidate();Transfers.initQueue();Artwork.invalidate();Offline.refresh();
     }

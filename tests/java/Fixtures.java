@@ -12,10 +12,28 @@ import static app.local.yandexmusicbld.Core.*;
 // No Internet permission and no real API constants are present in this build.
 // Every unsupported operation fails locally, including unrecognised mutations.
 final class Fixtures {
-    static volatile int network,streamError,waveError;
+    static volatile int network=2,streamError,waveError,limitedReads;
+    static volatile boolean artistImage;
+    static volatile java.util.concurrent.CountDownLatch stationGate,albumGate,continuationGate;
+    static final java.util.concurrent.atomic.AtomicInteger albumReads=new java.util.concurrent.atomic.AtomicInteger();
+    static volatile boolean stationsEmpty,stationsFail;
+    static final java.util.concurrent.atomic.AtomicInteger stationsAsked=new java.util.concurrent.atomic.AtomicInteger();
     static final java.util.concurrent.atomic.AtomicInteger blockedRequests=new java.util.concurrent.atomic.AtomicInteger();
+    static volatile boolean measureWave;
+    static volatile java.util.concurrent.CountDownLatch coversStarted,coversRelease;
+    static volatile java.util.concurrent.CountDownLatch audioStall,disconnected;
+    static volatile boolean disconnectOnMain;
+    // Only the transport suite enables this gate. Other suites (including
+    // the timed run) never stall the source lookup.
+    static volatile String blockedStream="";
+    static final java.util.concurrent.atomic.AtomicInteger blockedStreamReads=new java.util.concurrent.atomic.AtomicInteger();
+    static final java.util.concurrent.atomic.AtomicInteger cancelledStreamReads=new java.util.concurrent.atomic.AtomicInteger();
+    static final java.util.concurrent.atomic.AtomicLong audioBytes=new java.util.concurrent.atomic.AtomicLong();
     static volatile boolean retryBlock,holdLogin,likesError;
     static volatile String customLikes="";
+    static volatile String ramFormat="";
+    private static String ramAsset="";
+    private static byte[] ramBody;
     private static volatile byte[] media;
     static final java.util.concurrent.atomic.AtomicInteger artReads=new java.util.concurrent.atomic.AtomicInteger();
     static final String user="1010101030",opaque="a02d4ed2-67f3-4afd-8612-12c345678901";
@@ -50,6 +68,7 @@ final class Fixtures {
         String base="/users/"+user;
         JSONObject obj=new JSONObject();
         if(path.equals("/account/status"))obj.put("account",new JSONObject().put("uid",user).put("login","atlas").put("displayName","Александр"));
+        else if(path.equals("/account/about"))obj.put("avatarId","42/offline-avatar");
         else if(path.equals("/account/settings")){
             if(post==null)obj.put("aiContentReductionEnabled",true);
             else if(post.equals("aiContentReductionEnabled=false"))events.add("reduction-off");
@@ -122,8 +141,13 @@ final class Fixtures {
                 obj.put("podcast_episodes",new JSONObject().put("results",new JSONArray().put(track(6))));
             }
         }else if(path.equals("/wheel/new")){
+            stationsAsked.incrementAndGet();
+            java.util.concurrent.CountDownLatch gate=stationGate;
+            if(gate!=null&&!gate.await(120,java.util.concurrent.TimeUnit.SECONDS))throw new IOException();
+            if(stationsFail)throw new Net.Status(503);
             JSONArray result=new JSONArray();int i=0;
             for(String label:new String[]{"В дорогу","Бодрое утро","Снова в эфире","Моя музыка"}){
+                if(stationsEmpty)break;
                 result.put(new JSONObject().put("data",new JSONObject().put("wave",new JSONObject()
                     .put("name",label).put("seeds",new JSONArray().put("activity:trial"+(++i))))));
             }
@@ -257,8 +281,9 @@ final class Fixtures {
         }else if(path.equals("/artists/105/brief-info")){
             obj.put("artist",new JSONObject().put("likesCount",62462).put("description",new JSONObject().put("text","Группа из Перми")));
         }else if(path.equals("/artists/105/info")){
-            obj.put("artist",new JSONObject().put("id",105).put("name","Север"))
-               .put("stats",new JSONObject().put("lastMonthListeners",1276048));
+            JSONObject artist=new JSONObject().put("id",105).put("name","Север");
+            if(artistImage)artist.put("cover",new JSONObject().put("uri","avatars.yandex.net/get-music-content/99990/fixture-artist/%%"));
+            obj.put("artist",artist).put("stats",new JSONObject().put("lastMonthListeners",1276048));
         }else if(path.equals("/artists/105/blocks/artist-release")){
             obj.put("release",new JSONObject().put("album",new JSONObject().put("title","Чистый свет")
                 .put("type","single").put("id",205)).put("releaseDate","2026-04-04"));
@@ -279,6 +304,9 @@ final class Fixtures {
                .put("volumes",new JSONArray().put(new JSONArray()
                     .put(track(2).put("pubDate","2023-08-03T14:00:00Z")).put(track(3).put("pubDate","invalid"))));
         }else if(path.equals("/albums/205/with-tracks")){
+            albumReads.incrementAndGet();
+            java.util.concurrent.CountDownLatch gate=albumGate;
+            if(gate!=null&&!gate.await(25,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("test timeout");
             obj.put("title","Чистый свет").put("year",2026).put("type","single")
                .put("artists",new JSONArray().put(new JSONObject().put("name","Север").put("id",105)))
                .put("description","Две композиции в одном издании.")
@@ -287,15 +315,43 @@ final class Fixtures {
             obj.put("seeds",new JSONArray().put("user:onyourwave"));
         }else if(path.equals("/rotor/session/new")||path.equals("/rotor/session/test-session/tracks")){
             JSONObject body=new JSONObject(post);
+            java.util.concurrent.CountDownLatch gate=continuationGate;
+            if(body.has("queue")&&gate!=null&&!gate.await(45,java.util.concurrent.TimeUnit.SECONDS))
+                throw new IOException("continuation gate timed out");
             if(body.has("queue")&&waveError!=0)throw new Net.Status(waveError);
             if(!body.has("queue")&&!body.getJSONArray("seeds").getString(0).equals("user:onyourwave"))throw new IOException();
             JSONArray rows=new JSONArray();
-            for(int i:new int[]{3,2,6,4})rows.put(new JSONObject().put("track",track(i)));
+            if(measureWave){
+                // Fresh test identifiers isolate the disk cache without clearing any app data.
+                long baseId=80000000L+android.os.SystemClock.elapsedRealtime()%10000000;
+                for(int i=0;i<12;i++){
+                    long id=baseId+i;
+                    rows.put(new JSONObject().put("track",track(i%6+1).put("id",id)
+                        .put("coverUri","art.invalid/"+id+"/%%")));
+                }
+            }else for(int i:new int[]{3,2,6,4})rows.put(new JSONObject().put("track",track(i)));
             obj.put("sequence",rows).put("radioSessionId","test-session").put("batchId","test-batch");
         }else if(path.equals("/get-file-info")){
+            String gate=blockedStream;
+            if(!gate.isEmpty()&&dest.getQuery().contains("trackId="+gate+"&")){
+                blockedStreamReads.incrementAndGet();
+                long deadline=android.os.SystemClock.elapsedRealtime()+35000;
+                try{
+                    while(gate.equals(blockedStream)){
+                        Net.guard();
+                        if(android.os.SystemClock.elapsedRealtime()>deadline)throw new IOException("gate timeout");
+                        android.os.SystemClock.sleep(24);
+                    }
+                }catch(InterruptedIOException interrupted){
+                    cancelledStreamReads.incrementAndGet();throw interrupted;
+                }
+            }
             if(streamError!=0){blockedRequests.incrementAndGet();throw new Net.Status(streamError);}
             if(!dest.getQuery().contains("sign="))throw new IOException();
-            if(dest.getQuery().contains("trackId=44088&")){
+            if(!ramFormat.isEmpty()){
+                obj.put("downloadInfo",new JSONObject().put("codec","m4a".equals(ramFormat)?"aac-mp4":ramFormat)
+                    .put("url","https://audio.invalid/window/test."+ramFormat));
+            }else if(dest.getQuery().contains("trackId=44088&")){
                 String query=dest.getQuery();
                 if(!query.contains("codecs=mp3&"))throw new IOException("codec mismatch");
                 boolean lower=query.contains("quality=lq&");
@@ -318,8 +374,17 @@ final class Fixtures {
     }
     static synchronized HttpsURLConnection range(String link,long at)throws Exception{
         URL url=Net.url(link);
-        if(url.getHost().equals("art.invalid")){
-            artReads.incrementAndGet();
+        if(url.getPath().startsWith("/missing/"))throw new Net.Status(404);
+        boolean avatar=link.equals("https://avatars.yandex.net/get-yapic/42/offline-avatar/islands-retina-50");
+        boolean album= url.getPath().startsWith("/get-music-content/99990/fixture-album/");
+        if(artistImage&&url.getHost().equals("avatars.yandex.net")&&(album||url.getPath().startsWith("/get-music-content/99990/fixture-artist/"))){
+            android.graphics.Bitmap picture=VisualParity.art(album?0:1);
+            ByteArrayOutputStream data=new ByteArrayOutputStream();
+            picture.compress(android.graphics.Bitmap.CompressFormat.PNG,90,data);picture.recycle();
+            return new Data(url,data.toByteArray(),at);
+        }
+        if(avatar||url.getHost().equals("art.invalid")){
+            if(!avatar)artReads.incrementAndGet();
             android.graphics.Bitmap picture=android.graphics.Bitmap.createBitmap(480,480,android.graphics.Bitmap.Config.ARGB_8888);
             picture.eraseColor(0xff12ad78);
             ByteArrayOutputStream data=new ByteArrayOutputStream();
@@ -327,9 +392,22 @@ final class Fixtures {
             return new Data(url,data.toByteArray(),at);
         }
         if(!url.getHost().equals("audio.invalid"))throw new Net.Status(404);
+        if(url.getPath().startsWith("/window/")){
+            String name=url.getPath().substring("/window/".length());
+            if(!name.matches("test[.](?:mp3|m4a|flac)"))throw new Net.Status(404);
+            if(!name.equals(ramAsset)){
+                try(InputStream is=app.getAssets().open(name);ByteArrayOutputStream buf=new ByteArrayOutputStream()){
+                    byte[] b=new byte[32768];int n;
+                    while((n=is.read(b))!=-1)buf.write(b,0,n);
+                    ramBody=buf.toByteArray();ramAsset=name;
+                }
+            }
+            return new Data(url,ramBody,at);
+        }
         if(link.endsWith("/refuse"))throw new Net.Status(451);
         if(link.endsWith("/range-unsupported"))throw new Net.Status(416);
-        if(link.endsWith("/limited")&&at>0)throw new Net.Status(429);
+        if(at>0&&link.endsWith("/limited")){limitedReads++;throw new Net.Status(429);}
+        if(at>0&&link.endsWith("/unsupported-seek")){limitedReads++;throw new Net.Status(416);}
         if(link.endsWith(".lrc"))return new Data(url,"[00:00.01]Глава 1\n[00:14.00]Глава 2".getBytes(StandardCharsets.UTF_8),at);
         if(media==null){
             try(InputStream is=app.getAssets().open("test.flac");ByteArrayOutputStream buf=new ByteArrayOutputStream()){
@@ -341,7 +419,41 @@ final class Fixtures {
     static final class Data extends HttpsURLConnection {
         final byte[] body;final int at;final boolean range;
         Data(URL url,byte[] content,long pos){super(url);body=content;at=(int)Math.max(0,pos);range=pos>=0;}
-        public InputStream getInputStream(){return new ByteArrayInputStream(body,at,body.length-at);}
+        private void stall()throws IOException{
+            java.util.concurrent.CountDownLatch begun=audioStall,closed=disconnected;
+            if(begun==null||closed==null)throw new IOException("unexpected gate");
+            begun.countDown();
+            try{
+                if(!closed.await(30,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("gate timeout");
+            }catch(InterruptedException e){throw new InterruptedIOException();}
+            throw new InterruptedIOException("closed by user");
+        }
+        public InputStream getInputStream()throws IOException{
+            if(audioStall!=null){
+                if(getURL().getPath().equals("/stalled-open"))stall();
+                if(getURL().getPath().equals("/stalled-read"))return new InputStream(){
+                    @Override public int read()throws IOException{stall();return -1;}
+                };
+            }
+            if(!measureWave&&getURL().getPath().startsWith("/slow-art/")){
+                java.util.concurrent.CountDownLatch started=coversStarted,release=coversRelease;
+                if(started!=null&&release!=null){
+                    started.countDown();
+                    try{
+                        if(!release.await(45,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("cover gate");
+                    }catch(InterruptedException e){throw new InterruptedIOException();}
+                }
+            }
+            if(!measureWave||!getURL().getHost().equals("audio.invalid"))return new ByteArrayInputStream(body,at,body.length-at);
+            return new ByteArrayInputStream(body,at,body.length-at){
+                @Override public int read(byte[] b,int off,int len){
+                    int n=super.read(b,off,len);if(n>0)audioBytes.addAndGet(n);return n;
+                }
+                @Override public int read(){
+                    int n=super.read();if(n>=0)audioBytes.incrementAndGet();return n;
+                }
+            };
+        }
         public int getResponseCode(){return range?206:200;}
         public String getContentType(){return "audio/flac";}
         public long getContentLengthLong(){return body.length-at;}
@@ -349,7 +461,13 @@ final class Fixtures {
             if("Content-Range".equals(name))return "bytes "+at+"-"+(body.length-1)+"/"+body.length;
             return "ETag".equals(name)?"qa":null;
         }
-        public void disconnect(){}
+        public void disconnect(){
+            java.util.concurrent.CountDownLatch done=disconnected;
+            if(done!=null&&getURL().getPath().startsWith("/stalled-")){
+                if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())disconnectOnMain=true;
+                done.countDown();
+            }
+        }
         public void connect(){}
         public boolean usingProxy(){return false;}
         public String getCipherSuite(){return "test-only";}

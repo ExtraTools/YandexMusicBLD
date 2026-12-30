@@ -23,7 +23,7 @@ final class RsPreferences {
     private final String onPage;
     static boolean accepts(String page){
         switch(page){
-            case "profile":case "settings":case "opt":case "storage":case "appearance":
+            case "soundPrefs":case "filePrefs":case "tastePrefs":case "profile":case "profileLinks":case "settings":case "opt":case "storage":case "appearance":
             case "releaseSettings":case "releaseMore":case "journal":case "equalizer":case "playback":
             case "quality":case "about":case "transfers":case "navigation":return true;
             default:return false;
@@ -35,7 +35,6 @@ final class RsPreferences {
         onPage=host.page;
         boolean same=m.prefPanel!=null&&onPage.equals(m.prefPanel.onPage);
         switches=same?m.prefPanel.switches:new HashMap<>();
-        activeChoices=same?m.prefPanel.activeChoices:new HashMap<>();
         gutter=16+Math.max(0,(m.contentWidth()-680)/2);
         span=m.contentWidth()-gutter*2;
         surface=PANEL;
@@ -183,32 +182,15 @@ final class RsPreferences {
         return v;
     }
     void source(){
-        new RsQuality(m,block(m.col(),W,12,8),null);
+        m.refreshSignal=new RsQuality(m,block(m.col(),W,12,8),null)::refresh;
     }
     void identity(){
-        FrameLayout surface=block(new RsLibrary.Rounded(m),120,8,12);
-        surface.setBackground(rounded(0xff121118,dp(18)));surface.setClipToOutline(true);
-        m.layer(surface,new RsGlow(m,true),F,F,0,0,0);
-        boolean member=Net.signed();String who=get("profileName"),user=get("login"),pic=get("profileIcon");
-        if(who.isEmpty()){who=user;user="Яндекс ID";}
-        if(who.isEmpty())who="Яндекс Музыка";
-        LinearLayout content=m.layer(surface,m.row(),F,F,0,0,0);
-        m.inset(content,16,0);
-        int size=span>=302?68:54;
-        if(!pic.isEmpty()&&member&&Artwork.visible()){
-            CoverView face=m.add(content,new CoverView(m),size,size);
-            Artwork.card(face,"avatars.yandex.net/get-yapic/"+pic+"/islands-200",dp(size),true);
-        }else{
-            Art face=m.add(content,new Art(m,"profile",WHITE,29),size,size);
-            face.setBackground(panel(0x16ffffff,size/2,0x47ffffff));
-        }
-        m.spacer(content,16);
-        LinearLayout details=m.add(content,m.col(),0,W,1);
-        TextView heading=m.add(details,m.one(member?who:span>=376?"Войти через Яндекс":"Войти",22,820,WHITE),F,32);
-        heading.setAutoSizeTextTypeUniformWithConfiguration(14,22,1,TypedValue.COMPLEX_UNIT_DIP);
-        TextView account=m.add(details,m.one(member?user:"Моя волна и лайки",14,580,0xdfffffff),F,25);
-        account.setShadowLayer(dp(4),0,dp(1),0xaa000000);
-        m.hit(surface,member?"site:account":"login",member?"Яндекс ID · "+who:"Войти через Яндекс");
+        boolean wide=m.contentWidth()>=456&&m.viewport(true)<=464;
+        int height=wide?Math.min(184,Math.max(136,m.viewport(true)-m.pageInset()-86)):222;
+        FrameLayout surface=m.add(m.body,new FrameLayout(m),F,height);
+        int top=m.root.getPaddingTop();
+        surface.getLayoutParams().height+=top;
+        ProfileBanner.bind(m,surface,top,wide);
     }
     void brand(){
         FrameLayout hero=block(new RsLibrary.Rounded(m),120,8,0);
@@ -229,21 +211,23 @@ final class RsPreferences {
         m.add(row,new Art(m,glyph,MARK,22),22,22);m.spacer(row,12);
         m.add(row,m.txt(text,15,400,PAPER),0,W,1).setLetterSpacing(0);
     }
-    void shortcuts(){
-        LinearLayout bar=block(m.row(),80,12,12);
-        String[] glyph={"eqsmall","disk","download"},id={"equalizer","storage","updates"},title={"Эквалайзер","Память","Обновления"};
-        for(int i=0;i<3;i++){
-            if(i!=0)m.spacer(bar,8);
-            LinearLayout tile=m.add(bar,m.col(),0,F,1);
-            tile.setGravity(Gravity.CENTER);tile.setBackground(rounded(PANEL,dp(18)));m.hit(tile,id[i],title[i]);
-            m.add(tile,new Art(m,glyph[i],PAPER,24),40,33);
-            TextView word=m.add(tile,m.one(title[i],14,780,PAPER),F,26);
-            m.inset(word,4,0);word.setGravity(Gravity.CENTER);
-            word.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,TypedValue.COMPLEX_UNIT_DIP);
-        }
+    void profileHeading(String title,String links){
+        LinearLayout row=block(m.row(),54,12,0);
+        TextView caption=m.add(row,m.one(title,22,810,PAPER),0,F,1);
+        caption.setGravity(Gravity.CENTER_VERTICAL);caption.setLetterSpacing(-.024f);
+        if(android.os.Build.VERSION.SDK_INT>=28)caption.setAccessibilityHeading(true);
+        TextView link=m.add(row,m.one(links,14,730,PAPER),W,44);
+        m.inset(link,16,0);link.setGravity(Gravity.CENTER);
+        link.setBackground(rounded(PANEL,dp(22)));m.hit(link,"profileLinks",links);
     }
     void section(String s){section(s,"");}
     void section(String s,String anchor){
+        if(profile||"settings".equals(onPage)){
+            TextView label=block(m.txt(s,15,730,DIM),W,11,8);
+            label.setPadding(dp(6),0,0,0);
+            if(android.os.Build.VERSION.SDK_INT>=28)label.setAccessibilityHeading(true);
+            return;
+        }
         TextView title=block(m.txt(s,19,700,PAPER),W,0,0);
         if(!anchor.isEmpty())title.setTag("section:"+anchor);
         title.setMinHeight(dp(48));title.setPadding(dp(4),dp(17),dp(4),dp(4));title.setGravity(Gravity.TOP);title.setLetterSpacing(0);
@@ -267,13 +251,39 @@ final class RsPreferences {
         });
     }
     private final Map<String,Boolean> switches;
-    private final Map<String,Integer> activeChoices;
     SwitchFace toggle(String key,boolean next){
         Boolean was=switches.put(key,next);
         return new SwitchFace(m,next,was!=null&&was!=next&&RsStrip.effects());
     }
+    /** Keep a pressed row, its accessibility focus and the running scroll
+     * in place. Settings that change the layout still use the full Blood
+     * policy so dependent rows and their descriptions stay in sync. */
+    boolean toggleChanged(String key){
+        if(m.prefPanel!=this||!onPage.equals(m.page))return false;
+        switch(key){
+            case "preload":if(!onPage.equals("opt"))return false;break;
+            case "transitions":case "motion":case "savePrefetch":
+            case "addToEnd":case "autowave":case "resume":case "plainLyrics":
+            case "private":case "wifi":case "saveLikes":case "fullUpdate":
+            case "seamless":case "updateWifi":break;
+            default:return false;
+        }
+        String id="toggle:"+key;
+        View item=m.body.findViewWithTag("jump:"+id);
+        if(!(item instanceof LinearLayout))return false;
+        LinearLayout row=(LinearLayout)item;
+        View last=row.getChildAt(row.getChildCount()-1);
+        if(!(last instanceof SwitchFace))return false;
+        boolean enabled=on(key);
+        switches.put(id,enabled);
+        checked(row,enabled);
+        TextView state=row.findViewWithTag("switch-value");
+        if(state!=null)state.setText(enabled?"Включено":"Выключено");
+        ((SwitchFace)last).change(enabled);
+        return true;
+    }
     static final class SwitchFace extends View{
-        final boolean yes;
+        private boolean yes;
         final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int active,off;
         private float fraction;
@@ -287,10 +297,17 @@ final class RsPreferences {
         }
         @Override protected void onAttachedToWindow(){
             super.onAttachedToWindow();
-            if(!play)return;
-            play=false;
-            movement=android.animation.ValueAnimator.ofFloat(fraction,yes?1f:0f);
-            movement.setDuration(150);movement.setInterpolator(RsStrip.EASE);
+            if(play)change(yes);
+        }
+        void change(boolean enabled){
+            yes=enabled;play=false;
+            if(movement!=null){movement.cancel();movement=null;}
+            float target=yes?1f:0f;
+            if(!RsStrip.effects()||!isAttachedToWindow()||fraction==target){
+                fraction=target;invalidate();return;
+            }
+            movement=android.animation.ValueAnimator.ofFloat(fraction,target);
+            movement.setDuration(Math.round(112+93*Math.abs(target-fraction)));movement.setInterpolator(RsStrip.EASE);
             movement.addUpdateListener(v->{fraction=(Float)v.getAnimatedValue();invalidate();});
             movement.start();
         }
@@ -302,7 +319,7 @@ final class RsPreferences {
             float w=getWidth(),h=getHeight(),r=h*.5f;
             brush.setColor(Main.mix(off,active,fraction));
             c.drawRoundRect(0,0,w,h,r,r,brush);
-            brush.setColor(yes?0xff171717:WHITE);c.drawCircle(r+(w-h)*fraction,r,r-dp(3),brush);
+            brush.setColor(Main.mix(WHITE,0xff171717,fraction));c.drawCircle(r+(w-h)*fraction,r,r-dp(3),brush);
         }
     }
     void navigation(String[] option){
@@ -335,14 +352,34 @@ final class RsPreferences {
         journalButton(row,"Открыть патч",false,()->m.act("manualPatch"));
         journalButton(row,"Открыть APK",false,()->m.act("manualApk"));
     }
+    private void category(String id,String name,String value,String symbol){
+        LinearLayout list=card();
+        LinearLayout line=m.add(list,m.row(),F,W);
+        if(list.getChildCount()>1)rule(line,54);
+        line.setMinimumHeight(dp(60));m.inset(line,16,9);
+        m.hit(line,id,name);line.setTag("jump:"+id);
+        int ink=light?0xff414146:0xffdbdbdf;
+        m.add(line,new Art(m,symbol,ink,23),24,32);
+        m.spacer(line,14);
+        boolean below=!value.isEmpty()&&(span<330||id.endsWith("Prefs")||value.length()>12
+            ||m.getResources().getConfiguration().fontScale>1.08f);
+        LinearLayout labels=m.add(line,m.col(),0,W,1);
+        m.add(labels,m.txt(name,16,650,PAPER),F,W);
+        if(below){m.spacer(labels,2);m.add(labels,m.txt(value,13,500,DIM),F,W);}
+        else if(!value.isEmpty()){
+            m.spacer(line,5);m.add(line,m.one(value,14,550,DIM),W,W);
+        }
+        m.spacer(line,6);m.add(line,new Art(m,"chevron",DIM,18),18,26);
+    }
     void item(String id,String title,String desc,String symbol){
+        if(profile||onPage.equals("settings")){category(id,title,desc,symbol);return;}
         if("quality".equals(onPage)&&"downloadQuality".equals(id)){
             TextView button=journalButton(block(m.row(),52,4,0),title,false,()->m.act(id));
             button.setTag("jump:"+id);
             if(!desc.isEmpty())button.setContentDescription(title+". "+desc);
             return;
         }
-        boolean url=id.startsWith("site:"),hasIcon=profile||url&&!onPage.equals("about")&&!onPage.equals("settings");
+        boolean url=id.startsWith("site:"),hasIcon=url&&!onPage.equals("about")&&!onPage.equals("settings");
         boolean option=id.startsWith("theme:")||id.startsWith("quality:");
         boolean toggle=id.startsWith("toggle:")||id.equals("fadeSwitch")||id.equals("artStorage");
         boolean danger=id.equals("clearAudio")||id.equals("cancelDownload")||id.equals("clearLog");
@@ -352,7 +389,7 @@ final class RsPreferences {
         row.setMinimumHeight(dp(56));m.inset(row,16,12);
         m.hit(row,id,title);row.setTag("jump:"+id);
         if(hasIcon){
-            m.add(row,new Art(m,"settings".equals(symbol)?"eqsmall":symbol,DIM,23),24,30);
+            m.add(row,new Art(m,"settings".equals(symbol)?"eqsmall":symbol,DIM,22),24,30);
             m.spacer(row,12);
         }
         LinearLayout text=m.add(row,m.col(),0,W,1);
@@ -365,7 +402,10 @@ final class RsPreferences {
             m.spacer(text,spacing);
             TextView detail=m.add(text,m.txt(desc,14,400,DIM),F,W);
             detail.setLineSpacing(dp(1),1);detail.setMinHeight(dp(17));
+            if(toggle&&("Включено".equals(desc)||"Выключено".equals(desc)))detail.setTag("switch-value");
             if(id.equals("eqPick"))detail.setTag("tone-preset");
+            if(id.equals("artStorage")||id.equals("storage"))artLabel=detail;
+            if(id.equals("downloads"))downloadLabel=detail;
             if(id.equals("forgetDownloads")){
                 int epoch=Net.epoch,left=Transfers.left(),errors=Transfers.errors();
                 row.setOnClickListener(v->{
@@ -395,9 +435,6 @@ final class RsPreferences {
             row.setSelected(active);row.setContentDescription(title+(desc.isEmpty()?"":". "+desc)+(active?". Выбрано":""));
             if(active)m.add(row,new Art(m,"check",MARK,21),24,32);
             else m.spacer(row,24);
-        }else if(id.equals("downloadQuality")){
-            Art action=m.add(row,new Art(m,"download",ON_ACCENT,20),38,38);
-            action.setBackground(rounded(ACCENT,dp(19)));
         }else if(url)m.add(row,new Art(m,"external",DIM,24),24,32);
         else m.add(row,new Art(m,"chevron",DIM,24),24,32).setTranslationX(dp(6));
         if(id.equals("licenses")&&onPage.equals("about")){
@@ -485,45 +522,61 @@ final class RsPreferences {
         if(value>0)put("lastArtLimit",""+value);
         put("budget",""+value);
         Main.worker.execute(()->{Artwork.reduce();Offline.refresh();});
-        host.changed();
+        if(value<=0||host.prefPanel==null||host.prefPanel.artMeter==null||!host.prefPanel.refreshSizes())
+            host.changed();
+    }
+    /** The row, its accessibility focus and the pressed ripple survive a
+     * second tap. Reversals start at the actual on-screen fill. */
+    private static final class Choice {
+        final TextView label;
+        final GradientDrawable tile;
+        final String description;
+        final int off=(PAPER&0xffffff)|0x17000000,ink=PAPER,active=ACCENT;
+        float amount;
+        android.animation.ValueAnimator movement;
+        Choice(TextView text,String description,boolean chosen){
+            label=text;this.description=description;
+            tile=rounded(off,dp(12));text.setBackground(tile);
+            text.setForeground(new RippleDrawable(ColorStateList.valueOf(0x24ffcf00),null,rounded(-1,dp(12))));
+            select(chosen,false);
+        }
+        void draw(float t){
+            amount=t;
+            int opacity=Math.round(Color.alpha(off)+(Color.alpha(active)-Color.alpha(off))*t);
+            tile.setColor((opacity<<24)|(Main.mix(off,active,t)&0xffffff));
+            label.setTextColor(Main.mix(ink,0xff161619,t));
+        }
+        void select(boolean chosen,boolean animate){
+            if(animate&&label.isSelected()==chosen)return;
+            label.setSelected(chosen);
+            label.setContentDescription(description+(chosen?", выбрано":""));
+            if(movement!=null){movement.cancel();movement=null;}
+            float target=chosen?1:0;
+            if(!animate||!RsStrip.effects()||amount==target){draw(target);return;}
+            movement=android.animation.ValueAnimator.ofFloat(amount,target);
+            movement.setDuration(170);movement.setInterpolator(RsMotion.MOVE);
+            movement.addUpdateListener(v->draw((Float)v.getAnimatedValue()));
+            movement.start();
+        }
     }
     private void choices(String id,int[] values,int selected,java.util.function.IntConsumer listener){
         LinearLayout row=m.add(card(),m.row(),F,48);m.inset(row,8,0);
         boolean time=id.equals("fade");
-        Integer previous=activeChoices.put(id,selected);
-        boolean animate=previous!=null&&previous!=selected&&RsStrip.effects();
-        int fill=(PAPER&0xffffff)|0x17000000,ink=0xff161619;
+        Choice[] options=new Choice[values.length];
+        int max=Math.max(10,Math.min(15,(span-12-4*values.length)*10/(32*values.length)));
         for(int i=0;i<values.length;i++){
             if(i!=0)m.spacer(row,4);
             int value=values[i];
-            boolean chosen=selected==value;
             String label=time?value+" с":value>=1024?value/1024+" ГБ":Integer.toString(value);
-            TextView control=m.add(row,m.one(label,15,600,chosen?ink:PAPER),0,F,1);
-            control.setSelected(chosen);control.setTag("choice:"+id+":"+value);
+            TextView control=m.add(row,m.one(label,15,600,PAPER),0,F,1);
+            control.setTag("choice:"+id+":"+value);
             control.setGravity(Gravity.CENTER);control.setLetterSpacing(0);
-            control.setContentDescription(label+(!time&&value<1024?" МБ":"")+(chosen?", выбрано":""));
-            int max=Math.max(10,Math.min(15,(span-12-4*values.length)*10/(32*values.length)));
             control.setAutoSizeTextTypeUniformWithConfiguration(9,max,1,TypedValue.COMPLEX_UNIT_DIP);
-            int color=chosen?ACCENT:fill;
-            GradientDrawable tile=rounded(color,dp(12));control.setBackground(tile);
-            control.setForeground(new RippleDrawable(ColorStateList.valueOf(0x24ffcf00),null,rounded(-1,dp(12))));
-            if(animate&&(chosen||value==previous)){
-                int from=chosen?fill:ACCENT;tile.setColor(from);
-                int initial=chosen?PAPER:ink,target=chosen?ink:PAPER;
-                control.setTextColor(initial);
-                control.post(()->{
-                    if(!control.isAttachedToWindow())return;
-                    android.animation.ValueAnimator v=android.animation.ValueAnimator.ofArgb(from,color);
-                    v.setDuration(140);v.setInterpolator(new android.view.animation.DecelerateInterpolator());
-                    v.addUpdateListener(a->{
-                        tile.setColor((int)a.getAnimatedValue());
-                        control.setTextColor(Main.mix(initial,target,a.getAnimatedFraction()));
-                    });
-                    v.start();
-                });
-            }
+            Choice choice=options[i]=new Choice(control,label+(!time&&value<1024?" МБ":""),selected==value);
             control.setOnClickListener(v->{
-                if(v.isAttachedToWindow()&&!chosen)listener.accept(value);
+                if(!v.isAttachedToWindow()||m.prefPanel!=this||v.isSelected())return;
+                for(Choice option:options)option.select(option==choice,true);
+                listener.accept(value);
             });
         }
     }
@@ -533,26 +586,53 @@ final class RsPreferences {
         choices("fade",new int[]{2,4,6,8,10},time,value->{
             put("fade",""+value);put("priorFade",""+value);
             if(Playback.self!=null)Playback.self.option("fade");
-            m.changed();
         });
         m.spacer(card(),10);
+    }
+    private TextView streamLabel,artLabel,downloadLabel;
+    private Meter artMeter,streamMeter;
+    private boolean hasArt,hasStreams;
+    private static String musicLimit(int value){
+        return "Лимит кэша · "+(value>=1024?value/1024+" ГБ":value+" МБ");
+    }
+    boolean refreshSizes(){
+        int art=artBudget();
+        if("opt".equals(onPage)){
+            if(artLabel==null)return false;
+            if(art>0)artLabel.setText(m.mb(Offline.art())+" из "+art+" МБ");
+            return true;
+        }
+        if(!"storage".equals(onPage))return false;
+        // A newly available Clear action is a structural change.
+        if(hasStreams!=(Offline.stream()>0)||hasArt!=(Offline.art()>0))return false;
+        if(artMeter!=null)artMeter.bind(m.mb(Offline.art()),Offline.art(),art);
+        if(artLabel!=null&&art>0)artLabel.setText("Лимит "+art+" МБ");
+        if(downloadLabel!=null)downloadLabel.setText(m.mb(Offline.audio()));
+        if(streamMeter!=null){
+            int limit=number("audioMB",256);
+            streamMeter.bind(m.mb(Offline.stream()),Offline.stream(),limit);
+            streamLabel.setText(musicLimit(limit));
+        }
+        return true;
     }
     void cache(String type){
         boolean art=type.equals("art");
         int limit=art?artBudget():number("audioMB",256);
         long bytes=art?Offline.art():Offline.stream();
+        if(art)hasArt=bytes>0;else hasStreams=bytes>0;
         if(art||on("musicCache")){
-            new Meter().bind(m.mb(bytes),bytes,limit);
+            Meter meter=new Meter();
+            if(art)artMeter=meter;else streamMeter=meter;
+            meter.bind(m.mb(bytes),bytes,limit);
             int[] limits=art?new int[]{64,128,256,512}:new int[]{128,256,512,1024,2048};
             choices(art?"art":"stream",limits,limit,target->{
                 if(art)setCoverLimit(m,target);
-                else{put("audioMB",""+target);StreamCache.trim();m.changed();}
+                else{put("audioMB",""+target);StreamCache.trim();if(!refreshSizes())m.changed();}
             });
             if(art)m.spacer(card(),10);
             else{
                 LinearLayout note=m.add(card(),m.col(),F,W);m.inset(note,16,12);
-                String units=limit>=1024?limit/1024+" ГБ":limit+" МБ";
-                m.add(note,m.txt("Лимит кэша · "+units,16,500,PAPER),F,W);
+                streamLabel=m.add(note,m.txt(musicLimit(limit),16,500,PAPER),F,W);
                 m.spacer(note,3);
                 TextView hint=m.add(note,m.txt("Записи удалятся через 7 дней без прослушивания или раньше, если нужно место.",14,500,DIM),F,W);
                 hint.setLineSpacing(dp(1),1);

@@ -42,7 +42,7 @@ final class RsDevices {
         if(!valid())return;
         if(state==null)draw(new Devices.State(),"Не удалось получить список устройств. Повторить",true);
         else draw(state,state.options.isEmpty()?"Открой Яндекс Музыку на другом устройстве":"",false);
-        sheet.size(true);
+        sheet.fit();
     }
     private void draw(Devices.State state,String info,boolean retry){
         LinearLayout content=sheet.content;
@@ -70,7 +70,7 @@ final class RsDevices {
                 hint.setOnClickListener(v->{
                     if(!valid())return;
                     draw(new Devices.State(),"Ищем устройства…",false);
-                    sheet.size(true);devices.snapshot(this);
+                    sheet.fit();devices.snapshot(this);
                 });
             }
         }

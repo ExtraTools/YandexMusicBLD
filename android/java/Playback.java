@@ -14,7 +14,13 @@ public final class Playback extends Service {
     static long sleepAt;
     static boolean sleepEnd;
     static boolean playing(){return self!=null&&self.wants;}
+    static int visualSpeed(){
+        return playing()&&!waiting()&&self.front.track==current()?self.front.appliedSpeed:0;
+    }
     static boolean waiting(){return self==null||!self.ready()||self.seeking||self.front.buffering;}
+    static boolean opening(Track t){
+        return self!=null&&self.front!=null&&self.front.track==t&&self.front.opening();
+    }
     // The currently selected item can be visible without a running service
     // after process restoration. Keep explicit seeks in memory even if the
     // user opted out of saving progress across launches.
@@ -27,7 +33,8 @@ public final class Playback extends Service {
     static void discardSeek(){stagedTrack=null;}
     static int elapsed(){
         if(staged())return stagedPosition;
-        if(self!=null&&self.front!=null&&self.front.track==current())return self.front.position();
+        if(self!=null&&self.front!=null&&self.front.track==current())
+            return self.seeking?self.front.lastPosition:self.front.position();
         return on("resume")?number("elapsed",0):0;
     }
     static int duration(){
@@ -70,6 +77,7 @@ public final class Playback extends Service {
         update();
     }
     private Deck front,next,tail;
+    private WaveBatch continuation;
     // Android may reclaim a paused playback service while the track sheet is
     // open. Retain the last measurement only for this exact queue selection.
     // No URI, player, media bytes, login or Activity is kept alive.
@@ -95,6 +103,11 @@ public final class Playback extends Service {
         Measurement info=measurement;
         return info!=null&&info.applies(t)?info.label:t.format;
     }
+    static String speedLabel(){
+        int value=number("speed",100);
+        int fraction=Math.abs(value%100);
+        return (value<0?"-":"")+Math.abs(value/100)+","+(fraction<10?"0":"")+fraction+"×";
+    }
     static String signal(Track t){return signal(t,false);}
     static String signal(Track t,boolean panel){return signal(t,panel?"signalCard":"signal");}
     static String signal(Track t,String layout){
@@ -105,15 +118,20 @@ public final class Playback extends Service {
         return call(layout,"observed",last||actual&&source.measured?1:0,"actual",actual?1:0,
             "format",actual?source.label:last?info.label:t.format,"medium",actual?source.medium:last?info.medium:t.local()?"document":"",
             "channels",actual?source.channels:last?info.channels:0,"bits",actual?source.bits:last?info.bits:0,"equalizer",get("equalizer"),"speed",get("speed"),
-            "speedLabel",String.format(java.util.Locale.ROOT,"%.2f×",number("speed",100)/100f).replace('.',','));
+            "speedLabel",speedLabel());
     }
     private Listening listen;
     private MediaSession session;
     private final SessionQueue mediaQueue=new SessionQueue();
     MediaSession.Token controllerToken(){return session.getSessionToken();}
     private PendingIntent openPlayer;
+    // These six actions belong to one service and contain no song data.
+    // Rebuilding a card for artwork or play/pause needs no new Binder calls
+    // to register their PendingIntents. A new service gets a fresh noticeId.
+    private final PendingIntent[] controls=new PendingIntent[7];
     // SystemUI keys its media controls by notification id. Removing a card
     // can asynchronously stop a new session if it reuses that key.
+    static final String SELECTION="selectionRevision";
     private static final String NOTICE="playbackNotice";
     private int noticeId,previousNotice;
     private Track publishedTrack;
@@ -131,7 +149,9 @@ public final class Playback extends Service {
         Artwork.obtain(t,207,bitmap->{
             if(released||!artworkEnabled||current()!=t||artworkFor!=t)return;
             artwork=bitmap;
-            h.post(()->{if(!released&&artworkFor==t&&current()==t)publish(false);});
+            // A memory hit happens synchronously inside publish(). Let the
+            // in-progress publication carry the image in that case.
+            h.post(()->{if(!released&&artworkFor==t&&current()==t&&publishedArt!=artwork)publish(false);});
         });
     }
     private AudioFocusRequest focus;
@@ -274,8 +294,11 @@ public final class Playback extends Service {
         replan();state();
     }
     PendingIntent command(String a,int n){
+        PendingIntent cached=controls[n];
+        if(cached!=null)return cached;
         Intent action=new Intent(this,Playback.class).setAction(a).putExtra(NOTICE,noticeId);
-        return PendingIntent.getService(this,(noticeId<<3)|n,action,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        return controls[n]=PendingIntent.getService(this,(noticeId<<3)|n,action,
+            PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
     }
     void state(){publish(true);}
     // No queue/content changes. The session position still needs to be exact.
@@ -331,6 +354,12 @@ public final class Playback extends Service {
     public int onStartCommand(Intent intent,int flags,int id){
         if(current()==null||intent==null){stopSelf();return START_NOT_STICKY;}
         String a=intent.getAction();
+        // Selections may be delivered together after a cold service start.
+        // Old commands must not restart the most recently selected track.
+        if("start".equals(a)&&intent.getLongExtra(SELECTION,playRevision)!=playRevision){
+            if(front==null&&!waitingMore)stopSelfResult(id);
+            return START_NOT_STICKY;
+        }
         int source=intent.getIntExtra(NOTICE,noticeId);
         // An explicit Play on the previous card may revive a killed process.
         // Once the new service has started, no old button may change it.
@@ -364,6 +393,7 @@ public final class Playback extends Service {
     }
     private void cancelTransition(){
         h.removeCallbacks(prime);
+        if(!waitingMore&&continuation!=null){continuation.request.cancel();continuation=null;}
         if(next!=null){next.close();next=null;}
         endOverlap();
     }
@@ -391,17 +421,25 @@ public final class Playback extends Service {
         h.removeCallbacks(prime);
         if(!ready()||!wants||seeking||front.buffering||failedPrime||tail!=null)return;
         if(previewing()){excerpt(false);return;}
-        int pos=candidate();if(pos<0)return;
-        Track t=queue.get(pos);
+        if(front.track!=current())return;
+        int pos=candidate();
+        boolean tailBatch=pos<0&&index==queue.size()-1&&continuation==null&&mayWarmWave();
+        if(pos<0&&!tailBatch)return;
+        Track t=tailBatch?null:queue.get(pos);
         if(next!=null&&next.track!=t){next.close();next=null;}
-        boolean saved=t.local()||Offline.playable(t);
+        boolean saved=t!=null&&(t.local()||Offline.playable(t));
         String cmd=call("transition","playing",1,"autonext",get("autonext"),"repeat",get("repeat"),
-            "position",elapsed(),"duration",duration(),"next",1,"nextLen",t.ms,"episode",current().spoken()?1:0,
-            "nextEpisode",t.spoken()?1:0,"sleepEnd",sleepEnd?1:0,"speed",speed(),"eco",get("eco"),
+            "position",elapsed(),"duration",duration(),"next",1,"nextLen",tailBatch?0:t.ms,"episode",current().spoken()?1:0,
+            "tailBatch",tailBatch?1:0,"nextEpisode",t!=null&&t.spoken()?1:0,"sleepEnd",sleepEnd?1:0,"speed",speed(),"eco",get("eco"),
             "savePrefetch",get("savePrefetch"),"preload",get("preload"),"fade",number("fade",0),
             "local",saved?1:0,"offline",get("offline"),"primed",next!=null&&next.ready?1:0,"pending",next!=null?1:0);
         if("prime".equals(cmd)){
-            next=new Deck(this,t,0);next.open(null);
+            if(tailBatch){
+                continuation=new WaveBatch(false);
+                continuation.fetch();
+            }else if(saved||!on("wifi")||Net.transport()==2){
+                next=new Deck(this,t,0);next.open(null);
+            }
         }else if(cmd.startsWith("alarm\t")){
             h.postDelayed(prime,Math.max(45,Long.parseLong(cmd.substring(6))));
         }else if(cmd.startsWith("blend\t")&&next!=null&&next.ready){
@@ -448,12 +486,22 @@ public final class Playback extends Service {
         }
         readyTrack();
     }
+    static int signalRevision;
+    boolean ownsSignal(Deck deck){
+        return !released&&deck==front&&deck.ready&&deck.track==current();
+    }
+    void signalChanged(Deck deck){
+        if(!ownsSignal(deck))return;
+        actualFormat=deck.label;remember(deck);signalRevision++;updateTransport();
+    }
     private void readyTrack(){
         if(current()==null||front.track!=current())return;
         if(Devices.override())route();
         // A queue item is not a library mutation. Persist recent plays in
         // the bounded history, and albums/likes only on explicit actions.
-        if(wants){update();resume();}else state();
+        signalRevision++;
+        if(wants)resume();else progressChanged();
+        if(front!=null&&ownsSignal(front))front.completeSignal();
     }
     void complete(Deck deck){
         if(deck==tail){endOverlap();considerNext();return;}
@@ -468,10 +516,15 @@ public final class Playback extends Service {
     }
     void seekDone(Deck deck){
         if(deck!=front)return;
-        seeking=false;failedPrime=false;considerNext();progressChanged();
+        deck.resetClock();seeking=false;failedPrime=false;considerNext();progressChanged();
     }
     private void report(String reason){
-        if(listen!=null){listen.end(reason,elapsed());listen=null;}
+        if(listen!=null){
+            // A direct selection can replace the queue before the service
+            // receives the start intent. Report the position of the old deck.
+            int at=front!=null&&front.track!=current()?front.position():elapsed();
+            listen.end(reason,at);listen=null;
+        }
     }
     void step(String action){
         if(current()==null||released)return;
@@ -515,32 +568,102 @@ public final class Playback extends Service {
         report(end?"finish":"dislike".equals(action)?"dislike":"skip");
         index=selected;put("index",Integer.toString(index));loadTrack(0);
     }
+    /** One request can move from speculative to demanded without racing
+     * two calls to the same station. Playback state belongs to this looper. */
+    private final class WaveBatch {
+        final MediaRequest request=new MediaRequest();
+        final Track song=current();
+        final long playback=playRevision,lineup=lineupRevision;
+        final int owner=Net.epoch;
+        final boolean freshWave;
+        final String session,station,history;
+        String refusal;
+        WaveBatch(boolean fresh){
+            freshWave=fresh;
+            session=fresh?"":get("session");station=fresh?"":get("station");
+            StringJoiner played=new StringJoiner(",");
+            for(int i=Math.max(0,queue.size()-20);i<queue.size();i++)
+                if(!queue.get(i).local())played.add(queue.get(i).id);
+            history=played.toString();
+        }
+        boolean matches(){
+            return !released&&owner==Net.epoch&&song==current()&&playback==playRevision&&
+                lineup==lineupRevision&&!on("offline")&&(freshWave||session.equals(get("session")));
+        }
+        void fetch(){
+            Net.station(owner,request,()->{
+                try{
+                    Net.Batch page=Net.continueWave(session,history,station);
+                    if(page.tracks.isEmpty())throw new java.io.IOException();
+                    h.post(()->complete(page));
+                }catch(Exception e){
+                    String message=Net.explain(e);
+                    boolean denied=e instanceof Net.Status;
+                    h.post(()->{
+                        if(continuation!=this)return;
+                        if(waitingMore){continuation=null;failed(message);}
+                        else{
+                            // Keep playing the current track. Do not retry
+                            // a server refusal at the boundary automatically.
+                            failedPrime=true;
+                            if(denied)refusal=message;else continuation=null;
+                        }
+                    });
+                }
+            });
+        }
+        void complete(Net.Batch page){
+            if(continuation!=this)return;
+            continuation=null;
+            boolean requested=waitingMore;
+            waitingMore=false;
+            if(!matches()){
+                if(requested&&song==current()&&owner==Net.epoch&&!released)
+                    failed(on("offline")?"Включён офлайн-режим":"Очередь изменилась");
+                return;
+            }
+            if(!requested&&(!wants||!mayWarmWave()))return;
+            if(freshWave){
+                prefs.edit().putString("station","").putString("session",page.session).putString("wave","1")
+                    .putString("origin",call("origin","radio",1)).apply();
+                queue.clear();
+            }else if(!page.session.isEmpty()&&!page.session.equals(session))put("session",page.session);
+            if(queue.size()>120){
+                int removed=queue.size()-90;
+                queue.subList(0,removed).clear();
+                index-=removed;
+            }
+            if(requested)index=queue.size();
+            queue.addAll(page.tracks);
+            // saveQueue also rearms the regular single-song preload alarm.
+            // Appending never moves the playing index or sends a play event.
+            saveQueue();
+            if(!requested){
+                Journal.event("wave_batch_ready",page.tracks.size());
+                updateTransport();return;
+            }
+            put("elapsed","0");
+            if(wants)loadTrack(0);else state();
+        }
+    }
+    private boolean mayWarmWave(){
+        return on("wave")&&on("preload")&&!on("private")&&!on("offline")&&Net.signed()
+            &&!get("session").isEmpty()&&(!on("wifi")||Net.transport()==2);
+    }
     void more(){more(false);}
     void more(boolean freshWave){
         if(waitingMore)return;
+        WaveBatch pending=!freshWave&&continuation!=null&&continuation.matches()?continuation:null;
+        if(pending!=null)continuation=null;
         drop();wants=true;waitingMore=true;state();
-        int request=generation,epoch=Net.epoch;
-        String session=freshWave?"":get("session");
-        StringJoiner played=new StringJoiner(",");
-        for(int i=Math.max(0,queue.size()-20);i<queue.size();i++)if(!queue.get(i).local())played.add(queue.get(i).id);
-        Net.async(epoch,()->{
-            try{
-                final Net.Batch fresh=Net.continueWave(session,played.toString(),freshWave?"":get("station"));
-                if(fresh.tracks.isEmpty())throw new java.io.IOException();
-                h.post(()->{
-                    if(request!=generation||epoch!=Net.epoch)return;
-                    waitingMore=false;
-                    if(freshWave){
-                        prefs.edit().putString("station","").putString("session",fresh.session).putString("wave","1")
-                            .putString("origin",call("origin","radio",1)).apply();
-                        queue.clear();
-                    }else if(!fresh.session.isEmpty())put("session",fresh.session);
-                    if(queue.size()>120)queue.subList(0,queue.size()-90).clear();
-                    index=queue.size();queue.addAll(fresh.tracks);saveQueue();put("elapsed","0");
-                    if(wants)loadTrack(0);else state();
-                });
-            }catch(Exception e){h.post(()->{if(request==generation)failed(Net.explain(e));});}
-        });
+        if(pending!=null){
+            if(pending.refusal!=null){failed(pending.refusal);return;}
+            continuation=pending;
+            Journal.event("wave_batch_reused",1);
+        }else{
+            continuation=new WaveBatch(freshWave);
+            continuation.fetch();
+        }
     }
     void finishTrack(){
         report("finish");pause();seek(0);put("elapsed","0");
@@ -548,6 +671,7 @@ public final class Playback extends Service {
     void drop(){
         report("skip");cancelTransition();generation++;waitingMore=false;failedPrime=false;seeking=false;
         pendingReplay=null;h.removeCallbacks(reopen);
+        if(continuation!=null){continuation.request.cancel();continuation=null;}
         if(front!=null){front.close();front=null;}
         h.removeCallbacks(checkpoint);
     }
@@ -563,6 +687,15 @@ public final class Playback extends Service {
         return true;
     }
     void loadTrack(int from){
+        // A skip may arrive while the next decoder is still preparing.
+        // Transfer ownership *before* drop() so the callback can finish on
+        // the new front deck. Never adopt a stale account, format or seek.
+        Deck prepared=null;
+        if(next!=null&&next.track==current()&&next.epoch==Net.epoch&&next.quality.equals(get("quality"))
+                &&from==0&&!staged()&&!previewing()&&!next.track.spoken()&&(!on("family")||!next.track.explicit)
+                &&(!on("offline")||next.local||next.track.local())){
+            prepared=next;next=null;
+        }
         drop();wants=true;regain=false;error="";lastOverlapMs=0;
         Track t=current();if(t==null){stopSelf();return;}
         if(on("family")&&t.explicit){
@@ -573,7 +706,18 @@ public final class Playback extends Service {
         else if(from==0&&t.spoken()&&on("resume")&&!on("private"))from=number(Listening.positionKey(t),0);
         discardSeek();
         put("elapsed",String.valueOf(from));
-        measurement=null;actualFormat=t.format;front=new Deck(this,t,from);state();front.open(null);
+        measurement=null;actualFormat=t.format;signalRevision++;
+        if(prepared!=null){
+            front=prepared;
+            if(front.media==null)Artwork.audioStarting(front,t);
+            Journal.event("reuse_next",front.ready?1:0);
+            if(front.ready)prepared(front);else progressChanged();
+        }else{
+            front=new Deck(this,t,from);
+            Artwork.audioStarting(front,t);
+            // Resolve the source in parallel with publishing the notification.
+            front.open(null);progressChanged();
+        }
         Journal.event("load_track",t.local()?0:1);
     }
     void decoderError(Deck deck,int what,int extra){
@@ -615,7 +759,7 @@ public final class Playback extends Service {
         failed(reason);
     }
     void failed(String reason){
-        report("stop");drop();wants=false;error=reason;manager.abandonAudioFocusRequest(focus);state();
+        report("stop");drop();wants=false;error=reason;signalRevision++;manager.abandonAudioFocusRequest(focus);state();
     }
     void resume(){
         regain=false;
@@ -626,7 +770,7 @@ public final class Playback extends Service {
         wants=true;
         if(!ready()){reopenPending();progressChanged();return;}
         if(manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){Journal.event("audio_focus_blocked",1);failed("Звук занят другим приложением");return;}
-        try{gain();if(!front.media.isPlaying())front.media.start();}
+        try{gain();if(!front.media.isPlaying()){front.media.start();front.resetClock();}}
         catch(IllegalStateException e){Journal.error("media_start_error",e);failed("Не удалось запустить звук");return;}
         if(front.appliedSpeed!=speed()){
             try{front.speed(speed());}catch(Exception e){Journal.error("speed_error",e);put("speed","100");error="Скорость недоступна на этом устройстве";}
@@ -647,7 +791,7 @@ public final class Playback extends Service {
         if(abandon)manager.abandonAudioFocusRequest(focus);
         if(ready()){
             try{
-                front.media.pause();int at=elapsed();
+                front.media.pause();front.resetClock();int at=elapsed();
                 if(listen!=null)listen.paused(at);
                 put("elapsed",on("resume")?String.valueOf(at):"0");
             }catch(IllegalStateException ex){drop();}
@@ -658,7 +802,8 @@ public final class Playback extends Service {
         switch(what){
             case "equalizer":applyFx();return;
             case "saveArt":case "covers":publish(false);return;
-            case "private":if(on("private"))listen=null;return;
+            case "private":if(on("private"))listen=null;break;
+            case "wifi":break;
             case "family":
                 if(on("family")&&current()!=null&&current().explicit){
                     boolean play=wants;

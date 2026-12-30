@@ -2,13 +2,20 @@ package app.local.yandexmusicbld;
 
 import java.io.*;
 import java.util.BitSet;
+import java.util.concurrent.atomic.AtomicReference;
 
-// A sparse read-through cache. A partial response is never promoted to an
-// offline file. Android extractors may seek to an index at the end of an M4A
-// before reading the rest of the track.
+// The extractor may seek to a trailing index before playing from the start.
+// The disk mode promotes only complete responses. The streaming mode keeps
+// a small rolling window and never opens a file.
 final class RangeFile implements Closeable {
     interface Source {InputStream open(long position)throws IOException;}
+    interface Completed {void accept(RangeFile file)throws IOException;}
+    private final Completed completed;
     static final int BLOCK=65536;
+    // Many extractors only need the signature to pick a decoder. Don't
+    // wait for 64 KiB on a slow link or start a second request to probe it.
+    static final int PREFIX=8192;
+    private byte[] head;
     final File inProgress,complete;
     final long length;
     volatile AudioHeader audio;
@@ -16,14 +23,29 @@ final class RangeFile implements Closeable {
     private final Source source;
     private final RandomAccessFile storage;
     private final BitSet ready;
+    private final Window window;
+    // Android usually consumes a block in many small reads. Keep the last
+    // complete block in the existing transfer buffer, including on disk hits.
     private final byte[] scratch=new byte[BLOCK];
-    private volatile InputStream stream;
+    private int resident=-1;
+    private long directEnd=-1;
+    private final AtomicReference<InputStream> stream=new AtomicReference<>();
     private long position=-1;
     private volatile boolean cancelled;
-    private boolean published,closed;
+    private volatile boolean published,closed;
     private int filled;
 
+    RangeFile(long bytes,Source source)throws IOException{
+        if(bytes<=0||bytes>1073741824L)throw new IOException("size");
+        length=bytes;this.source=source;
+        inProgress=complete=null;storage=null;ready=null;completed=null;count=0;
+        window=new Window();
+    }
     RangeFile(File temp,File target,long bytes,Source source)throws IOException{
+        this(temp,target,bytes,source,RangeFile::publish);
+    }
+    RangeFile(File temp,File target,long bytes,Source source,Completed completed)throws IOException{
+        this.completed=completed;window=null;
         if(bytes<=0||bytes>1073741824L)throw new IOException("size");
         this.source=source;this.inProgress=temp;this.complete=target;this.length=bytes;
         count=(int)((length+BLOCK-1)/BLOCK);ready=new BitSet(count);
@@ -31,34 +53,117 @@ final class RangeFile implements Closeable {
         storage.setLength(0);
     }
     private void stopStream(){
-        InputStream s=stream;stream=null;
+        InputStream s=stream.getAndSet(null);
         if(s!=null)try{s.close();}catch(IOException ignored){}
     }
-    void cancel(){cancelled=true;stopStream();}
+    void signalCancel(){cancelled=true;}
+    void cancel(){signalCancel();stopStream();}
     synchronized int readAt(long at,byte[] buffer,int offset,int size)throws IOException{
         if(cancelled||closed)throw new IOException("closed");
         if(offset<0||size<0||offset>buffer.length-size||at<0)throw new IOException("bounds");
         if(size==0)return 0;
         if(at>=length)return -1;
         int idx=(int)(at/BLOCK);
-        if(!ready.get(idx))fill(idx);
-        int n=(int)Math.min(Math.min((long)size,length-at),BLOCK-at%BLOCK);
-        storage.seek(at);storage.readFully(buffer,offset,n);
+        int within=(int)(at%BLOCK);
+        int n=(int)Math.min(Math.min((long)size,length-at),BLOCK-within);
+        if(window!=null)return window.read((int)at,buffer,offset,n);
+        if(idx==0&&within+n<=PREFIX&&length>PREFIX&&!ready.get(0)){
+            if(head==null){
+                byte[] prefix=new byte[PREFIX];
+                receive(0,prefix,0,PREFIX);
+                head=prefix;
+                try{audio=AudioHeader.read(prefix,PREFIX);}catch(IOException ignored){}
+            }
+            System.arraycopy(head,within,buffer,offset,n);
+            return n;
+        }
+        if(idx!=resident){
+            // Index probes and one-off seeks into an already stored block
+            // only need a handful of bytes. Keep the playing block hot.
+            // Promote the probed block only on a second sequential read.
+            if(ready.get(idx)&&(at!=directEnd||within==0)){
+                directEnd=-1;
+                storage.seek(at);
+                storage.readFully(buffer,offset,n);
+                directEnd=at+n;
+                return n;
+            }
+            // A short read, retry or cancellation can overwrite half of
+            // scratch. Never treat it as the previous block in that case.
+            resident=-1;
+            if(!ready.get(idx))fill(idx);
+            else{
+                long start=(long)idx*BLOCK;
+                storage.seek(start);
+                storage.readFully(scratch,0,(int)Math.min(BLOCK,length-start));
+            }
+            resident=idx;
+        }
+        directEnd=-1;
+        System.arraycopy(scratch,within,buffer,offset,n);
         return n;
     }
-    private void fill(int idx)throws IOException{
-        long start=(long)idx*BLOCK;int wanted=(int)Math.min(BLOCK,length-start);
+    // Keep the first 64 KiB for repeated extractor probes and the most
+    // recent 192 KiB in 8 KiB pages. Fetch only pages that have been read.
+    // A skipped or paused track never starts an unbounded download.
+    private final class Window {
+        private static final int HEADER=BLOCK/PREFIX,SLOTS=24;
+        private final byte[][] pages=new byte[SLOTS][];
+        private final int[] tags=new int[SLOTS];
+        private int headerMask;
+        int read(int at,byte[] buffer,int offset,int size)throws IOException{
+            int copied=0;
+            while(copied<size){
+                int pos=at+copied,page=pos/PREFIX,within=pos%PREFIX;
+                int begin=page*PREFIX;
+                int valid=(int)Math.min(PREFIX,length-begin);
+                int take=Math.min(size-copied,valid-within);
+                if(page<HEADER){
+                    int bit=1<<page;
+                    if((headerMask&bit)==0){
+                        receive(begin,scratch,begin,valid);
+                        headerMask|=bit;
+                        int headerBytes=(int)Math.min(BLOCK,length);
+                        int all=(1<<((headerBytes+PREFIX-1)/PREFIX))-1;
+                        if(page==0||headerMask==all){
+                            try{audio=AudioHeader.read(scratch,headerMask==all?headerBytes:valid);}
+                            catch(IOException ignored){}
+                        }
+                    }
+                    System.arraycopy(scratch,pos,buffer,offset+copied,take);
+                }else{
+                    int slot=page%SLOTS;
+                    if(tags[slot]!=page){
+                        if(pages[slot]==null)pages[slot]=new byte[PREFIX];
+                        // A failed partial transfer invalidates the old page.
+                        tags[slot]=0;
+                        receive(begin,pages[slot],0,valid);
+                        tags[slot]=page;
+                    }
+                    System.arraycopy(pages[slot],within,buffer,offset+copied,take);
+                }
+                copied+=take;
+            }
+            if(position==length)stopStream();
+            return copied;
+        }
+    }
+    private void receive(long start,byte[] buffer,int offset,int wanted)throws IOException{
+        int have=0;
         for(int attempt=0;;attempt++){
             if(cancelled)throw new InterruptedIOException();
             try{
-                if(position!=start||stream==null){
-                    stopStream();stream=source.open(start);position=start;
+                // A short transfer may have already filled most of this
+                // block. Reopen at the first unread byte, preserving the
+                // checked prefix rather than downloading it a second time.
+                long resume=start+have;
+                if(position!=resume||stream.get()==null){
+                    stopStream();stream.set(source.open(resume));position=resume;
                 }
-                InputStream active=stream;
+                InputStream active=stream.get();
                 if(active==null||cancelled)throw new InterruptedIOException();
-                int have=0;
                 while(have<wanted){
-                    int n=active.read(scratch,have,wanted-have);
+                    int n=active.read(buffer,offset+have,wanted-have);
                     if(n<1)throw new EOFException("short response");
                     if(cancelled)throw new InterruptedIOException();
                     have+=n;position+=n;
@@ -69,18 +174,37 @@ final class RangeFile implements Closeable {
                 if(attempt>0||cancelled)throw error;
             }
         }
-        if(idx==0)try{audio=AudioHeader.read(scratch,wanted);}catch(IOException ignored){}
+    }
+    private void fill(int idx)throws IOException{
+        long start=(long)idx*BLOCK;
+        int wanted=(int)Math.min(BLOCK,length-start);
+        int already=idx==0&&head!=null?PREFIX:0;
+        if(already!=0)System.arraycopy(head,0,scratch,0,already);
+        receive(start+already,scratch,already,wanted-already);
+        if(idx==0){
+            head=null;
+            try{audio=AudioHeader.read(scratch,wanted);}catch(IOException ignored){}
+        }
         storage.seek(start);storage.write(scratch,0,wanted);ready.set(idx);
         if(++filled==count){
             stopStream();
-            storage.getFD().sync();
-            if(!cancelled)published=inProgress.renameTo(complete);
+            if(!cancelled)completed.accept(this);
         }
+    }
+    // Called at most once by the owner after every block has been
+    // written. The owner serializes publication with close(). Readers
+    // may still seek, so do not hold their monitor across the disk flush.
+    boolean publish()throws IOException{
+        if(storage==null||published||closed||filled!=count)return false;
+        storage.getFD().sync();
+        published=inProgress.renameTo(complete);
+        return published;
     }
     boolean published(){return published;}
     @Override public synchronized void close()throws IOException{
         if(closed)return;
         closed=true;stopStream();
+        if(storage==null)return;
         try{storage.close();}finally{if(!published)inProgress.delete();}
     }
 }

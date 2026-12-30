@@ -1,8 +1,6 @@
 package app.local.yandexmusicbld;
 
 import android.app.*;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.view.*;
 import android.widget.*;
@@ -16,122 +14,143 @@ import static app.local.yandexmusicbld.Main.W;
 // row without rebuilding the player, losing focus or moving the outer scroll.
 final class Wheel {
     private final Main host;
-    private LinearLayout holder;
-    private HorizontalScrollView bar;
-    private String selection="",owner="";
-    private List<String[]> stations=new ArrayList<>();
-    private boolean running;
-    private long checked;
-    private int revision;
+    private String selection="",owner="",filters="";
+    private List<String[]> stations=Collections.emptyList();
+    private boolean running,incognito;
+    private long retryAt;
+    private int revision,epoch;
+    private float offset=1;
     RsStations carousel;
+    private String[] picked,active;
+    private MusicMark.Choice pickedMark,activeMark;
     private static final String[][] standard={
         {"user:favorite","Любимые","Твои лайки","","#F32150","heart",""},
         {"","Настроить","Мою волну","","#C11D60","tune",""},
-        {"","Все волны","Под настроение","","#9D3264","all",""}
+        {"","Новая волна","Слушать","","#9D3264","fresh",""}
     };
     Wheel(Main screen){host=screen;}
     void clear(){
-        selection=owner="";running=false;checked=0;revision++;stations.clear();holder=null;bar=null;carousel=null;
+        selection=owner=filters="";running=false;retryAt=0;revision++;stations=Collections.emptyList();
+        carousel=null;offset=1;picked=active=null;pickedMark=activeMark=null;
     }
-    void render(){render(null,0,0,0,0);}
-    void rs(FrameLayout parent,int left,int top,int width,int height){render(parent,left,top,width,height);}
-    private void render(FrameLayout parent,int left,int top,int width,int height){
+    void leave(){
+        if(carousel!=null){offset=carousel.position();carousel=null;}
+    }
+    void forget(){
+        clear();prefs.edit().remove(StationSnapshot.KEY).apply();
+    }
+    void rs(FrameLayout parent,int left,int top,int width,int height){
         if(!Net.signed()||on("offline"))return;
-        if(!owner.equals(Net.uid())){clear();owner=Net.uid();}
-        if(parent!=null){
-            if(height<76)return;
-            float old=carousel==null?1:carousel.position();
-            bar=null;holder=null;
-            carousel=host.layer(parent,new RsStations(host,width,height,left>0,old,this::bindTap),width,height,0,left,top);
-            bind();
-        }else{
-            int oldX=bar==null?0:bar.getScrollX();
-            carousel=null;
-            bar=host.add(host.body,new HorizontalScrollView(host),F,146);
-            bar.setOverScrollMode(View.OVER_SCROLL_NEVER);bar.setHorizontalScrollBarEnabled(false);
-            holder=host.row();bar.addView(holder);host.inset(holder,14,2);bind();
-            if(oldX>0){HorizontalScrollView page=bar;bar.post(()->{if(page==bar)page.scrollTo(oldX,0);});}
+        if(!owner.equals(Net.uid())||epoch!=Net.epoch||incognito!=on("private")){
+            clear();owner=Net.uid();epoch=Net.epoch;incognito=on("private");
         }
-        String seed=on("wave")?get("station"):"";
+        // Decide what to show BEFORE attaching any clickable tiles. A request
+        // in flight is different from a completed, genuinely empty response.
+        refresh();
+        if(height<76)return;
+        if(carousel!=null)offset=carousel.position();
+        if(carousel!=null&&carousel.reusable(width,height,left>0)){
+            if(carousel.getParent() instanceof ViewGroup)((ViewGroup)carousel.getParent()).removeView(carousel);
+        }else carousel=new RsStations(host,width,height,left>0,offset,this::bindTap);
+        host.layer(parent,carousel,width,height,0,left,top);
+        bind();
+    }
+    private String seed(){
+        if(on("private")||on("eco")||!on("wave"))return "";
+        String seed=get("station");
         if(Store.trackKey(seed))seed="track:"+seed;
-        if(seed.equals("favorites"))seed="user:favorite";
-        if(on("private")||on("eco"))seed="";
-        if(running||selection.equals(seed)&&checked!=0&&SystemClock.elapsedRealtime()-checked<180000)return;
-        selection=seed;
-        final String context=seed;
+        return seed.equals("favorites")?"user:favorite":seed;
+    }
+    private void refresh(){
+        final String context=seed(),key=StationSnapshot.context(context);
+        if(!selection.equals(key)){
+            String next=StationSnapshot.context("");
+            if(!filters.equals(next)||stations.isEmpty())stations=StationSnapshot.restore(key);
+            filters=next;selection=key;retryAt=0;
+        }else if(running||SystemClock.elapsedRealtime()<retryAt)return;
         final int request=++revision,e=Net.epoch;
-        running=true;checked=SystemClock.elapsedRealtime();
+        running=true;
         Net.async(e,()->{
-            List<String[]> fresh=new ArrayList<>();
+            List<String[]> response;
             try{
-                String data=Net.decode("wheel",Net.bytes("wheel",context,""));
-                Set<String> seen=new HashSet<>();
-                for(String row:data.split("\n")){
-                    String[] fields=row.split("\t",-1);
-                    if(fields.length!=7||fields[0].isEmpty()||!seen.add(fields[0]))continue;
-                    fresh.add(fields);if(fresh.size()==16)break;
-                }
-            }catch(Exception ex){Journal.event("wheel_error",ex instanceof Net.Status?((Net.Status)ex).code:-1);}
+                response=StationSnapshot.rows(Net.decode("wheel",Net.bytes("wheel",context,"")));
+            }catch(Exception ex){
+                Journal.event("wheel_error",ex instanceof Net.Status?((Net.Status)ex).code:-1);
+                response=Collections.emptyList();
+            }
+            final List<String[]> fresh=response;
             Net.ui.post(()->{
                 if(request!=revision)return;
                 running=false;
-                if(e!=Net.epoch||host.isDestroyed()||!owner.equals(Net.uid())||on("offline"))return;
-                if(!fresh.isEmpty())stations=fresh;
-                if(!on("private"))for(String[] option:fresh)rememberName(option[0],option[1]);
-                if(host.page.equals("home")&&!fresh.isEmpty()&&(carousel!=null||bar!=null&&bar.getScrollX()==0))bind();
+                if(e!=Net.epoch||host.isDestroyed()||on("offline")||incognito!=on("private")
+                        ||!key.equals(StationSnapshot.context(seed())))return;
+                retryAt=SystemClock.elapsedRealtime()+(fresh.isEmpty()?30_000:180_000);
+                if(!fresh.isEmpty()){
+                    StationSnapshot.save(key,fresh);
+                    if(sameStations(stations,fresh))return;
+                    stations=fresh;
+                }else if(!stations.isEmpty())return;
+                if(host.page.equals("home")&&carousel!=null)bind();
             });
         });
     }
-    private static final int[] swatches={0xfff61942,0xffcb2860,0xffd13228,0xffad1858};
-    private void bind(){
-        if(carousel!=null){
-            carousel.bind(stations.isEmpty()?Arrays.asList(standard):stations,stations.isEmpty());return;
-        }
-        holder.removeAllViews();
-        if(stations.isEmpty())for(String[] item:standard)add(item,true);
-        else for(String[] item:stations)add(item,false);
+    static boolean sameStations(List<String[]> a,List<String[]> b){
+        if(a.size()!=b.size())return false;
+        for(int i=0;i<a.size();i++)if(!Arrays.equals(a.get(i),b.get(i)))return false;
+        return true;
     }
-    private void add(String[] item,boolean fallback){
-        String id=item[0],title=item[1],caption=item[2],uri=item[3],type=item[5];
-        int column=Math.min(168,Math.max(108,(host.getResources().getConfiguration().screenWidthDp-33)/3));
-        LinearLayout outer=host.add(holder,host.col(),column,142);host.inset(outer,4,0);
-        LinearLayout tile=host.add(outer,host.col(),F,F);
-        int tint=swatches[holder.getChildCount()%swatches.length];
-        if(item[4].matches("#?[A-Fa-f0-9]{6}"))tint=Color.parseColor(item[4].startsWith("#")?item[4]:"#"+item[4]);
-        if(on("amoled"))tint=(tint&0x00ffffff)|0xb0000000;
-        GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{(tint&0xffffff)|0x8c000000,(tint&0xffffff)|0x29000000,INK});
-        bg.setGradientType(GradientDrawable.RADIAL_GRADIENT);bg.setGradientCenter(.5f,.2f);bg.setGradientRadius(dp(column*.92f));
-        bg.setCornerRadius(dp(22));tile.setBackground(bg);tile.setGravity(Gravity.CENTER_HORIZONTAL);host.inset(tile,5,12);
-        if(!uri.isEmpty()&&on("covers")&&(!on("eco")||on("saveArt"))){
-            ImageView image=host.add(tile,new CoverView(host),53,53);
-            Artwork.card(image,uri,166,"artist".equals(type));
-        }else if(!fallback&&Artwork.visible()){
-            ImageView image=host.add(tile,new CoverView(host),53,53);
-            image.setClipToOutline(true);image.setBackground(rounded(INK,dp(14)));image.setImageDrawable(new Sleeve(id));
-        }else{
-            String glyph=!fallback?"wave":type.equals("heart")?"liked":type.equals("all")?"radio":"settings";
-            Art a=host.add(tile,new Art(host,glyph,PAPER,25),53,53);
-            a.setBackground(rounded(0x29000000,dp(22)));
-        }
-        host.spacer(tile,8);
-        TextView label=host.add(tile,host.txt(title,13.3f,780,PAPER),F,W);label.setMaxLines(2);label.setGravity(Gravity.CENTER);
-        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        if(title.length()<15&&!caption.isEmpty()){
-            TextView detail=host.add(tile,host.one(caption,11,530,DIM),F,21);detail.setGravity(Gravity.CENTER);
-        }
-        bindTap(tile,item,fallback);
+    private void bind(){
+        if(running&&stations.isEmpty()){carousel.loading();return;}
+        carousel.bind(stations.isEmpty()?Arrays.asList(standard):stations,stations.isEmpty());
     }
     private void bindTap(View tile,String[] item,boolean fallback){
         String id=item[0],title=item[1],caption=item[2],type=item[5];
         tile.setContentDescription(title+(caption.isEmpty()?"":". "+caption));
         tile.setOnClickListener(v->{
             if(fallback&&"tune".equals(type))host.act("tuner");
-            else if(fallback&&"all".equals(type))host.act("stationDashboard");
-            else host.wave(id);
+            else if(fallback&&"fresh".equals(type))host.act("radio");
+            else{
+                picked=item;
+                pickedMark=carousel==null?null:carousel.choice(id);
+                host.wave(id,title);
+            }
         });
         tile.setOnLongClickListener(null);tile.setLongClickable(false);
         if(!id.isEmpty()&&!call("waveActions","id",id).isEmpty())tile.setOnLongClickListener(v->{options(id,title,false);return true;});
+    }
+    /** Use the chosen card, never whichever recommendation is centred now.
+     * Keep its artwork reference in memory when the server replaces the rail. */
+    View badge(String title){
+        String id=get("station");
+        if(Store.trackKey(id))id="track:"+id;
+        if("favorites".equals(id))id="user:favorite";
+        String[] item=null;
+        MusicMark.Choice choice=null;
+        if(!id.isEmpty()&&owner.equals(Net.uid())&&epoch==Net.epoch&&incognito==on("private")){
+            if(picked!=null&&id.equals(picked[0])&&title.equals(picked[1])){item=picked;choice=pickedMark;}
+            else if(active!=null&&id.equals(active[0])&&title.equals(active[1])){item=active;choice=activeMark;}
+            else for(String[] row:stations)if(id.equals(row[0])&&title.equals(row[1])){
+                item=row;
+                choice=carousel==null?null:carousel.choice(id);
+                if(choice==null)choice=MusicMark.plan(stations).get(id);
+                break;
+            }
+        }
+        active=item;activeMark=choice;
+        // The rail can return a different title for the same activity
+        // after a refresh. The badge still describes the playing queue.
+        if(item==null)item=new String[]{id,title,"","","",""};
+        if(choice==null&&!id.isEmpty()&&!id.startsWith("user:")&&!MusicMark.entity(item))
+            choice=MusicMark.plan(Collections.singletonList(item)).get(id);
+        if(choice!=null){
+            if(choice.mark!=0)return new MusicMark(host,choice.mark);
+            MusicMark.Remote picture=new MusicMark.Remote(host);
+            picture.bind(item,choice,Artwork.visible());
+            return picture;
+        }
+        String glyph=id.equals("user:favorite")?"liked":id.startsWith("artist:")?"profile":
+            id.startsWith("track:")?"music":id.startsWith("album:")?"album":id.startsWith("playlist:")?"playlist":"burst";
+        return new Art(host,glyph,ACCENT,18);
     }
     static LinearLayout artTile(Main h,int width,int height,int color,String title,String cover,String glyph,boolean round){
         LinearLayout tile=h.col();tile.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);
@@ -144,12 +163,7 @@ final class Wheel {
             ImageView image=h.add(tile,new CoverView(h),size,size);
             Artwork.card(image,cover,190,round);
         }else{
-            int base=Main.mix(color,0xff070810,.45f);
-            FrameLayout glass=h.add(tile,new FrameLayout(h),size,size);
-            GradientDrawable tint=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{base,Main.mix(base,0xff070810,.68f)});
-            tint.setCornerRadius(dp(Math.min(16,size/4)));tint.setStroke(Math.max(dp(.8f),1),0x6affffff);
-            glass.setBackground(tint);
-            h.layer(glass,new Art(h,glyph,glyph.equals("settings")?ACCENT:WHITE,Math.round(size*.58f)),F,F,0,0,0);
+            h.add(tile,new Art(h,glyph,glyph.equals("settings")?ACCENT:WHITE,Math.round(size*.71f)),size,size);
         }
         h.spacer(tile,5);
         TextView text=h.add(tile,h.txt(title,width<110?12.5f:14,755,WHITE),F,W);
@@ -157,7 +171,7 @@ final class Wheel {
         text.setShadowLayer(dp(4),0,1,0x99000000);
         return tile;
     }
-    private static String key(String id){
+    static String key(String id){
         String[] parts=id.split(",");Arrays.sort(parts);
         return "waveName."+Net.uid()+"."+String.join(",",parts);
     }

@@ -16,15 +16,22 @@ suite=${1:-smoke}
 name=$suite
 case "$suite" in
     smoke) name=qa; shots=(home updates opt likes player collection updates-mini playback);;
-    visual) shots=(login-tall login-wide fps-enabled storage updates-dark blood-updates launcher presets profile settings appearance-light updates-light home-light appearance-black navigation equalizer player-long player-landscape settings-landscape);;
+    icons) shots=(icons);;
+    hardware) shots=(hw-home hw-profile hw-sound hw-profile-return hw-likes hw-artist hw-album hw-artist-return);;
+    motion) shots=(motion-album motion-artist);;
+    home-ui) shots=(ui-wave ui-wave-narrow ui-wave-detail ui-album-single ui-quality-sheet ui-vibes);;
+    interface) shots=(ui-wave ui-wave-narrow ui-player ui-settings ui-profile ui-likes ui-collection ui-settings-playback ui-settings-downloads);;
+    visual) shots=(login-tall login-wide fps-enabled storage updates-dark launcher presets profile settings appearance-light updates-light home-light appearance-black navigation equalizer player-long player-landscape settings-landscape);;
     panels) shots=(imported timer speed fade-time download-quality);;
     cloud) shots=(cloud-likes save-sheet cloud-artist cloud-album track-menu cloud-player cloud-signal cloud-details cloud-collection cloud-home cloud-nav cloud-overview cloud-search);;
     device) shots=(device-all device-zero device-result device-wide);;
     focus) shots=(focus-devices focus-queue focus-inline focus-full focus-related focus-prompt);;
     fade) shots=(playback);;
     parity|narrow|landscape|tablet|phone|sections) shots=();;
-    remote|library|news|catalog|actions) shots=();;
+    search-big|wave-perf|wave-preload|performance|transport|screen-off|ui-cost|remote|library|news|catalog|actions) shots=();;
     logs) shots=(journal journal-issues);;
+    wave) shots=(home-390-842-wave-wait home-390-842-wave-ready home-320-414-wave-ready home-320-680-wave-bell
+        home-360-760-wave-ready home-412-915-wave-ready-oled home-539-344-wave-ready home-720-340-wave home-390-842-wave home-390-842-long);;
     search) shots=(cloud-likes cloud-search);;
     *) echo "Unknown suite" >&2; exit 2;;
 esac
@@ -33,7 +40,7 @@ case ${2:-} in
     '') ./build.sh "$mode";;
     *) echo "Use --built or --reuse" >&2;exit 2;;
 esac
-apk="$root/YandexMusicBLD-0.1.0-$abi.apk"
+apk="$root/YandexMusicBLD-$(python3 tools/history.py --version)-$abi.apk"
 aapt="$ANDROID_HOME/build-tools/35.0.0/aapt2"
 manifest=$("$aapt" dump xmltree --file AndroidManifest.xml "$apk")
 if [[ "$manifest" == *android.permission.INTERNET* || "$manifest" != *android:testOnly*"=true"* || "$manifest" != *'".Smoke"'* ]]; then
@@ -61,6 +68,9 @@ adb shell am instrument -w -e runId "$run" -e mode "$suite" "$p/.Smoke" |tee "$l
 report="$reports/$name-report.txt"
 adb shell -T run-as "$p" cat files/qa-results |tee "$report"
 [[ "$(head -1 "$report")" == "run-$run" && "$(tail -1 "$report")" == PASS ]] || exit 5
+if [[ "$suite" == wave-perf || "$suite" == wave-preload ]];then
+    python3 tests/wave_metrics.py "$log" |tee "$reports/$suite.json"
+fi
 dir=$reports/${SCREENS_DIR:-screens}
 mkdir -p "$dir"
 if [[ "$suite" =~ ^(parity|narrow|landscape|tablet|phone|sections)$ ]];then

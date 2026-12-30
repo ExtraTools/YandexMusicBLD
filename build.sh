@@ -49,6 +49,7 @@ fi
 mkdir -p "$assets"
 cp -R android/assets/. "$assets"
 python3 tools/history.py "$assets/release-notes.txt"
+if [[ "$mode" == phone ]];then sed 's/android:versionName="0.1.1"/android:versionName="0.1.1cbt1"/' "$manifest" > "$o/AndroidManifest.xml";manifest="$o/AndroidManifest.xml";fi
 "$bt/aapt2" link -I "$sdk" --manifest "$manifest" --java "$o/gen" -A "$assets" -o "$o/base.apk" "$o/res.zip"
 find "$o/classes" -name '*.class' -delete
 sources=(android/java/*.java)
@@ -96,7 +97,7 @@ if [[ ! -f $sign/alpha.p12 ]];then
     python3 -c 'import secrets;print(secrets.token_hex(32))' > "$sign/pw"
     keytool -genkeypair -storetype PKCS12 -keystore "$sign/alpha.p12" -storepass:file "$sign/pw" -alias bld-test -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=YandexMusicBLD Local Test" >/dev/null
 fi
-apk="$o/YandexMusicBLD-0.1.0-$abi.apk"
+apk="$o/YandexMusicBLD-$(python3 tools/history.py --version)-$abi.apk"
 "$bt/apksigner" sign --ks "$sign/alpha.p12" --ks-pass file:"$sign/pw" --out "$apk" "$o/aligned.apk"
 "$bt/apksigner" verify "$apk"
 "$bt/zipalign" -c -P 16 4 "$apk"

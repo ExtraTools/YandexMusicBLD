@@ -11,7 +11,7 @@ import static app.local.yandexmusicbld.Core.*;
  * A completed song costs one row deletion and an optional format record.
  * Newly enqueued batches are visible either in full or not at all. */
 final class DownloadStore extends SQLiteOpenHelper {
-    private static final ExecutorService io=Executors.newSingleThreadExecutor();
+    private static final ExecutorService io=Workers.pool("index",1);
     private static DownloadStore helper;
     private static DownloadStore helper(){
         if(helper==null)helper=new DownloadStore();

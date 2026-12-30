@@ -35,13 +35,18 @@ def records(text):
         raise ValueError('Each release needs 1–3000 bytes of readable notes')
     return rows
 
+def current_version():
+    manifest = ET.parse(ROOT / 'android/AndroidManifest.xml').getroot()
+    return manifest.get(ANDROID+'versionName'), int(manifest.get(ANDROID+'versionCode'))
+
 def write(path):
     data = records((ROOT / 'CHANGELOG.md').read_text(encoding='utf-8'))
-    manifest = ET.parse(ROOT / 'android/AndroidManifest.xml').getroot()
-    current = (manifest.get(ANDROID+'versionName'), int(manifest.get(ANDROID+'versionCode')))
-    if current != data[0][:2]:
+    if current_version() != data[0][:2]:
         raise ValueError('Newest release must match AndroidManifest.xml')
     path.write_text(''.join(f'{v}\t{code}\t{" • ".join(notes)}\n' for v,code,notes in data),encoding='utf-8')
 
 if __name__ == '__main__':
-    write(Path(sys.argv[1]))
+    if sys.argv[1:] == ['--version']:
+        print(current_version()[0])
+    else:
+        write(Path(sys.argv[1]))

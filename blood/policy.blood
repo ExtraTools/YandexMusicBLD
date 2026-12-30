@@ -23,16 +23,17 @@ fn transfer(s:Map<str,str>) -> str {
     if yes(s,"paused") || yes(s,"offline") { return "pause" }
     if !yes(s,"connected") { return "wait" }
     if yes(s,"wifiOnly") && !yes(s,"wifi") { return "wifi" }
+    if val(s,"free") == "pending" { return "inspect" }
     if n(s,"free") < 64 * 1024 * 1024 { return "storage" }
     "download"
 }
 fn filterPolicy(s:Map<str,str>) -> str {
     match val(s,"page") {
-        "home"=>"recent",
-        "collection"=>if yes(s,"signed") && !yes(s,"offline") && val(s,"theme")!="blood" { "preview" } else { "recent" },
+        "home"=>"none",
+        "collection"=>if yes(s,"signed") && !yes(s,"offline") { "preview" } else { "recent" },
         "recent" => "history",
         "queue" => "queue",
-        "likes" => if yes(s,"savedOnly") { "saved" } else if yes(s,"offline") { "usable" } else { "likes" },
+        "likes" => if yes(s,"offline") { "localLikes" } else { "likes" },
         "downloads" => "offline",
         "local" => "documents",
         "search" => "search",
@@ -90,12 +91,18 @@ test "device files have no remote actions" {
     let menu = dispatch("op\tmenu\nlocal\t1\n")
     assert !menu.contains("save")
     assert menu.contains("remove")
+    assert dispatch("op\tevent\naction\ttrackwave\nsigned\t1\nlocal\t1\n")=="start\tmix"
+    assert dispatch("op\tevent\naction\ttrackwave\nsigned\t1\nlocal\t0\n")=="remote\ttrackwave"
 }
 test "pause before fetching or checking the network" {
     let state = "op\ttransfer\nleft\t2\nsigned\t1\n"
     assert dispatch("${state}paused\t1\n") == "pause"
     assert dispatch(state) == "wait"
     assert dispatch("${state}connected\t1\nwifiOnly\t1\n") == "wifi"
+    assert dispatch("${state}free\tpending\n") == "wait"
+    assert dispatch("${state}connected\t1\nfree\tpending\n") == "inspect"
+    assert dispatch("${state}connected\t1\nfree\t67108863\n") == "storage"
+    assert dispatch("${state}connected\t1\nfree\t67108864\n") == "download"
     assert dispatch("${state}connected\t1\nfree\t420000000\n") == "download"
 }
 test "quality stays explicit in power saving mode" {
@@ -103,12 +110,15 @@ test "quality stays explicit in power saving mode" {
     assert durationLabel(61000) == "1:01"
 }
 
-test "saved music is independent of like status" {
+test "one ordered likes list even after restoring the old downloads tab" {
     let source="op\tfilter\npage\tlikes\n"
     assert dispatch(source)=="likes"
-    assert dispatch("$source\nsavedOnly\t1\n")=="saved"
-    assert dispatch("$source\noffline\t1\n")=="usable"
-    assert dispatch("$source\nsavedOnly\t1\noffline\t1\n")=="saved"
+    assert dispatch("$source\nsavedOnly\t1")=="likes"
+    assert dispatch("$source\noffline\t1")=="localLikes"
+    let page=dispatch("op\tui\npage\tlikes\nsigned\t1\noffline\t1\nvisible\t1")
+    assert !page.contains("filters\t") && !page.contains("deviceFiles")
+    assert page.contains("rsLikeTools\t1 трек")
+    assert dispatch("op\tui\npage\tdownloads").contains("deviceFiles")
 }
 
 test "automatic uses best available lossy, independent downloads remain editable" {

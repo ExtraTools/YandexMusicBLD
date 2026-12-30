@@ -43,36 +43,19 @@ final class RsTrackSheet {
         GradientDrawable bg=new GradientDrawable();bg.setColor(SHEET);
         int r=dp(28);
         bg.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});root.setBackground(bg);
-        View handle=m.add(root,new FrameLayout(m),F,28);
-        View bar=m.layer((FrameLayout)handle,new View(m),40,4,Gravity.CENTER_HORIZONTAL,0,8);
+        View handle=m.add(root,new FrameLayout(m),F,40);
+        View bar=m.layer((FrameLayout)handle,new View(m),40,4,Gravity.CENTER_HORIZONTAL,0,12);
         bar.setBackground(rounded(Main.mix(SHEET,PAPER,.24f),dp(2)));
         handle.setContentDescription("Закрыть меню трека");
         handle.setOnClickListener(v->dialog.dismiss());
-        handle.setOnTouchListener(new Pull());
+        handle.setOnTouchListener(new SheetPull(root,64,dialog::dismiss));
         scroll=m.add(root,new ScrollView(m),F,W,1);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setForeground(new ScrollShade(scroll,SHEET,true));
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         list=m.col();scroll.addView(list,new ScrollView.LayoutParams(F,W));
     }
 
-    private final class Pull implements View.OnTouchListener {
-        private float start;
-        @Override public boolean onTouch(View v,MotionEvent event){
-            float delta=Math.max(0,event.getRawY()-start);
-            switch(event.getActionMasked()){
-                case MotionEvent.ACTION_DOWN:
-                    root.animate().cancel();start=event.getRawY();return true;
-                case MotionEvent.ACTION_MOVE:
-                    root.setTranslationY(delta);return true;
-                case MotionEvent.ACTION_UP:
-                    if(delta>=Math.min(dp(64),root.getHeight()*.25f)||delta<dp(5)){v.performClick();return true;}
-                    break;
-                case MotionEvent.ACTION_CANCEL:break;
-                default:return true;
-            }
-            root.animate().translationY(0).setDuration(on("motion")?145:0).start();return true;
-        }
-    }
 
     private boolean currentScreen(){
         return ticket==Net.epoch&&m.active&&!m.isDestroyed()&&!m.isFinishing()&&m.page.equals(page)&&(!playerMenu||current()==song);
@@ -199,6 +182,6 @@ final class RsTrackSheet {
         int maximum=dp(Math.max(177,m.viewport(true)));
         root.measure(View.MeasureSpec.makeMeasureSpec(dp(width),View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(maximum,View.MeasureSpec.AT_MOST));
-        RsPanel.motion(dialog.getWindow());dialog.show();window.setLayout(dp(width),Math.min(maximum,root.getMeasuredHeight()));
+        RsPanel.motion(window);window.setLayout(dp(width),Math.min(maximum,root.getMeasuredHeight()));dialog.show();
     }
 }
