@@ -123,13 +123,13 @@ final class RsTrackSheet {
     private void row(String[] line){
         String id=line[0];
         boolean negative=id.equals("dislike")||id.equals("undislike")||id.equals("erase");
-        if(negative){
+        if(negative&&!id.equals("erase")){
             m.spacer(list,playerMenu?17:12);
             View bar=m.add(list,new View(m),F,1);bar.setBackgroundColor(LINE);
             ((LinearLayout.LayoutParams)bar.getLayoutParams()).setMargins(dp(16),0,dp(16),0);
             m.spacer(list,7);
         }
-        int ink=negative?DIM:STRONG;
+        int ink=id.equals("erase")?(light?0xffb02537:0xffff8189):negative?DIM:STRONG;
         LinearLayout row=m.add(list,m.row(),F,48);m.inset(row,16,0);m.spacer(row,6);
         m.add(row,new Art(m,line[2],ink,24),24,24);m.spacer(row,14);
         m.add(row,m.one(line[1],17,520,ink),0,F,1);button(row,line);

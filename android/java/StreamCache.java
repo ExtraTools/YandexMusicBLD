@@ -102,6 +102,7 @@ final class StreamCache extends MediaDataSource {
     private final AtomicReference<HttpsURLConnection> receiving=new AtomicReference<>();
     private final MediaRequest rangeRequest=new MediaRequest();
     private volatile Net.Status rangeError;
+    private volatile int prefixLimit;
     Net.Status refusal(){
         Net.Status error=rangeError;
         return error!=null&&error.code!=416?error:null;
@@ -118,7 +119,11 @@ final class StreamCache extends MediaDataSource {
             HttpsURLConnection c=receiving.get();
             if(at!=0&&c!=null){release(c);c=null;}
             if(c==null){
-                try{c=rangeRequest.open(()->Net.range(src.url,at));receiving.set(c);}
+                try{
+                    int limit=prefixLimit;
+                    c=rangeRequest.open(()->Net.range(src.url,at,limit>0?limit-1L:-1));
+                    receiving.set(c);
+                }
                 catch(Net.Status e){rangeError=e;throw e;}
                 catch(Exception e){throw new IOException(e);}
             }
@@ -162,6 +167,29 @@ final class StreamCache extends MediaDataSource {
         return connect(t,src,q,on("musicCache"));
     }
     private static StreamCache connect(Track t,Net.Stream src,String q,boolean persist)throws Net.Status{
+        return connect(t,src,q,persist,0);
+    }
+    static StreamCache preview(Track t,Net.Stream src,String q,int limit)throws Net.Status{
+        if(limit!=RangeFile.BLOCK&&limit!=2*RangeFile.BLOCK)throw new IllegalArgumentException("prefix");
+        return connect(t,src,q,on("musicCache"),limit);
+    }
+    int warm(java.util.function.BooleanSupplier demanded)throws IOException{
+        int until=(int)Math.min(data.length,prefixLimit),offset=0;
+        if(until<=0)return 0;
+        byte[] scratch=new byte[16384];
+        try{
+            do{
+                int count=readAt(offset,scratch,0,Math.min(until-offset,offset==0?8192:scratch.length));
+                if(count<=0)throw new EOFException();
+                offset+=count;
+            }while(offset<until&&!demanded.getAsBoolean());
+            return offset;
+        }finally{
+            data.park();
+            prefixLimit=0;
+        }
+    }
+    private static StreamCache connect(Track t,Net.Stream src,String q,boolean persist,int prefix)throws Net.Status{
         if(!Net.signed()||on("offline"))return null;
         int snapshot=epoch;String uid=Net.uid();
         File dir=persist?folder(uid):null;
@@ -169,7 +197,7 @@ final class StreamCache extends MediaDataSource {
         if(max<=0||persist&&!dir.isDirectory()&&!dir.mkdirs())return null;
         HttpsURLConnection conn=null;
         try{
-            conn=Net.range(src.url,0);
+            conn=Net.range(src.url,0,prefix>0?prefix-1L:-1);
             long length=total(conn);
             if(length<1||length>max||conn.getResponseCode()!=206||
                     persist&&dir.getUsableSpace()<length+64000000L)return null;
@@ -177,7 +205,10 @@ final class StreamCache extends MediaDataSource {
             // housekeeping worker while the decoder consumes its first block.
             StreamCache source=new StreamCache(t,src,q,conn,length,dir,snapshot,uid);
             conn=null;
-            if(!persist)return source;
+            // A skipped suggestion must never evict a complete track to make
+            // room for an entire file that the listener may never request.
+            source.prefixLimit=prefix;
+            if(!persist||prefix>0)return source;
             File reserved=source.data.complete;
             cleanup.execute(()->{
                 if(snapshot==epoch&&uid.equals(Net.uid())&&CacheFiles.streams(dir,
@@ -194,6 +225,23 @@ final class StreamCache extends MediaDataSource {
     @Override public int readAt(long at,byte[] buf,int off,int size)throws IOException{
         if(closed.get())throw new InterruptedIOException();
         return data.readAt(at,buf,off,size);
+    }
+    // This view never owns or closes the player's source. It exposes only
+    // bytes received for playback, even when streaming without disk cache.
+    MediaDataSource bufferedView(){
+        return new MediaDataSource(){
+            @Override public int readAt(long at,byte[] buf,int off,int size)throws IOException{
+                int done=0;
+                while(done<size){
+                    int n=data.peek(at+done,buf,off+done,size-done);
+                    if(n<=0)break;
+                    done+=n;
+                }
+                return done==0&&size>0?-1:done;
+            }
+            @Override public long getSize(){return data.length;}
+            @Override public void close(){}
+        };
     }
     AudioHeader audio(){return data.audio;}
     @Override public long getSize(){return data.length;}

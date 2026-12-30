@@ -222,7 +222,7 @@ public final class Main extends Activity {
     }
     @Override public void onTrimMemory(int level){
         super.onTrimMemory(level);Journal.resources("memory_trim",level);
-        if(level>=TRIM_MEMORY_RUNNING_LOW){transitions.releaseUnderlay();idleMini=null;navigation.trim();browse.pages.trim();trimLayouts();ReleaseImages.trim();}
+        if(level>=TRIM_MEMORY_RUNNING_LOW){transitions.releaseUnderlay();idleMini=null;navigation.trim();browse.pages.trim();trimLayouts();ReleaseImages.trim();PulseChrome.trim();}
         if(!active&&level>=TRIM_MEMORY_UI_HIDDEN)searchPanel.clearLocal();
         if(level>=TRIM_MEMORY_RUNNING_LOW)
             Artwork.trim(level>=TRIM_MEMORY_BACKGROUND||level==TRIM_MEMORY_RUNNING_CRITICAL);
@@ -231,11 +231,12 @@ public final class Main extends Activity {
     SleepPanel sleep;
     MixPanel mix;
     SignalPanel signalPanel;
+    QualityFan fan;
     SignalCapsule capsule;
     Runnable refreshSignal;
     private int signalRevision;
     protected void onDestroy(){words.destroy();details.destroy();browse.invalidate();searchPanel.stop();rsSaved.cancel();if(options!=null)options.dismiss();if(signalPanel!=null)signalPanel.dialog.dismiss();if(mix!=null)mix.dialog.dismiss();if(sleep!=null)sleep.dialog.dismiss();lyricRequest++;closeLyricsRequest();news.destroy();localMusic.destroy();if(signIn!=null)signIn.detach(this);if(lyricsPanel!=null)lyricsPanel.dismiss();h.removeCallbacksAndMessages(null);super.onDestroy();}
-    protected void onPause(){browse.pages.hide();if(capsule!=null)capsule.dismiss(false);connection.stop();news.cancelDelay();words.stop();transitions.stop();artworkGesture=null;capturedPull=false;root.setTranslationY(0);Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
+    protected void onPause(){if(fan!=null)fan.dismiss(false);browse.pages.hide();if(capsule!=null)capsule.dismiss(false);connection.stop();news.cancelDelay();words.stop();transitions.stop();artworkGesture=null;capturedPull=false;root.setTranslationY(0);Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
     CoverView accountPhoto;
     private void refresh(int changes){
         if(!active)return;
@@ -345,22 +346,27 @@ public final class Main extends Activity {
     // controls (e.g. the progress timestamps) have fixed room between two
     // other touch targets. Only cap a single line that cannot fit there.
     int lineBox(int base){return textScale>1?Math.round(base*textScale):base;}
-    private void fitFixedLine(View child,int height){
-        if(textScale<=1||height<=0||!(child instanceof TextView))return;
+    private void fitFixedLine(ViewGroup parent,View child,int height){
+        if(textScale<=1||!(child instanceof TextView))return;
         TextView word=(TextView)child;
         if(word.getMaxLines()!=1||word.getAutoSizeTextType()!=TextView.AUTO_SIZE_TEXT_TYPE_NONE)return;
+        int limit;
+        if(height>0)limit=dp(height);
+        else if(height==F&&parent.getLayoutParams()!=null&&parent.getLayoutParams().height>0)
+            limit=parent.getLayoutParams().height-parent.getPaddingTop()-parent.getPaddingBottom();
+        else return;
         int line=word.getLineHeight();
-        int room=dp(height)-word.getCompoundPaddingTop()-word.getCompoundPaddingBottom();
+        int room=limit-word.getCompoundPaddingTop()-word.getCompoundPaddingBottom();
         if(room>0&&line>room)word.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
             word.getTextSize()*room/line);
     }
     <T extends View> T add(LinearLayout p,T child,int width,int height,float weight){
-        fitFixedLine(child,height);
+        fitFixedLine(p,child,height);
         p.addView(child,new LinearLayout.LayoutParams(px(width),px(height),weight));return child;
     }
     <T extends View> T add(LinearLayout p,T child,int width,int height){return add(p,child,width,height,0);}
     <T extends View> T layer(FrameLayout box,T child,int w,int ht,int gravity,int x,int y){
-        fitFixedLine(child,ht);
+        fitFixedLine(box,child,ht);
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(px(w),px(ht),gravity);lp.leftMargin=dp(x);lp.topMargin=dp(y);box.addView(child,lp);return child;
     }
     void inset(View v,int x,int y){v.setPadding(dp(x),dp(y),dp(x),dp(y));}
@@ -406,7 +412,8 @@ public final class Main extends Activity {
         positions.put(page,y);
     }
     void go(String dest){
-        if(dest.equals("storage"))Offline.refresh();
+        if(dest.equals("profile"))PulseChrome.request(null);
+        if(dest.equals("storage")||dest.equals("filePrefs"))Offline.refresh();
         if(page.equals(dest))return;
         if(page.equals("search"))hideKeyboard();
         if(rsSaved.focused())rsSaved.hide();
@@ -427,6 +434,7 @@ public final class Main extends Activity {
     }
     void switchTab(String dest){enterTab(dest,dest);draw();}
     public void onBackPressed(){
+        if(fan!=null){fan.dismiss(true);return;}
         if(capsule!=null){capsule.dismiss(true);return;}
         if(!Startup.ready){moveTaskToBack(true);return;}
         if(browse.pages.cancel())return;
@@ -528,13 +536,13 @@ public final class Main extends Activity {
             case "quality":
                 return call("ui","page",page,"quality",get("quality"),"saveLabel",call("saveLabel","quality",get("downloadQuality")));
             case "playback":
-                int fade=number("fade",0);
                 return call("ui","page",page,"preload",get("preload"),"savePrefetch",get("savePrefetch"),"eco",get("eco"),
-                    "autonext",get("autonext"),"autowave",get("autowave"),"resume",get("resume"),"addToEnd",get("addToEnd"),
-                    "plainLyrics",get("plainLyrics"),"private",get("private"),"fadeLabel",fade==0?"Выключен":fade+" с",
+                    "autonext",get("autonext"),"autowave",get("autowave"),"resume",get("resume"),
+                    "plainLyrics",get("plainLyrics"),"private",get("private"),
                     "speedLabel",Playback.speedLabel());
             case "filePrefs":case "transfers":
-                return call("ui","page",page,"left",Transfers.left(),"errors",Transfers.errors(),"total",Transfers.total(),
+                return call("ui","page",page,"signed",Net.signed()?1:0,"used",downloads.savedSize(),
+                    "left",Transfers.left(),"errors",Transfers.errors(),"total",Transfers.total(),
                     "queueLoading",Transfers.loading?1:0,"queueWarning",Transfers.persistenceError?1:0,
                     "downloadPaused",Transfers.paused()?1:0,"transferStatus",Transfers.status,"running",Transfers.self!=null?1:0,
                     "offline",get("offline"),"publicMusic",Build.VERSION.SDK_INT>=29?1:2,"saveCopies",get("saveCopies"),
@@ -563,7 +571,6 @@ public final class Main extends Activity {
         }
     }
     void act(String action){
-        if("chooseBanner".equals(action)){BannerPicker.choose(this);return;}
         String[] parts=ask("event",action).split("\t",-1);
         Journal.operation("action",action,0);
         switch(parts[0]){
@@ -614,7 +621,7 @@ public final class Main extends Activity {
             case "set":put(parts[1],parts[2]);
                 if("quality".equals(parts[1]))FirstWave.invalidate();
                 if(Playback.self!=null)Playback.self.option(parts[1]);
-                if("quality".equals(parts[1])&&(signalPanel!=null||page.equals("quality"))){
+                if("quality".equals(parts[1])&&(fan!=null||signalPanel!=null||page.equals("quality"))){
                     if(signalPanel!=null)signalPanel.refresh();
                     if(page.equals("quality")&&refreshSignal!=null)refreshSignal.run();
                 }else changed();
@@ -705,16 +712,12 @@ public final class Main extends Activity {
                 put("budget",id);worker.execute(()->{Artwork.reduce();Offline.refresh();h.post(this::changed);});
             });
         }
-        if(a.equals("clearArt")||a.equals("clearAudio")){
-            boolean covers=a.equals("clearArt");
-            if(!covers&&Transfers.self!=null){toast("Сначала останови загрузки");return;}
-            String account=Net.uid();
-            new RsPrompt(this).setTitle(covers?"Очистить кэш обложек?":"Удалить скачанные треки?")
-                .setMessage(covers?"При следующем открытии обложки загрузятся заново.":"Файлы на телефоне и незавершённые загрузки останутся.").setNegativeButton("Отмена",null)
+        if(a.equals("clearAudio"))downloads.confirmRemoval(null);
+        if(a.equals("clearArt")){
+            new RsPrompt(this).setTitle("Очистить кэш обложек?")
+                .setMessage("При следующем открытии обложки загрузятся заново.").setNegativeButton("Отмена",null)
                 .setPositiveButton("Очистить",(d,i)->{
-                    if(covers){wheel.forget();worker.execute(()->{Artwork.clear(Artwork.folder());Offline.refresh();h.post(this::changed);});}
-                    else if(Transfers.self!=null)toast("Сначала останови загрузки");
-                    else Transfers.clearSaved(account);
+                    wheel.forget();worker.execute(()->{Artwork.clear(Artwork.folder());Offline.refresh();h.post(this::changed);});
                 }).show();
         }
         if(a.equals("check"))Updates.check(false,null);
@@ -738,10 +741,6 @@ public final class Main extends Activity {
         activityResult(rc,code,data);
     }
     private void activityResult(int rc,int code,Intent data){
-        if(rc==BannerPicker.REQUEST){
-            if(code==RESULT_OK&&data!=null&&data.getData()!=null)BannerPicker.result(this,data.getData());
-            return;
-        }
         if(rc==DownloadPanel.TREE){downloads.treeResult(code,data);return;}
         if(rc==DownloadPanel.COPY){downloads.result(code,data);return;}
         if(Updates.isPicker(rc)&&code==RESULT_OK&&data!=null&&data.getData()!=null&&"content".equals(data.getData().getScheme())){
@@ -933,7 +932,7 @@ public final class Main extends Activity {
                 case "save":downloads.request(Collections.singletonList(t),false);break;
                 case "copyFile":downloads.export(t);break;
                 case "cancelOne":if(Transfers.remove(t,false))toast("Трек убран из очереди");break;
-                case "erase":Transfers.erase(t,account);break;
+                case "erase":downloads.confirmRemoval(t);break;
                 case "remove":library.removeIf(x->x.id.equals(t.id));history.removeIf(x->x.id.equals(t.id));Store.writeUser("history",history);likes.remove(t.id);persistLikes();saveLibrary();changed();break;
                 case "credits":catalog.credits(t);break;
                 case "undislike":
@@ -1064,6 +1063,7 @@ public final class Main extends Activity {
 
     void draw(){
         if(!active)return;
+        if(fan!=null)fan.dismiss(false);
         signalRevision=Playback.signalRevision;refreshSignal=null;
         if(capsule!=null)capsule.refresh();
         long viewBegan=Journal.now();
@@ -1156,7 +1156,7 @@ public final class Main extends Activity {
         if(prefPanel!=null)spacer(body,8);
         if(!wavePage&&!updateScreen&&!immersive&&!immersiveQueue()){
             View viewport=list==null?scroll:list;
-            if(viewport.getForeground()==null)viewport.setForeground(new ScrollShade(viewport,INK));
+            if(viewport.getForeground()==null)viewport.setForeground(new ScrollShade(viewport,INK,!overlay&&!profileHero));
         }
         if(immersive&&deck!=null)deck.overlay(stack);
         if(!page.equals("player")&&!immersiveQueue()){
@@ -1422,6 +1422,7 @@ public final class Main extends Activity {
         try{super.dispatchTouchEvent(stop);}finally{stop.recycle();}
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(fan!=null)return super.dispatchTouchEvent(event);
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
             artworkGesture=null;capturedPull=false;

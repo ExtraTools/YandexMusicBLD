@@ -19,12 +19,29 @@ final class Deck {
     boolean opening(){return !closed&&!ready;}
     private final MediaRequest openingRequest=new MediaRequest();
     private FirstWave.Link link;
+    private AudioLead lead;
+    private boolean prefixOnly;
+    boolean prefixOnly(){return prefixOnly;}
+    void prefetch(int budget){
+        prefixOnly=true;
+        lead=new AudioLead(track,quality,epoch,budget);
+    }
+    void promote(){
+        if(!prefixOnly||closed)return;
+        prefixOnly=false;
+        lead.demand();
+        open(null);
+    }
+    int startupMs(){
+        if(local||lead!=null)return 0;
+        return (int)Math.min(25000,Journal.elapsed(openedAt));
+    }
     MediaPlayer media;
     StreamCache cache;
     // The extractor can synchronously ask for bytes in setDataSource,
     // before bind() has published the player to the main looper.
     private volatile StreamCache openingStream;
-    boolean ready,local,buffering;
+    boolean ready,local,buffering,holdPrefetch;
     int startAt,lastPosition,knownDuration;
     boolean retried;
     int routeAttempts;
@@ -53,10 +70,14 @@ final class Deck {
                 String source=retry,fmt=track.format;
                 boolean saved=false;
                 if(source==null){
-                    File file=StreamCache.find(track);
+                    // Resolve by account and track ID even if the wave supplied a new
+                    // Track object and the UI has not indexed the download yet.
+                    boolean downloaded=Transfers.saved(track);
+                    File file=downloaded?null:StreamCache.find(track);
                     String cmd=call("source","local",track.local()?1:0,"signed",Net.signed()?1:0,
-                        "offline",get("offline"),"saved",Transfers.saved(track)?1:0,"cached",file!=null?1:0);
+                        "offline",get("offline"),"saved",downloaded?1:0,"cached",file!=null?1:0);
                     medium=cmd;
+                    if(lead!=null&&!"stream".equals(cmd))lead.cancel();
                     Journal.operation("audio_source",cmd,startAt);
                     switch(cmd){
                         case "document":source=track.source;saved=true;break;
@@ -70,13 +91,17 @@ final class Deck {
                         case "stream":
                             if(closed||epoch!=Net.epoch||on("offline"))throw new InterruptedIOException();
                             long began=Journal.now();
-                            Net.Stream src=link==null?Net.source(track,quality):link.get();
+                            Net.Stream src=lead==null?null:lead.take();
+                            boolean reused=src!=null;
+                            if(!reused)src=link==null?Net.source(track,quality):link.get();
                             Journal.event("stream_resolved_ms",Journal.elapsed(began));
                             source=src.url;fmt=src.label;
                             if(closed||epoch!=Net.epoch||on("offline"))throw new InterruptedIOException();
                             url=source;label=fmt;
                             long openingCache=Journal.now();
-                            data=StreamCache.playback(track,src,quality);
+                            if(reused)data=lead.transfer();
+                            if(data!=null)Journal.event("prefix_reused",1);
+                            else if(!reused||!lead.triedRange())data=StreamCache.playback(track,src,quality);
                             openingStream=data;
                             if(data!=null)Journal.event("stream_open_ms",Journal.elapsed(openingCache));
                             break;
@@ -325,6 +350,7 @@ final class Deck {
         if(pending!=null)pending.close();
         if(signalRequest!=null)signalRequest.cancel();
         if(link!=null)link.cancel();
+        if(lead!=null)lead.cancel();
         if(ready)try{media.setVolume(0,0);if(media.isPlaying())media.pause();}catch(Exception ignored){}
         unshape();releaseEffects();ready=false;
         dispose(media,cache);media=null;cache=null;

@@ -41,22 +41,31 @@ public final class Transfers extends Service {
         if(!Net.signed()||!Net.uid().equals(account))return;
         if(self!=null||!clearing.isEmpty())return;
         clearing=account;
+        int session=Net.epoch;
         // The same worker orders remove operations and final download renames.
         worker.execute(()->{
             int failed;
             try{
-                failed=CacheFiles.clearDownloads(folder(account));
-                if(failed==0)DownloadStore.forget(account,"");
+                failed=session==Net.epoch&&account.equals(Net.uid())?CacheFiles.clearDownloads(folder(account)):1;
+                if(failed==0){
+                    DownloadStore.forget(account,"");
+                    // Remove legacy format hints only for this account.
+                    String prefix="fmt."+account+".";
+                    SharedPreferences.Editor cleanup=prefs.edit();
+                    for(String key:prefs.getAll().keySet())if(key.startsWith(prefix))cleanup.remove(key);
+                    cleanup.apply();
+                }
             }catch(RuntimeException failure){failed=1;}
             int issues=failed;
             Net.ui.post(()->{
                 clearing="";
-                if(Net.uid().equals(account)){
+                if(session==Net.epoch&&Net.uid().equals(account)){
                     if(issues>0)Journal.event("clear_download_error",issues);
                     if(listener!=null)android.widget.Toast.makeText(app,issues>0?
                         "Часть файлов не удалось удалить":"Скачанные треки удалены",
                         android.widget.Toast.LENGTH_SHORT).show();
-                    Offline.refresh();update();
+                    if(issues==0)Offline.removed(account,"");
+                    else{Offline.refresh();update();}
                 }
                 if(self!=null)self.pump();
             });
@@ -104,7 +113,7 @@ public final class Transfers extends Service {
             }
             Net.ui.post(()->{
                 if(session!=Net.epoch||!user.equals(Net.uid()))return;
-                Offline.refresh();
+                if(removed)Offline.removed(user,track.id);else Offline.refresh();
                 if(listener!=null)android.widget.Toast.makeText(app,
                     removed?"Загрузка удалена":"Не удалось удалить загрузку",android.widget.Toast.LENGTH_SHORT).show();
             });

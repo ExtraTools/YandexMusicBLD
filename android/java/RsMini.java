@@ -53,6 +53,7 @@ final class RsMini {
             if(song==now&&span==width&&owner==Net.epoch&&palette.equals(Art.paletteKey())&&
                 error.equals(failure)&&cover==art&&local==saved&&font==type(700)&&!host.changingSong){
                 controls.button.transport(Playback.playing());
+                controls.strip.animationPolicy();
                 // Its thumbnail can have completed while the view was detached.
                 if(controls.cover!=null)host.artwork(controls.cover,now,144);
                 return;
@@ -78,7 +79,7 @@ final class RsMini {
         View slide;
         void sync(){
             if(button!=null)button.transport(Playback.playing());
-            if(strip!=null)strip.set(Playback.elapsed(),Playback.duration());
+            if(strip!=null)strip.set(Playback.elapsed(),Playback.duration(),Playback.visualSpeed());
         }
     }
     static FrameLayout build(Main m,int width,boolean player,Runnable reveal){
@@ -126,9 +127,9 @@ final class RsMini {
         Art button=m.layer(panel,controls==null?m.icon(glyph,"play",label,ON_ACCENT,24):
             m.hit(new Art(m,glyph,ON_ACCENT,24),"play",label),48,48,0,width-56,7);
         button.setBackground(new InsetDrawable(primaryFill(dp(20)),dp(4)));
-        SeekStrip strip=m.layer(panel,new SeekStrip(m),Math.max(1,width-36),2,0,18,61);
-        strip.setBackground(rounded((ink&0xffffff)|0x1affffff,dp(1)));strip.tint(mark);
-        strip.set(Playback.elapsed(),Playback.duration());
+        SeekStrip strip=m.layer(panel,new SeekStrip(m),F,6,Gravity.BOTTOM,0,0);
+        strip.mini(mark,ink);
+        strip.set(Playback.elapsed(),Playback.duration(),Playback.visualSpeed());
         if(controls==null)m.strip=strip;
         else{controls.button=button;controls.strip=strip;}
         return panel;

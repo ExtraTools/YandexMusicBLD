@@ -23,12 +23,18 @@ final class RangeTest {
         byte[] all=new byte[reference.length];
         try(RangeFile reader=new RangeFile(reference.length,counted)){
             expect(reader.inProgress==null&&reader.complete==null);
+            expect(reader.peek(0,all,0,9)==-1&&received.get()==0);
             expect(reader.readAt(0,all,0,9)==9&&received.get()==RangeFile.PREFIX);
+            expect(reader.peek(0,all,0,RangeFile.BLOCK)==RangeFile.PREFIX);
+            expect(reader.peek(RangeFile.PREFIX,all,0,9)==-1&&received.get()==RangeFile.PREFIX);
             for(int at=9;at<reference.length;)at+=reader.readAt(at,all,at,Math.min(reference.length-at,3931));
             expect(Arrays.equals(reference,all)&&!reader.publish()&&!reader.published());
             expect(received.get()==all.length&&opens.get()==1);
             expect(reader.readAt(0,all,0,1191)==1191&&reader.readAt(all.length-20005,all,0,204)==204);
             expect(reader.readAt(all.length,all,0,9)==-1&&opens.get()==1);
+            expect(reader.peek(all.length-20005,all,0,204)==204);
+            expect(Arrays.equals(all,0,204,reference,all.length-20005,all.length-20005+204));
+            expect(reader.peek(0,all,0,111)==111&&received.get()==all.length);
             Random random=new Random(916);
             for(int i=0;i<1500;i++){
                 int pos=random.nextInt(reference.length);
@@ -65,7 +71,10 @@ final class RangeTest {
         };
         byte[] result=new byte[reference.length];Arrays.fill(result,(byte)88);
         try(RangeFile reader=new RangeFile(working,target,reference.length,valid)){
+            expect(reader.peek(0,result,0,6)==-1);
             expect(reader.readAt(reference.length-2,result,1,6)==2);
+            expect(reader.peek(reference.length-2,result,1,6)==2&&opens.get()==1);
+            expect(reader.peek(0,result,0,6)==-1);
             expect(result[1]==reference[reference.length-2]);
             expect(reader.readAt(reference.length,result,0,9)==-1);
             expect(reader.readAt(0,result,0,0)==0);

@@ -133,6 +133,9 @@ final class VisualParity implements ReleaseImages.Target {
                 String label=String.valueOf(((View)parent).getContentDescription());
                 for(int j=0;j<stations.size();j++)if(stations.get(j)[1].equals(label))i=j+1;
             }
+            // The player mirrors a resolved album cover into its station tile.
+            // Settle any real crossfade before substituting a fixture frame.
+            if(face instanceof CoverView)((CoverView)face).resetBinding();
             face.setScaleType(ImageView.ScaleType.CENTER_CROP);face.setImageBitmap(covers[i%6]);
             // These bitmap fixtures stand in for the completed asynchronous
             // cover load. Capture the settled frame rather than t=0 of a fade.
@@ -150,6 +153,17 @@ final class VisualParity implements ReleaseImages.Target {
         }catch(Exception e){throw new AssertionError(e);}
     }
     Bitmap frame(String label,int w,int h){
+        if(label.startsWith("player-fan")){
+            String before=get("quality"),motion=get("transitions");
+            try{
+                put("quality",label.endsWith("-auto")?"high":label.endsWith("-low")?"low":"lossless");
+                put("transitions","0");
+                return render("player-fan",w,h);
+            }finally{
+                if(m.fan!=null)m.fan.dismiss(false);
+                put("quality",before);put("transitions",motion);
+            }
+        }
         if(label.endsWith("-noart")){
             String prior=get("covers");put("covers","0");
             try{return render(label.substring(0,label.length()-6),w,h);}
@@ -428,7 +442,9 @@ final class VisualParity implements ReleaseImages.Target {
         for(int i=0;i<4;i++)rows.append("album\t").append(songs.get(i).id).append("\t\t").append(titles[i]).append("\t").append(artists[i]).append("\n");
         m.searchPanel.sections=rows.toString();
     }
-    private Bitmap render(String label,int w,int h){
+    private Bitmap render(String requestedLabel,int w,int h){
+        boolean offset=requestedLabel.endsWith("-offset");
+        String label=offset?requestedLabel.substring(0,requestedLabel.length()-7):requestedLabel;
         width=w;height=h;bright=label.equals("player-bright");
         int inset=24;
         m.transitions.stop();m.root.setPadding(0,dp(inset),0,0);
@@ -470,6 +486,7 @@ final class VisualParity implements ReleaseImages.Target {
             case "settings-recommend":page="tastePrefs";break;
             case "settings-appearance":page="appearance";break;
             case "lyrics-full":case "player-menu":case "devices":case "quality-sheet":case "timer":
+            case "player-fan":case "player-scroll":case "player-credit":
             case "lyrics-inline":case "player-modes":case "player-long":case "player-paused":case "player-bright":page="player";break;
             case "equalizer-on":page="equalizer";break;
             case "list-sort":catalog("playlists");page="browse";break;
@@ -587,11 +604,11 @@ final class VisualParity implements ReleaseImages.Target {
             View source=Smoke.described(m.header,"Открыть источник · ");
             View quality=Smoke.described(m.header,"Качество звука · ");
             if(source==null||quality==null)throw new AssertionError("missing player header action");
-            Rect a=new Rect(),b=new Rect();
-            source.getDrawingRect(a);m.header.offsetDescendantRectToMyCoords(source,a);
-            quality.getDrawingRect(b);m.header.offsetDescendantRectToMyCoords(quality,b);
-            if(Math.min(a.height(),b.height())<dp(32)||Math.min(a.width(),b.width())<dp(44)||Rect.intersects(a,b))
-                throw new AssertionError("player header tap geometry "+label+" "+a+" "+b);
+            Rect sourceRect=new Rect(),qualityRect=new Rect();
+            source.getDrawingRect(sourceRect);m.header.offsetDescendantRectToMyCoords(source,sourceRect);
+            quality.getDrawingRect(qualityRect);m.header.offsetDescendantRectToMyCoords(quality,qualityRect);
+            if(Math.min(sourceRect.height(),qualityRect.height())<dp(32)||Math.min(sourceRect.width(),qualityRect.width())<dp(44)||Rect.intersects(sourceRect,qualityRect))
+                throw new AssertionError("player header tap geometry "+label+" "+sourceRect+" "+qualityRect);
         }
         if("player".equals(page)&&!inline&&m.albumArt==null)throw new AssertionError("missing artwork");
         if("home".equals(page)&&w>=320){
@@ -599,7 +616,51 @@ final class VisualParity implements ReleaseImages.Target {
             if(rail==null||rail.slots()<5||rail.slots()>24)throw new AssertionError("station slots");
             if(w==390&&Math.abs(rail.position()-1)>.05f)throw new AssertionError("station offset "+rail.position());
         }
+        if(offset){
+            if(m.list!=null)m.list.scrollListBy(dp(116));else m.scroll.scrollTo(0,dp(116));
+            measure();
+            if(label.startsWith("likes")&&(m.list==null||!(m.list.getForeground() instanceof ScrollShade)
+                    ||!m.list.canScrollVertically(-1)))throw new AssertionError("likes fade missing on scroll");
+        }
         bindCovers(m.root);
+        if(label.equals("player-fan")){
+            View trigger=Smoke.described(m.body,"Качество звука");
+            if(trigger==null||!trigger.performClick()||m.fan==null)throw new AssertionError("quality fan not shown");
+            measure();measure();
+            Rect[] rects=new Rect[4];
+            for(int i=0;i<4;i++){
+                View target=m.fan.getChildAt(i);
+                Rect bounds=rects[i]=new Rect(target.getLeft(),target.getTop(),target.getRight(),target.getBottom());
+                if(bounds.left<0||bounds.top<0||bounds.right>m.fan.getWidth()||bounds.bottom>m.fan.getHeight()
+                        ||bounds.height()<dp(47)||i>0&&bounds.top<=rects[0].top)
+                    throw new AssertionError("quality fan bounds "+i+" "+bounds);
+                for(int j=0;j<i;j++)if(Rect.intersects(rects[j],bounds))throw new AssertionError("quality fan overlap "+i+" "+j);
+            }
+        }
+        if(label.equals("player-scroll")||label.equals("player-credit")){
+            View address=Smoke.described(m.root,"Моя волна по треку");
+            if(!(address instanceof ViewGroup))throw new AssertionError("track station missing");
+            ViewGroup station=(ViewGroup)address;
+            View tail=station.getChildAt(station.getChildCount()-1);
+            if(!(tail instanceof CoverView))throw new AssertionError("station thumbnail slot missing");
+            ImageView photo=(ImageView)tail;
+            // Deliver the main cover late. Its thumbnail must match it without
+            // another request, including tracks with a missing initial URL.
+            ((ImageView)m.albumArt).setImageBitmap(covers[1]);
+            if(!(photo.getDrawable() instanceof android.graphics.drawable.BitmapDrawable)||
+                ((android.graphics.drawable.BitmapDrawable)photo.getDrawable()).getBitmap()!=covers[1])
+                throw new AssertionError("stale track station thumbnail");
+            ((CoverView)photo).resetBinding();
+            if(photo.getImageAlpha()!=255)throw new AssertionError("invisible station thumbnail");
+            View credit=Smoke.described(m.root,"Исполнитель · ");
+            if(credit==null||credit.getForeground()!=null)throw new AssertionError("wrong artist feedback");
+            if(label.equals("player-credit"))credit.setPressed(true);
+            if(label.equals("player-scroll")){
+                m.scroll.scrollTo(0,dp(110));
+                if(m.scroll.getScrollY()==0)throw new AssertionError("player did not scroll");
+                if(m.header.getBackground()!=null)throw new AssertionError("solid bar over backdrop");
+            }
+        }
         Bitmap frame=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         Canvas canvas=new Canvas(frame);
         canvas.scale((float)w/m.root.getWidth(),(float)h/m.root.getHeight());

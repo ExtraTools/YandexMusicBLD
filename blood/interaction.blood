@@ -29,7 +29,9 @@ fn motion(s:Map<str,str>) -> str {
     if from=="" || to==from && !yes(s,"nested") { return "" }
     if from=="player" && to=="queue" { return "forward\t205\t12" }
     if from=="queue" && to=="player" { return "back\t205\t12" }
-    if to=="player" { return "rise\t310\t0" }
+    // A detail page above the player was pushed sideways. Only a fresh
+    // presentation of the full player should enter from below.
+    if to=="player" && !yes(s,"return") { return "rise\t310\t0" }
     if from=="player" && yes(s,"return") { return "return\t250\t0" }
     let order=tabOrder(val(s,"tabs"))
     let source=tabNumber(from,order)
@@ -110,4 +112,8 @@ test "nested catalog transitions and custom tab directions" {
     assert dispatch("${nav}from\thome\nto\tlikes\ntabs\tlikes,home,collection").starts_with("back")
     assert dispatch("${nav}from\tplayer\nto\tqueue").starts_with("forward")
     assert dispatch("${nav}from\tqueue\nto\tplayer").starts_with("back")
+    assert dispatch("${nav}from\tlisting\nto\tplayer\nreturn\t1").starts_with("back")
+    assert dispatch("${nav}from\tlisting\nto\tplayer").starts_with("rise")
+    assert dispatch("${nav}from\tplayer\nto\tlisting").starts_with("forward")
+    assert dispatch("${nav}from\tplayer\nto\tlisting\nreturn\t1").starts_with("return")
 }

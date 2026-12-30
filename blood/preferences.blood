@@ -87,12 +87,13 @@ fn filePrefs(s:Map<str,str>) -> str {
     ui.push(group("Загрузки"))
     ui.push(item("downloadQuality","Качество загрузок",val(s,"saveLabel"),"download"))
     ui.push(item("toggle:saveLikes","Скачивать новые лайки","","liked"))
-    ui.push(item("toggle:wifi","Только по Wi-Fi","","download"))
+    ui.push(item("toggle:wifi","Только по Wi-Fi","Для скачивания и предзагрузки треков","download"))
     ui.push(opt(s,"offline","Офлайн-режим","folder"))
     ui.push(group("На устройстве"))
     ui.push(item("storage","Память и кэш","Обложки и музыка","folder"))
     ui.push(item("transfers","Управление загрузками","Очередь, файлы и копии","download"))
     ui.push(settingsQueue(s))
+    if yes(s,"signed") { ui.push(item("clearAudio","Удалить все загрузки",val(s,"used"),"delete")) }
     ui
 }
 fn tastePrefs(s:Map<str,str>) -> str {
@@ -124,12 +125,11 @@ fn rsOpt(s:Map<str,str>) -> str {
     ui.push(item("storage","Кэш обложек",info,"picture"))
     ui.push(item("toggle:eco","Режим экономии","Ограничивает обложки, предзагрузку и анимацию","speed"))
     if yes(s,"eco") {
-        ui.push(item("toggle:savePrefetch","Разрешить предзагрузку","Следующий трек будет готов к переходу","download"))
+        ui.push(item("toggle:savePrefetch","Не ограничивать предзагрузку","Если она включена в настройках воспроизведения","download"))
         ui.push(item("toggle:saveArt","Показывать обложки","","picture"))
         if !yes(s,"amoled") { ui.push(item("toggle:saveMotion","Оставить анимацию","","wave")) }
     }
     ui.push(item("toggle:covers","Обложки","Фотографии и обложки в приложении","picture"))
-    ui.push(item("toggle:preload","Предзагрузка","Готовить следующий трек заранее","download"))
     ui
 }
 fn rsStorage(s:Map<str,str>) -> str {
@@ -144,8 +144,20 @@ fn rsStorage(s:Map<str,str>) -> str {
     ui.push(text("Если выключить кэш, его файлы удалятся. Скачанная музыка останется на устройстве."))
     ui.push(group("Загрузки"))
     ui.push(item("downloads","Скачанная музыка",val(s,"used"),"download"))
-    ui.push(item("clearAudio","Удалить скачанные треки","Только копии в приложении","delete"))
     ui
+}
+test "each playback control has one home" {
+    let queue=dispatch("op\tui\npage\tplayback\npreload\t1")
+    assert queue.contains("toggle:preload") && !queue.contains("toggle:addToEnd")
+    assert !queue.contains("fadeTime") && dispatch("op\tui\npage\tsoundPrefs").contains("fadeSwitch")
+    assert dispatch("op\tui\npage\ttastePrefs").contains("toggle:addToEnd")
+    assert !dispatch("op\tui\npage\topt").contains("toggle:preload")
+}
+test "one visible downloads removal action on the downloads settings page" {
+    let ui=dispatch("op\tui\npage\tfilePrefs\nsigned\t1\nused\t12 МБ")
+    assert ui.contains("clearAudio\tУдалить все загрузки\t12 МБ")
+    assert !dispatch("op\tui\npage\tstorage\nsigned\t1").contains("clearAudio")
+    assert !dispatch("op\tui\npage\tfilePrefs").contains("clearAudio")
 }
 test "settings in RS mode keep the principal controls on the original pages" {
     let ui=dispatch("op\tui\npage\tsettings\nsigned\t1\nlimit\t1\nfps\t45\neco\t1")

@@ -64,7 +64,7 @@ fn actionMenu(s:Map<str,str>) -> str {
         l.push("trackwave\tМоя волна по треку\nsimilar\tПохожие треки\n")
         if yes(s,"album") { l.push("album\tПерейти к альбому\n") }
         if yes(s,"artist") { l.push("artist\tИсполнители и альбомы\n") }
-        if yes(s,"saved") { l.push("copyFile\tСохранить копию в папку\nerase\tУдалить загрузку из BLD\n") }
+        if yes(s,"saved") { l.push("copyFile\tСохранить копию в папку\nerase\tУдалить с устройства\n") }
         else if yes(s,"pending") { l.push("cancelOne\tУбрать из очереди загрузок\n") }
         else { l.push("save\tСкачать\n") }
         l.push("lyrics\tТекст песни\ncredits\tАвторы и описание\n")
@@ -85,6 +85,7 @@ fn durationLabel(ms:u64) -> str {
 test "offline data may only be used by its account" {
     assert dispatch("op\tsource\nsaved\t1\nsigned\t0\n") == "login"
     assert dispatch("op\tsource\nsaved\t1\nsigned\t1\noffline\t1\n") == "offline"
+    assert dispatch("op\tsource\nsaved\t1\nsigned\t1\noffline\t0\ncached\t1\n") == "offline"
     assert dispatch("op\tsource\nlocal\t1\n") == "document"
 }
 test "device files have no remote actions" {
@@ -194,7 +195,7 @@ fn rsMenu(s:Map<str,str>) -> str {
             out.push("timer\tТаймер сна\ttimer\trow\tТаймер сна\n")
         }
     }
-    let order=["trackwave","like","playNext","enqueue","share","save","cancelOne","copyFile","toList","album","artist","lyrics","about","dislike","undislike","erase","similar","credits","unqueue","fromList","remove"]
+    let order=["trackwave","like","playNext","enqueue","erase","share","save","cancelOne","copyFile","toList","album","artist","lyrics","about","dislike","undislike","similar","credits","unqueue","fromList","remove"]
     for id in order {
         for line in source.lines() {
             let f=line.split("\t")
@@ -204,7 +205,7 @@ fn rsMenu(s:Map<str,str>) -> str {
                     "trackwave"=>"wave",
                     "like"=>if available { "round" } else { "other" },
                     "lyrics"=>if available && !yes(s,"noLyrics") { "row" } else { "other" },
-                    "share"|"save"|"cancelOne"|"copyFile"|"toList"|"dislike"|"undislike"=> "row",
+                    "share"|"save"|"cancelOne"|"copyFile"|"toList"|"dislike"|"undislike"|"erase"=> "row",
                     "about"=>if available { "row" } else { "other" },
                     _=>"other",
                 }
@@ -212,7 +213,8 @@ fn rsMenu(s:Map<str,str>) -> str {
                 "trackwave"=>if saved { "other" } else { "wave" },
                 "like"=>if local { "other" } else { "round" },
                 "playNext"|"enqueue"=>"round",
-                "copyFile"|"cancelOne"|"erase"|"save"|"toList"|"album"|"artist"|"about"|"dislike"|"undislike"|"share"=>if saved { "other" } else { "row" },
+                "erase"=>"row",
+                "copyFile"|"cancelOne"|"save"|"toList"|"album"|"artist"|"about"|"dislike"|"undislike"|"share"=>if saved { "other" } else { "row" },
                 _=>"other",
             } }
             let glyph=if id=="playNext" { "play" } else if id=="about" { "attention" } else { f[2].clone() }
@@ -246,6 +248,17 @@ test "RS track action sheet matches device and catalog layouts" {
     assert file.contains("like\tМне нравится\tlike\tother")
     assert file.contains("playNext\tСледующим\tplay\tround")
     assert !file.contains("trackwave") && file.contains("remove\tУбрать из библиотеки\tdelete\tother")
+}
+
+test "a saved file has a direct removal row in every menu and stays liked" {
+    let source="op\trsMenu\nsaved\t1\nisLiked\t1\n"
+    let action="erase\tУдалить с устройства\tdelete\trow"
+    assert dispatch(source).contains(action)
+    assert dispatch("$source\ndeck\t1").contains(action)
+    assert dispatch("$source\nfromDevice\t1\noffline\t1").contains(action)
+    assert dispatch("$source\noffline\t1\ndeck\t1").contains(action)
+    assert !dispatch("$source\nlocal\t1").contains("erase")
+    assert !dispatch("op\trsMenu\nisLiked\t1").contains("erase")
 }
 
 test "the current track has a separate player menu and keeps queue actions" {

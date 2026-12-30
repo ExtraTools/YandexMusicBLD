@@ -2,6 +2,7 @@ package app.local.yandexmusicbld;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
@@ -334,12 +335,15 @@ final class RsLibrary {
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
         stat.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,TypedValue.COMPLEX_UNIT_DIP);
         if(queued)m.hit(stat,"transfers","Управление загрузками");
-        String label=offline?"Перемешать":!Net.signed()?"Войти":queued?(paused?"Продолжить":"Пауза"):"Скачать";
+        String label=offline?"Перемешать":!Net.signed()?"Войти":queued?(paused?"Докачать":"Пауза загрузки"):"Скачать";
         String command=offline?"random":!Net.signed()?"login":queued?(paused?"resume":"pause"):"saveAll";
-        String glyph=offline?"shuffle":queued?(paused?"play":"pause"):"download";
+        String glyph=offline?"shuffle":queued&&!paused?"pause":"download";
         LinearLayout save=roundAction(controls,glyph,label,command,false,compact);
         if(command.equals("saveAll"))save.setContentDescription("Скачать всё");
-        if(queued)save.setOnClickListener(v->Transfers.order(paused?"resume":"pause"));
+        if(queued){
+            save.setContentDescription(paused?"Продолжить загрузку":"Приостановить загрузку");
+            save.setOnClickListener(v->Transfers.order(paused?"resume":"pause"));
+        }
         roundAction(controls,action[0],"pause".equals(action[0])?"Пауза":"Слушать",action[1],true,compact);
         if(!filter.isEmpty()){
             TextView reset=m.add(box,m.one(filter+"   ×",14,700,WHITE),W,42);
@@ -354,7 +358,9 @@ final class RsLibrary {
         int size=compact?48:62;
         LinearLayout slot=m.add(parent,m.col(),Math.min(108,m.contentWidth()/3),W);
         slot.setGravity(Gravity.CENTER_HORIZONTAL);
-        Art glyph=m.add(slot,new Art(m,icon,play?ON_ACCENT:WHITE,compact?23:28),size,size);
+        boolean activeDownload=!play&&command.equals("pause");
+        Art symbol=activeDownload?new DownloadProgress(m):new Art(m,icon,play?ON_ACCENT:WHITE,compact?23:28);
+        Art glyph=m.add(slot,symbol,size,size);
 
         glyph.setBackground(rounded(play?ACCENT:0x32ffffff,dp(size/2)));
         TextView label=m.add(slot,m.one(name,14,680,WHITE),F,32);label.setGravity(Gravity.CENTER);
@@ -367,10 +373,30 @@ final class RsLibrary {
         }
         return slot;
     }
+    private static final class DownloadProgress extends Art {
+        private final Paint line=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float progress;
+        DownloadProgress(Main context){
+            super(context,"pause",WHITE,16);
+            line.setStyle(Paint.Style.STROKE);line.setStrokeCap(Paint.Cap.ROUND);
+            line.setStrokeWidth(dp(2));
+            int total=Math.max(1,Transfers.total());
+            progress=Math.max(.02f,Math.min(1f,(total-Transfers.left())/(float)total));
+        }
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);
+            float x=getWidth()*.5f,y=getHeight()*.5f,r=Math.min(x,y)*.59f;
+            line.setColor(0x52ffffff);c.drawCircle(x,y,r,line);
+            line.setColor(WHITE);c.drawArc(x-r,y-r,x+r,y+r,-90,360*progress,false,line);
+        }
+    }
     void followLikes(ListView rows){
         View label=m.header.findViewWithTag("liked-title");
         if(label==null)return;
         LinearLayout header=m.header,body=m.body;
+        int folded=light?0xff532427:INK;
+        ScrollShade edge=new ScrollShade(rows,INK,0xff740e10);
+        rows.setForeground(edge);
         rows.setOnScrollListener(new AbsListView.OnScrollListener(){
             private int previous=-1;
             @Override public void onScrollStateChanged(AbsListView v,int state){((Gestures.Songs)v).scrolling(state);}
@@ -378,11 +404,13 @@ final class RsLibrary {
                 if(rows!=m.list)return;
                 float r=rows.getFirstVisiblePosition()>0?1:Math.min(1,-body.getTop()/(float)Math.max(dp(48),body.getHeight()-dp(115)));
                 r=Math.max(0,r);
+                r=r*r*(3-2*r);
                 int step=Math.round(r*255);
                 if(step==previous)return;
                 previous=step;
                 label.setAlpha(Math.max(0,2*r-1));
-                header.setBackgroundColor(Main.mix(0xff740e10,light?0xff532427:INK,r));
+                int color=Main.mix(0xff740e10,folded,step/255f);
+                header.setBackgroundColor(color);edge.tint(color);
             }
         });
     }

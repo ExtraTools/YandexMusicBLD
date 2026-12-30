@@ -217,7 +217,6 @@ final class Core {
             for(int i=0;i<a.length();i++)items.add(new Track(a.getJSONArray(i)));
         } catch(JSONException ignored){}
     }
-    static void init(Context c){boot(c);Startup.finish();}
     static void boot(Context c){
         if(prefs!=null)return;
         app=c.getApplicationContext();
@@ -226,7 +225,7 @@ final class Core {
         if("blood".equals(get("theme")))put("theme",on("amoled")?"amoled":"dark");
         Journal.install();
         SharedPreferences.Editor defaults=null;
-        for(String k:new String[]{"motion","transitions","covers","autonext","autowave","resume","diagnostics","seamless"}){
+        for(String k:new String[]{"motion","transitions","covers","autonext","autowave","resume","diagnostics","seamless","preload"}){
             if(prefs.contains(k))continue;
             if(defaults==null)defaults=prefs.edit();
             defaults.putString(k,"1");

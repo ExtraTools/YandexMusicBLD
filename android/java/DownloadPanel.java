@@ -14,6 +14,36 @@ final class DownloadPanel {
     DownloadPanel(Main h){host=h;}
     void save(Bundle b){b.putString("copy.user",destinationUser);b.putString("copy.track",sourceId);}
     void restore(Bundle b){destinationUser=b.getString("copy.user","");sourceId=b.getString("copy.track","");}
+    private String size(long bytes){
+        return bytes>0?android.text.format.Formatter.formatShortFileSize(host,bytes):"Нет скачанных треков";
+    }
+    String savedSize(){return size(Offline.audio());}
+    void confirmRemoval(Track track){
+        String user=Net.uid();
+        int epoch=Net.epoch;
+        if(!Net.signed()||user.isEmpty()||track!=null&&track.local())return;
+        boolean all=track==null;
+        long bytes=all?Offline.audio():Offline.bytes(track);
+        if(bytes<=0){host.toast(all?"Нет скачанных треков":"Загрузка уже удалена");return;}
+        if(all&&Transfers.self!=null){host.toast("Сначала приостанови скачивание");return;}
+        String what=all?"Скачанная музыка":"«"+track.title+"»";
+        String note=all?"Лайки, файлы из других папок и незавершённые загрузки останутся.":
+            "Лайки и копии в других папках останутся.";
+        Dialog prompt=new RsPrompt(host).setTitle(all?"Удалить все загрузки?":"Удалить с устройства?")
+            .setMessage(what+" · "+size(bytes)+"\n\n"+note)
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Удалить",(dialog,which)->{
+                if(Net.epoch!=epoch||!user.equals(Net.uid()))return;
+                if(!all){Transfers.erase(track,user);return;}
+                if(Transfers.self!=null){host.toast("Сначала приостанови скачивание");return;}
+                // Do not remove any downloads that appeared after confirmation
+                // was requested. Offer a fresh total in that case.
+                if(Offline.audio()!=bytes){confirmRemoval(null);return;}
+                Transfers.clearSaved(user);
+            }).show();
+        host.options=prompt;
+        prompt.setOnDismissListener(d->{if(host.options==prompt)host.options=null;});
+    }
     void request(List<Track> all,boolean showQueue){
         if(!Net.signed()){host.login();return;}
         Set<String> seen=new HashSet<>();

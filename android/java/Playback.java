@@ -61,12 +61,14 @@ public final class Playback extends Service {
             if(on("resume"))put("elapsed",String.valueOf(target));
             self.progressChanged();return;
         }
-        self.cancelTransition();self.seeking=true;
+        // The same song and queue still own any pending prefix or decoder.
+        // Recompute the transition time after seek without fetching it again.
+        self.h.removeCallbacks(self.prime);self.endOverlap();self.seeking=true;
         try{
             self.front.media.seekTo(target,MediaPlayer.SEEK_CLOSEST_SYNC);
             self.front.lastPosition=target;
             if(self.listen!=null)self.listen.seek(target);
-        }catch(IllegalStateException ex){self.seeking=false;Journal.error("seek_error",ex);}
+        }catch(IllegalStateException ex){self.seeking=false;self.considerNext();Journal.error("seek_error",ex);}
         self.progressChanged();
     }
     static void timer(int mins){
@@ -77,6 +79,7 @@ public final class Playback extends Service {
         update();
     }
     private Deck front,next,tail;
+    static Deck audible(){return visualSpeed()>0?self.front:null;}
     private WaveBatch continuation;
     // Android may reclaim a paused playback service while the track sheet is
     // open. Retain the last measurement only for this exact queue selection.
@@ -161,6 +164,49 @@ public final class Playback extends Service {
     private final Handler h=new Handler(Looper.getMainLooper());
     private final Runnable alarm=()->{sleepAt=0;pause();};
     private final Runnable prime=this::considerNext;
+    // Keep an actual buffer underrun separate from a temporary network rule.
+    // A user allowing mobile data, or Wi-Fi returning, can retry immediately.
+    private android.net.ConnectivityManager.NetworkCallback prefetchObserver;
+    private int lastNetwork=-1;
+    private int prefetchNetwork(){
+        if(prefetchObserver==null){
+            android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+            if(cm!=null){
+                prefetchObserver=new android.net.ConnectivityManager.NetworkCallback(){
+                    private void update(){
+                        if(released||prefetchObserver!=this)return;
+                        int network=Net.transport();
+                        if(network==lastNetwork)return;
+                        lastNetwork=network;
+                        networkChanged(network);
+                    }
+                    @Override public void onAvailable(android.net.Network n){update();}
+                    @Override public void onLost(android.net.Network n){update();}
+                };
+                try{cm.registerDefaultNetworkCallback(prefetchObserver,h);}
+                catch(RuntimeException denied){prefetchObserver=null;}
+            }
+        }
+        return lastNetwork=Net.transport();
+    }
+    private static boolean allowedNetwork(int network){
+        return network==2||network==1&&!on("wifi");
+    }
+    void networkChanged(int network){
+        if(!wants||released||waitingMore||!ready()||!on("preload")||on("offline"))return;
+        if(!allowedNetwork(network)){
+            if(next!=null&&!next.local&&!next.track.local()&&!Offline.playable(next.track)){
+                next.close();next=null;
+            }
+            if(continuation!=null&&continuation.refusal==null){
+                continuation.request.cancel();continuation=null;
+            }
+        }
+        // Never restart the playing source, discard a saved track, or
+        // override a server refusal just because connectivity changed.
+        considerNext();
+    }
+    private int prepareCost;
     private Deck pendingReplay;
     private final Runnable reopen=this::reopenPending;
     private void reopenPending(){
@@ -192,14 +238,27 @@ public final class Playback extends Service {
             h.postDelayed(this,15000);
         }
     }};
+    // The paused notification can be the first entry point into a fresh
+    // process. Preserve command order while the queue is loading, without
+    // making the main looper wait for disk or a large library.
+    private final java.util.ArrayDeque<Runnable> deferred=new java.util.ArrayDeque<>();
+    private final Runnable libraryReady=()->{
+        if(released||self!=this)return;
+        Journal.resources("player_start",queue.size());
+        while(!deferred.isEmpty())deferred.removeFirst().run();
+    };
     private final BroadcastReceiver unplug=new BroadcastReceiver(){
-        public void onReceive(Context c,Intent i){Journal.event("audio_unplug",1);pause();}
+        public void onReceive(Context c,Intent i){
+            Journal.event("audio_unplug",1);
+            if(!Startup.ready){deferred.clear();stopSelf();return;}
+            pause();
+        }
     };
     public IBinder onBind(Intent intent){return null;}
     boolean ready(){return front!=null&&front.ready;}
     int speed(){return Math.max(50,Math.min(200,number("speed",100)));}
     public void onCreate(){
-        super.onCreate();init(this);self=this;Journal.resources("player_start",queue.size());
+        super.onCreate();boot(this);self=this;Startup.after(libraryReady);
         NotificationManager notifications=getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel("music","Плеер",NotificationManager.IMPORTANCE_LOW));
         previousNotice=number(NOTICE,0);
@@ -352,7 +411,15 @@ public final class Playback extends Service {
         }
     }
     public int onStartCommand(Intent intent,int flags,int id){
-        if(current()==null||intent==null){stopSelf();return START_NOT_STICKY;}
+        if(intent==null){stopSelfResult(id);return START_NOT_STICKY;}
+        if(!Startup.ready){
+            deferred.addLast(()->dispatch(intent,id));
+            return START_NOT_STICKY;
+        }
+        return dispatch(intent,id);
+    }
+    private int dispatch(Intent intent,int id){
+        if(current()==null){stopSelfResult(id);return START_NOT_STICKY;}
         String a=intent.getAction();
         // Selections may be delivered together after a cold service start.
         // Old commands must not restart the most recently selected track.
@@ -417,6 +484,28 @@ public final class Playback extends Service {
             sleepEnd=false;previewRevision=-1;pause();
         }
     }
+    static void removedDownload(String id){
+        Playback player=self;
+        if(player==null||player.released)return;
+        Deck pending=player.next;
+        if(pending==null||pending.track.local()||!id.isEmpty()&&!pending.track.id.equals(id))return;
+        if(pending.local||pending.opening()&&!pending.prefixOnly()){
+            player.next=null;pending.close();player.considerNext();
+        }
+    }
+    static void downloaded(String id){
+        Playback player=self;
+        if(player==null||player.released)return;
+        Deck pending=player.next;
+        if(pending==null||pending.local||!pending.track.id.equals(id))return;
+        // A permanent download may complete while the next network decoder
+        // is opening. Replace only the speculative decoder. Never restart
+        // the song the user is already hearing.
+        player.next=null;
+        pending.close();
+        player.failedPrime=false;
+        player.considerNext();
+    }
     private void considerNext(){
         h.removeCallbacks(prime);
         if(!ready()||!wants||seeking||front.buffering||failedPrime||tail!=null)return;
@@ -432,14 +521,27 @@ public final class Playback extends Service {
             "position",elapsed(),"duration",duration(),"next",1,"nextLen",tailBatch?0:t.ms,"episode",current().spoken()?1:0,
             "tailBatch",tailBatch?1:0,"nextEpisode",t!=null&&t.spoken()?1:0,"sleepEnd",sleepEnd?1:0,"speed",speed(),"eco",get("eco"),
             "savePrefetch",get("savePrefetch"),"preload",get("preload"),"fade",number("fade",0),
-            "local",saved?1:0,"offline",get("offline"),"primed",next!=null&&next.ready?1:0,"pending",next!=null?1:0);
-        if("prime".equals(cmd)){
+            "local",saved?1:0,"offline",get("offline"),"primed",next!=null&&next.ready?1:0,
+            "early",next==null&&(saved||!front.holdPrefetch)?1:0,"prepareMs",prepareCost,
+            "pending",next!=null&&!next.prefixOnly()?1:0);
+        if("prefix".equals(cmd)){
+            int network=prefetchNetwork();
+            if(!allowedNetwork(network))return;
+            next=new Deck(this,t,0);
+            int budget=network==2&&!on("eco")?2*RangeFile.BLOCK:RangeFile.BLOCK;
+            next.prefetch(budget);
+            // Re-evaluate only once to arm the full decoder deadline.
+            considerNext();
+        }else if("prime".equals(cmd)){
+            if(!saved&&!allowedNetwork(prefetchNetwork())){
+                if(next!=null){next.close();next=null;}
+                return;
+            }
             if(tailBatch){
                 continuation=new WaveBatch(false);
                 continuation.fetch();
-            }else if(saved||!on("wifi")||Net.transport()==2){
-                next=new Deck(this,t,0);next.open(null);
-            }
+            }else if(next!=null)next.promote();
+            else{next=new Deck(this,t,0);next.open(null);}
         }else if(cmd.startsWith("alarm\t")){
             h.postDelayed(prime,Math.max(45,Long.parseLong(cmd.substring(6))));
         }else if(cmd.startsWith("blend\t")&&next!=null&&next.ready){
@@ -477,6 +579,8 @@ public final class Playback extends Service {
         if(deck==next){considerNext();return;}
         if(deck!=front||released)return;
         actualFormat=deck.label;remember(deck);
+        int cost=deck.startupMs();
+        if(cost>0)prepareCost=prepareCost==0?cost:(prepareCost*2+cost)/3;
         applyFx();
         if(previewing()&&current()==deck.track&&deck.startAt==0&&!deck.retried)
             deck.startAt=Integer.parseInt(call("previewCue","duration",deck.length(),"action","start"));
@@ -509,6 +613,10 @@ public final class Playback extends Service {
     }
     void buffered(Deck deck){
         if(deck!=front)return;
+        if(deck.buffering&&deck.ready&&elapsed()>1000){
+            deck.holdPrefetch=true;
+            if(next!=null&&next.prefixOnly()){next.close();next=null;}
+        }
         if(listen!=null){
             if(deck.buffering)listen.buffering();else if(wants)listen.running(elapsed());
         }
@@ -622,7 +730,7 @@ public final class Playback extends Service {
                     failed(on("offline")?"Включён офлайн-режим":"Очередь изменилась");
                 return;
             }
-            if(!requested&&(!wants||!mayWarmWave()))return;
+            if(!requested&&(!wants||!mayWarmWave()||!allowedNetwork(Net.transport())))return;
             if(freshWave){
                 prefs.edit().putString("station","").putString("session",page.session).putString("wave","1")
                     .putString("origin",call("origin","radio",1)).apply();
@@ -648,7 +756,7 @@ public final class Playback extends Service {
     }
     private boolean mayWarmWave(){
         return on("wave")&&on("preload")&&!on("private")&&!on("offline")&&Net.signed()
-            &&!get("session").isEmpty()&&(!on("wifi")||Net.transport()==2);
+            &&!get("session").isEmpty();
     }
     void more(){more(false);}
     void more(boolean freshWave){
@@ -709,6 +817,7 @@ public final class Playback extends Service {
         measurement=null;actualFormat=t.format;signalRevision++;
         if(prepared!=null){
             front=prepared;
+            front.promote();
             if(front.media==null)Artwork.audioStarting(front,t);
             Journal.event("reuse_next",front.ready?1:0);
             if(front.ready)prepared(front);else progressChanged();
@@ -803,7 +912,7 @@ public final class Playback extends Service {
             case "equalizer":applyFx();return;
             case "saveArt":case "covers":publish(false);return;
             case "private":if(on("private"))listen=null;break;
-            case "wifi":break;
+            case "wifi":case "musicCache":break;
             case "family":
                 if(on("family")&&current()!=null&&current().explicit){
                     boolean play=wants;
@@ -833,6 +942,12 @@ public final class Playback extends Service {
         stopSelf();
     }
     public void onDestroy(){
+        Startup.remove(libraryReady);deferred.clear();
+        if(prefetchObserver!=null){
+            try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(prefetchObserver);}
+            catch(RuntimeException ignored){}
+            prefetchObserver=null;
+        }
         Journal.event("session_end",wants?1:0);
         released=true;publishedTrack=null;publishedArt=null;artwork=null;artworkFor=null;sleepAt=0;sleepEnd=false;error="";actualFormat="";
         if(current()!=null&&ready()&&on("resume"))put("elapsed",String.valueOf(elapsed()));

@@ -56,6 +56,9 @@ final class RangeFile implements Closeable {
         InputStream s=stream.getAndSet(null);
         if(s!=null)try{s.close();}catch(IOException ignored){}
     }
+    // Finish a bounded speculative HTTP response. Keep its verified blocks
+    // and resume at the next missing byte when a decoder actually asks.
+    synchronized void park(){stopStream();position=-1;}
     void signalCancel(){cancelled=true;}
     void cancel(){signalCancel();stopStream();}
     synchronized int readAt(long at,byte[] buffer,int offset,int size)throws IOException{
@@ -106,11 +109,48 @@ final class RangeFile implements Closeable {
     // Keep the first 64 KiB for repeated extractor probes and the most
     // recent 192 KiB in 8 KiB pages. Fetch only pages that have been read.
     // A skipped or paused track never starts an unbounded download.
+    // A read-only second consumer for the profile spectrum. Missing data is
+    // a hole, not permission to load another range. Never reposition the
+    // network stream, evict a page or change the player read-ahead state.
+    synchronized int peek(long at,byte[] buffer,int offset,int size)throws IOException{
+        if(offset<0||size<0||offset>buffer.length-size||at<0)throw new IOException("bounds");
+        if(size==0)return 0;
+        if(cancelled||closed||at>=length)return -1;
+        int n=(int)Math.min(Math.min(size,length-at),BLOCK-at%BLOCK);
+        if(window!=null)return window.peek((int)at,buffer,offset,n);
+        int page=(int)(at/BLOCK),within=(int)(at%BLOCK);
+        if(!ready.get(page)){
+            if(page!=0||head==null||within>=PREFIX)return -1;
+            n=Math.min(n,PREFIX-within);
+            System.arraycopy(head,within,buffer,offset,n);
+        }else if(page==resident)System.arraycopy(scratch,within,buffer,offset,n);
+        else{
+            storage.seek(at);
+            storage.readFully(buffer,offset,n);
+        }
+        return n;
+    }
     private final class Window {
         private static final int HEADER=BLOCK/PREFIX,SLOTS=24;
         private final byte[][] pages=new byte[SLOTS][];
         private final int[] tags=new int[SLOTS];
         private int headerMask;
+        int peek(int at,byte[] buffer,int offset,int size){
+            int copied=0;
+            while(copied<size){
+                int pos=at+copied,page=pos/PREFIX,within=pos%PREFIX,slot=page%SLOTS;
+                int take=Math.min(size-copied,PREFIX-within);
+                if(page<HEADER){
+                    if((headerMask&(1<<page))==0)break;
+                    System.arraycopy(scratch,pos,buffer,offset+copied,take);
+                }else{
+                    if(tags[slot]!=page)break;
+                    System.arraycopy(pages[slot],within,buffer,offset+copied,take);
+                }
+                copied+=take;
+            }
+            return copied==0?-1:copied;
+        }
         int read(int at,byte[] buffer,int offset,int size)throws IOException{
             int copied=0;
             while(copied<size){

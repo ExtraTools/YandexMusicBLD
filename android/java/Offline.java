@@ -67,6 +67,7 @@ final class Offline {
         }
         additions.put(id,bytes);
         latest.put(id,bytes);
+        Playback.downloaded(id);
         update();
     }
     // No directory walk over permanent downloads, exported MediaStore rows
@@ -171,6 +172,20 @@ final class Offline {
         return totals;
     }
     static boolean playable(Track t){return t.local()||saved(t)||(on("musicCache")&&latest.cached.contains(t.id));}
+    static long bytes(Track t){return t.local()?0:latest.saved.getOrDefault(t.id,0L);}
+    // The disk operation has succeeded. Publish the exact change before
+    // starting the reconciliation scan, so ticks disappear immediately.
+    static void removed(String owner,String id){
+        if(!owner.equals(Net.uid())||!owner.equals(latest.owner))return;
+        if(id.isEmpty()){
+            latest.saved.clear();latest.audio=0;
+        }else{
+            Long bytes=latest.saved.remove(id);
+            if(bytes!=null)latest.audio-=bytes;
+        }
+        refresh();
+        Playback.removedDownload(id);update();
+    }
     static long audio(){return latest.audio;}
     static long stream(){return latest.stream;}
     static long art(){return latest.art;}

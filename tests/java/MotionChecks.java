@@ -380,7 +380,7 @@ final class MotionChecks {
         settled("profile");
         result.accept("presets-first-frame-restored="+first.get());
     }
-    private static ProfileBanner banner(ViewGroup group){
+    static ProfileBanner banner(ViewGroup group){
         for(int i=0;i<group.getChildCount();i++){
             View child=group.getChildAt(i);
             if(child instanceof ProfileBanner)return (ProfileBanner)child;
@@ -391,30 +391,16 @@ final class MotionChecks {
         }
         return null;
     }
-    private void replaceBanner(){
-        AtomicReference<ProfileBanner> surface=new AtomicReference<>();
-        AtomicReference<ScrollView> list=new AtomicReference<>();
-        AtomicInteger position=new AtomicInteger();
+    private void profileHeader(){
         ui(()->{
             ProfileBanner view=banner(m.root);
-            require(view!=null&&!ProfileBanner.hasPhoto()&&view.getDrawable()==null,"fixture orb");
+            require(view!=null&&view.getWidth()>0&&view.getHeight()>0,"missing profile header");
+            require(Smoke.described(m.root,"Изменить баннер")==null,"retired picker is still visible");
+            require(Smoke.described(m.root,"Яндекс ID · ")!=null,"missing profile action");
             m.scroll.scrollTo(0,dp(22));
-            surface.set(view);list.set(m.scroll);position.set(m.scroll.getScrollY());
-            BannerPicker.result(m,android.net.Uri.parse("content://app.local.yandexmusicbld.qa/banner"));
+            require(view==banner(m.root),"scroll rebuilt profile header");
         });
-        until("picked photo",()->ProfileBanner.hasPhoto()&&surface.get().getDrawable() instanceof BitmapDrawable
-            &&surface.get().getImageAlpha()==255);
-        ui(()->{
-            require(list.get()==m.scroll&&position.get()==m.scroll.getScrollY(),"banner edit rebuilt profile");
-            android.app.Dialog dialog=BannerPicker.choose(m);
-            require(dialog!=null&&dialog.isShowing(),"missing photo reset");
-            View reset=dialog.findViewById(android.R.id.button3);
-            require(reset!=null&&reset.performClick(),"banner reset action");
-        });
-        until("default orb",()->!ProfileBanner.hasPhoto()&&surface.get().getDrawable()==null);
-        ui(()->require(surface.get()==banner(m.root)&&m.scroll==list.get()&&
-            position.get()==m.scroll.getScrollY(),"banner reset rebuilt profile"));
-        result.accept("profile-photo-and-orb-replacement-in-place");
+        result.accept("fixed-profile-header-and-avatar-action");
     }
     private void repaint(){
         ui(()->{
@@ -509,7 +495,7 @@ final class MotionChecks {
         settled("profile");
         require(first.get()==offset.get(),"wrong first profile frame "+first.get()+" expected "+offset.get());
         result.accept("profile-first-frame-restored");
-        replaceBanner();
+        profileHeader();
         ui(()->{
             ScrollView before=m.scroll;
             int y=before.getScrollY();

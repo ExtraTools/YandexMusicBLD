@@ -49,7 +49,7 @@ fi
 mkdir -p "$assets"
 cp -R android/assets/. "$assets"
 python3 tools/history.py "$assets/release-notes.txt"
-if [[ "$mode" == phone ]];then sed 's/android:versionName="0.1.1"/android:versionName="0.1.1cbt1"/' "$manifest" > "$o/AndroidManifest.xml";manifest="$o/AndroidManifest.xml";fi
+if [[ "$mode" == phone ]];then sed 's/android:versionName="0.1.1"/android:versionName="0.1.1cbt2"/' "$manifest" > "$o/AndroidManifest.xml";manifest="$o/AndroidManifest.xml";fi
 "$bt/aapt2" link -I "$sdk" --manifest "$manifest" --java "$o/gen" -A "$assets" -o "$o/base.apk" "$o/res.zip"
 find "$o/classes" -name '*.class' -delete
 sources=(android/java/*.java)

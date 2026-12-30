@@ -119,6 +119,7 @@ final class RsDiscovery {
         LinearLayout tabs=lane(top,16,12,16,4);
         if(!g.title.isEmpty()){
             TextView label=m.add(tabs,m.one(g.title,24,800,PAPER),W,F);
+            label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,Math.min(label.getTextSize(),dp(30)));
             label.setLetterSpacing(0);m.spacer(tabs,8);
             if(android.os.Build.VERSION.SDK_INT>=28)label.setAccessibilityHeading(true);
         }
@@ -168,12 +169,13 @@ final class RsDiscovery {
                 new int[]{edge,centre,centre,centre,edge});
             veil.setCornerRadius(dp(16));words.setBackground(veil);
             if(!e.sub.isEmpty()){
-                TextView caption=m.add(words,m.one(e.sub,15,500,(ink&0xffffff)|0xec000000),F,W);
+                TextView caption=m.add(words,m.one(e.sub,15,500,(ink&0xffffff)|0xec000000),F,24);
+                caption.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
                 caption.setGravity(Gravity.CENTER);caption.setLetterSpacing(0);
             }
-            LinearLayout title=m.add(words,m.row(),F,W);title.setGravity(Gravity.CENTER);
+            LinearLayout title=m.add(words,m.row(),F,e.sub.isEmpty()?48:32);title.setGravity(Gravity.CENTER);
             m.add(title,new Art(m,"play",ink,16),16,16);m.spacer(title,6);
-            TextView label=m.add(title,m.one(e.title,20,700,ink),W,W);label.setLetterSpacing(0);
+            TextView label=m.add(title,m.one(e.title,20,700,ink),W,F);label.setLetterSpacing(0);
             label.setMaxWidth(dp(width-54));
             box.setTag(e);m.hit(box,"",e.sub.isEmpty()?e.title:e.sub+" · "+e.title);
             box.setOnClickListener(v->m.wave(e.id,e.title));

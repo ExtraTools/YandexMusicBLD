@@ -77,6 +77,7 @@ final class RsEntity {
     private int lastPalette;
     private Art back,search;
     private GradientDrawable headerFade;
+    private View headerEdge;
     private int headerLevel=-1;
     private final ViewTreeObserver.OnScrollChangedListener trackScroll=this::scroll;
 
@@ -133,6 +134,7 @@ final class RsEntity {
         if(headerFade!=null){
             int base=Main.mix(Color.BLACK,INK,progress)&0x00ffffff;
             headerFade.setColors(new int[]{base|(Math.round(166+89*progress)<<24),base|(level<<24)});
+            headerEdge.setAlpha(progress);
             if(light){
                 int tint=Main.mix(WHITE,PAPER,progress);
                 back.tint(tint);search.tint(tint);
@@ -151,10 +153,20 @@ final class RsEntity {
         LinearLayout bar=h.header;
         int ink=raised?PAPER:WHITE;
         if(raised)bar.setBackgroundColor(INK);
-        else bar.setBackground(headerFade=gradient(0xa6000000,0x00000000));
+        else{
+            bar.setBackground(headerFade=gradient(0xa6000000,0x00000000));
+            // The hero passes under a floating toolbar. Extend its bottom
+            // colour gently over the list once the title has folded.
+            FrameLayout host=(FrameLayout)bar.getParent();
+            headerEdge=h.layer(host,new View(h),F,23,Gravity.TOP,0,0);
+            ((FrameLayout.LayoutParams)headerEdge.getLayoutParams()).topMargin=bar.getLayoutParams().height;
+            int rgb=INK&0xffffff;
+            headerEdge.setBackground(gradient(INK,0xc5000000|rgb,0x45000000|rgb,rgb));
+            headerEdge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
         back=h.add(bar,h.icon("back","back","Назад",ink,22),48,48);
         h.spacer(bar,4);
-        String label=across&&!overlay()?"Плейлист":b.title;
+        String label=overlay()?b.title:"Плейлист";
         caption=h.add(bar,h.one(label,22,800,PAPER),0,F,1);
         caption.setGravity(Gravity.CENTER);caption.setLetterSpacing(0);
         if(caption.getPaint().measureText(label)>dp(h.contentWidth()-112)){
@@ -164,7 +176,10 @@ final class RsEntity {
         if(overlay()){
             search=h.add(bar,h.icon("search","search","Поиск",ink,22),48,48);
             h.spacer(bar,4);
-        }else h.spacer(bar,52);
+        }else{
+            h.add(bar,h.icon("menu","entityDetails","Действия с плейлистом",ink,22),48,48);
+            h.spacer(bar,4);
+        }
         caption.setContentDescription(b.title+". Действия");
         caption.setOnLongClickListener(v->{h.act("entityDetails");return true;});
         caption.setOnClickListener(v->h.act("entityDetails"));

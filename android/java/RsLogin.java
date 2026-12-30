@@ -17,7 +17,7 @@ final class RsLogin {
     private final Main m;
     RsLogin(Main main){m=main;}
     private TextView centered(LinearLayout parent,String text,int height,int size,int weight,int color){
-        TextView v=m.add(parent,m.txt(text,size,weight,color),F,height);
+        TextView v=m.add(parent,height>0?m.one(text,size,weight,color):m.txt(text,size,weight,color),F,height);
         v.setGravity(Gravity.CENTER);v.setSaveEnabled(false);return v;
     }
     private FrameLayout live;

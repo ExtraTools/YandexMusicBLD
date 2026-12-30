@@ -63,22 +63,27 @@ final class RsQuality {
         private boolean bound;
         Option(Main m,LinearLayout body,String name,String hint,String amount,boolean active){
             row=m.add(body,m.row(),F,W);
+            // The dot is centered against the whole text block. Android's
+            // baseline pass would measure the weighted block a second time.
+            row.setBaselineAligned(false);
             m.inset(row,12,12);
             row.setMinimumHeight(dp(68));row.setFocusable(true);
             row.setForeground(new RippleDrawable(ColorStateList.valueOf(LINE),null,rounded(-1,dp(18))));
             FrameLayout dot=m.add(row,new FrameLayout(m),22,22);
             mark=m.layer(dot,new Art(m,"check",0xff111111,16),22,22,0,0,0);
-            m.spacer(row,12);
             LinearLayout lines=m.add(row,m.col(),0,W,1);
-            LinearLayout heading=m.add(lines,m.row(),F,W);
-            m.add(heading,m.txt(name,16,600,PAPER),0,W,1);
-            if(!amount.isEmpty()){
-                m.spacer(heading,6);
-                m.add(heading,m.one(amount,14,600,PAPER),W,W);
+            ((LinearLayout.LayoutParams)lines.getLayoutParams()).leftMargin=dp(12);
+            if(amount.isEmpty())m.add(lines,m.txt(name,16,600,PAPER),F,W);
+            else{
+                // Only the download sheet has a file size on the right.
+                LinearLayout heading=m.add(lines,m.row(),F,W);
+                m.add(heading,m.txt(name,16,600,PAPER),0,W,1);
+                TextView bytes=m.add(heading,m.one(amount,14,600,PAPER),W,W);
+                ((LinearLayout.LayoutParams)bytes.getLayoutParams()).leftMargin=dp(6);
             }
             if(!hint.isEmpty()){
-                m.spacer(lines,3);
-                m.add(lines,m.txt(hint,14,400,DIM),F,W);
+                TextView subtitle=m.add(lines,m.txt(hint,14,400,DIM),F,W);
+                ((LinearLayout.LayoutParams)subtitle.getLayoutParams()).topMargin=dp(3);
             }
             description=name+". "+hint+(amount.isEmpty()?"":" "+amount);
             row.setAccessibilityDelegate(new View.AccessibilityDelegate(){
@@ -92,6 +97,9 @@ final class RsQuality {
         void select(boolean on){
             if(bound&&row.isSelected()==on)return;
             boolean animate=bound&&row.isShown()&&RsStrip.effects();
+            if(bound){
+                mark.animate().cancel();mark.setAlpha(1f);mark.setScaleX(1f);mark.setScaleY(1f);
+            }
             bound=true;
             row.setSelected(on);
             row.setContentDescription(description+(on?". Выбрано":""));
@@ -100,7 +108,6 @@ final class RsQuality {
             edge.setCornerRadius(dp(11));
             if(on)edge.setColor(ACCENT);else edge.setStroke(Math.max(1,dp(1.5f)),DIM);
             ((View)mark.getParent()).setBackground(edge);
-            mark.animate().cancel();mark.setAlpha(1f);mark.setScaleX(1f);mark.setScaleY(1f);
             mark.setVisibility(on?View.VISIBLE:View.INVISIBLE);
             if(animate&&on){
                 mark.setScaleX(.72f);mark.setScaleY(.72f);mark.setAlpha(.38f);
@@ -142,13 +149,14 @@ final class RsQuality {
     }
     private void buildCard(){
         boolean oled=on("amoled");
-        FrameLayout tile=m.add(currentSource,new RsLibrary.Rounded(m),F,114);
+        int row=m.lineBox(21),foot=m.lineBox(26);
+        FrameLayout tile=m.add(currentSource,new RsLibrary.Rounded(m),F,114+row-21+foot-26);
         tile.setBackground(rounded(oled?0xff090909:0xff17151e,dp(20)));
         tile.setClipToOutline(true);
         if(!oled)m.layer(tile,new Glow(m),F,F,0,0,0);
         LinearLayout content=m.layer(tile,m.col(),F,F,0,0,0);
         m.inset(content,16,0);m.spacer(content,12);
-        LinearLayout header=m.add(content,m.row(),F,21);
+        LinearLayout header=m.add(content,m.row(),F,row);
         m.add(header,new SignalMark(m,ACCENT),16,15);m.spacer(header,7);
         now=m.add(header,m.one("",14,610,WHITE),0,F,1);
         now.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,TypedValue.COMPLEX_UNIT_DIP);
@@ -162,7 +170,7 @@ final class RsQuality {
         badge.setMaxWidth(dp(86));badge.setGravity(Gravity.CENTER);m.inset(badge,10,0);
         badge.setBackground(panel(0x18ffffff,13,0x24ffffff));
         badge.setAutoSizeTextTypeUniformWithConfiguration(10,12,1,TypedValue.COMPLEX_UNIT_DIP);
-        detail=m.add(content,m.one("",14,520,0xe6ffffff),F,26);
+        detail=m.add(content,m.one("",14,520,0xe6ffffff),F,foot);
         detail.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,TypedValue.COMPLEX_UNIT_DIP);
         m.spacer(currentSource,4);
         m.add(currentSource,m.one("Качество для следующих треков",14,600,DIM),F,40);

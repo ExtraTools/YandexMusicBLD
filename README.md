@@ -1,8 +1,8 @@
-# Яндекс Музыка BLD · CBT1
+# Яндекс Музыка BLD · CBT2
 
-[Изменения и APK](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt1-build3) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases) · [Лицензия](LICENSE)
+[Изменения и APK](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt2-build4) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases) · [Лицензия](LICENSE)
 
-Исходный код 0.1.1cbt1 для Android 8 и новее, ARM64. Код сборки 3. Это архивная предварительная версия. Исправления в последующих выпусках можно посмотреть в [истории версий](https://github.com/ExtraTools/YandexMusicBLD/blob/main/CHANGELOG.md).
+Исходный код 0.1.1cbt2 для Android 8 и новее, ARM64. Код сборки 4. Это архивная предварительная версия. Исправления в последующих выпусках можно посмотреть в [истории версий](https://github.com/ExtraTools/YandexMusicBLD/blob/main/CHANGELOG.md).
 
 ## Сборка
 

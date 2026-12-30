@@ -20,6 +20,8 @@ final class Fixtures {
     static final java.util.concurrent.atomic.AtomicInteger stationsAsked=new java.util.concurrent.atomic.AtomicInteger();
     static final java.util.concurrent.atomic.AtomicInteger blockedRequests=new java.util.concurrent.atomic.AtomicInteger();
     static volatile boolean measureWave;
+    static volatile long savedWave;
+    static final java.util.concurrent.atomic.AtomicInteger audioOpens=new java.util.concurrent.atomic.AtomicInteger();
     static volatile java.util.concurrent.CountDownLatch coversStarted,coversRelease;
     static volatile java.util.concurrent.CountDownLatch audioStall,disconnected;
     static volatile boolean disconnectOnMain;
@@ -329,6 +331,9 @@ final class Fixtures {
                     rows.put(new JSONObject().put("track",track(i%6+1).put("id",id)
                         .put("coverUri","art.invalid/"+id+"/%%")));
                 }
+            }else if(savedWave!=0){
+                for(int i=0;i<4;i++)rows.put(new JSONObject().put("track",track(2)
+                    .put("id",savedWave+i).put("durationMs",45000)));
             }else for(int i:new int[]{3,2,6,4})rows.put(new JSONObject().put("track",track(i)));
             obj.put("sequence",rows).put("radioSessionId","test-session").put("batchId","test-batch");
         }else if(path.equals("/get-file-info")){
@@ -372,6 +377,21 @@ final class Fixtures {
         }else throw new Net.Status(404);
         return new JSONObject().put("result",obj).toString();
     }
+    static volatile boolean tracePrefix;
+    static final java.util.concurrent.atomic.AtomicInteger previewBytes=new java.util.concurrent.atomic.AtomicInteger();
+    static final List<String> previewRanges=Collections.synchronizedList(new ArrayList<>());
+    static HttpsURLConnection range(String link,long at,long last)throws Exception{
+        HttpsURLConnection result=range(link,at);
+        if(result instanceof Data&&result.getURL().getHost().equals("audio.invalid")){
+            Data audio=(Data)result;
+            if(last>=0){
+                audio.end=(int)Math.min(audio.body.length,last+1);
+                audio.preview=tracePrefix;
+            }
+            if(tracePrefix)previewRanges.add(at+"-"+last);
+        }
+        return result;
+    }
     static synchronized HttpsURLConnection range(String link,long at)throws Exception{
         URL url=Net.url(link);
         if(url.getPath().startsWith("/missing/"))throw new Net.Status(404);
@@ -392,6 +412,7 @@ final class Fixtures {
             return new Data(url,data.toByteArray(),at);
         }
         if(!url.getHost().equals("audio.invalid"))throw new Net.Status(404);
+        if(savedWave!=0)audioOpens.incrementAndGet();
         if(url.getPath().startsWith("/window/")){
             String name=url.getPath().substring("/window/".length());
             if(!name.matches("test[.](?:mp3|m4a|flac)"))throw new Net.Status(404);
@@ -418,7 +439,9 @@ final class Fixtures {
     }
     static final class Data extends HttpsURLConnection {
         final byte[] body;final int at;final boolean range;
-        Data(URL url,byte[] content,long pos){super(url);body=content;at=(int)Math.max(0,pos);range=pos>=0;}
+        int end;
+        boolean preview;
+        Data(URL url,byte[] content,long pos){super(url);body=content;at=(int)Math.max(0,pos);range=pos>=0;end=body.length;}
         private void stall()throws IOException{
             java.util.concurrent.CountDownLatch begun=audioStall,closed=disconnected;
             if(begun==null||closed==null)throw new IOException("unexpected gate");
@@ -444,8 +467,13 @@ final class Fixtures {
                     }catch(InterruptedException e){throw new InterruptedIOException();}
                 }
             }
-            if(!measureWave||!getURL().getHost().equals("audio.invalid"))return new ByteArrayInputStream(body,at,body.length-at);
-            return new ByteArrayInputStream(body,at,body.length-at){
+            if(preview)return new ByteArrayInputStream(body,at,end-at){
+                @Override public int read(byte[] b,int off,int len){
+                    int n=super.read(b,off,len);if(n>0)previewBytes.addAndGet(n);return n;
+                }
+            };
+            if(!measureWave||!getURL().getHost().equals("audio.invalid"))return new ByteArrayInputStream(body,at,end-at);
+            return new ByteArrayInputStream(body,at,end-at){
                 @Override public int read(byte[] b,int off,int len){
                     int n=super.read(b,off,len);if(n>0)audioBytes.addAndGet(n);return n;
                 }
@@ -456,9 +484,9 @@ final class Fixtures {
         }
         public int getResponseCode(){return range?206:200;}
         public String getContentType(){return "audio/flac";}
-        public long getContentLengthLong(){return body.length-at;}
+        public long getContentLengthLong(){return end-at;}
         public String getHeaderField(String name){
-            if("Content-Range".equals(name))return "bytes "+at+"-"+(body.length-1)+"/"+body.length;
+            if("Content-Range".equals(name))return "bytes "+at+"-"+(end-1)+"/"+body.length;
             return "ETag".equals(name)?"qa":null;
         }
         public void disconnect(){

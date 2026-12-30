@@ -27,16 +27,17 @@ def verify(apk, prior=None):
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='3' versionName='0.1.1cbt1'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='4' versionName='0.1.1cbt2'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.1.1cbt1 (3), BLD application ID, SDK 26/35, ARM64")
+        "0.1.1cbt2 (4), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
         prototype="name='app.local.yandexmusicbld' versionCode='1' versionName='0.1.0'" in old
         published="name='app.local.yandexmusicbld' versionCode='2' versionName='0.1.0'" in old
-        check(prototype or published,"previous APK is a compatible BLD 0.1.0 package")
-        check(signed(prior)==original,"matches the signing certificate of the "+("prototype" if prototype else "published APK"))
+        preview="name='app.local.yandexmusicbld' versionCode='3' versionName='0.1.1cbt1'" in old
+        check(prototype or published or preview,"previous APK is a compatible BLD 0.1.0 or 0.1.1cbt1 package")
+        check(signed(prior)==original,"matches the signing certificate of the previous APK")
         def code(badging):
             return int(re.search(r"versionCode='(\d+)'",badging).group(1))
         check(code(current)>code(old),"version code increases for in-place update")

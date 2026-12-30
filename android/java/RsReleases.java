@@ -168,6 +168,8 @@ final class RsReleases {
         int icon=compact?15:17,bh=compact?25:28;
         m.add(platform,new Art(m,"android",color,icon),icon,F);m.spacer(platform,5);
         TextView label=m.add(platform,m.one("Только Android",compact?12:13,700,color),W,F);
+        label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,
+            Math.min(compact?15f:17f,label.getTextSize()/m.getResources().getDisplayMetrics().density));
         label.setGravity(Gravity.CENTER);
         platform.measure(View.MeasureSpec.makeMeasureSpec(dp(span-margin),View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(dp(bh),View.MeasureSpec.EXACTLY));

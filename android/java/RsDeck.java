@@ -19,6 +19,7 @@ final class RsDeck {
     private final int headerHeight;
     private FrameLayout stage,lyrics;
     private View cover;
+    private CoverView stationCover;
     private Track showing;
     private int artX,artY,artSize;
     private Art lyricAction;
@@ -30,7 +31,7 @@ final class RsDeck {
     private FrameLayout stack;
     private View mini;
     private boolean miniShown;
-    private int threshold,toolbarShade=-1,toolbarTint;
+    private int threshold;
     int bodyWidth(){return width;}
     // Protect the playlist heading when the listener reaches the bottom
     // of the player. Reserve the toolbar, three actions, the mini-player
@@ -44,20 +45,16 @@ final class RsDeck {
     void overlay(FrameLayout target){
         stack=target;
         if(current()!=null){
-            toolbarTint=on("amoled")?0xff141217:Main.mix(tone(current()),0xff15131c,.34f);
-            // Fade only overflowing pixels; retain the cover's actual gradient.
+            // The header and content share one full-height PlayerBackdrop.
+            // Fade the moving content itself on both edges. A second tint
+            // over the stationary header would leave a seam during scroll.
             m.scroll.setVerticalFadingEdgeEnabled(true);
-            m.scroll.setFadingEdgeLength(dp(14));
+            m.scroll.setFadingEdgeLength(dp(headerHeight==48?18:26));
         }
         scrolled(m.scroll.getScrollY());
     }
     void scrolled(int y){
         if(stack==null||current()==null)return;
-        // Continue the cover tint through the toolbar. A scroll should
-        // never swap the whole header to an opaque black rectangle.
-        int alpha=Math.round(Math.min(1f,Math.max(0,y)/(float)dp(52))*155);
-        int shade=(toolbarTint&0xffffff)|(alpha<<24);
-        if(toolbarShade!=shade){toolbarShade=shade;m.header.setBackgroundColor(shade);}
         boolean reveal=y>threshold;
         if(!reveal&&mini==null)return;
         if(mini==null){
@@ -205,7 +202,9 @@ final class RsDeck {
             CoverView picture=m.layer(stage,new CoverView(m){
                 @Override public void setImageBitmap(Bitmap b){
                     super.setImageBitmap(b);
-                    if(b==null||m.deck!=RsDeck.this||m.immersiveQueue()||current()!=t||!m.active)return;
+                    if(b==null||m.deck!=RsDeck.this||m.immersiveQueue()||current()!=t)return;
+                    if(stationCover!=null&&!b.isRecycled())stationCover.loaded(b);
+                    if(!m.active)return;
                     if(b.getConfig()==Bitmap.Config.HARDWARE||b.isRecycled())return;
                     int tint=0;
                     for(int i=1;i<=5;i++){
@@ -281,6 +280,24 @@ final class RsDeck {
     private <T extends View> T at(T child,int x,int y,int w,int h){
         return m.layer(stage,child,w,h,0,cx+x,cy+y);
     }
+    // Keep the full accessible target. On a press dim the contents where
+    // they are, without painting a long capsule behind a short credit.
+    private static final class Credit extends LinearLayout {
+        Credit(Main context){super(context);setGravity(Gravity.CENTER_VERTICAL);}
+        @Override public void setPressed(boolean down){
+            boolean changed=down!=isPressed();
+            super.setPressed(down);
+            if(!changed||!isClickable())return;
+            for(int i=0;i<getChildCount();i++){
+                View item=getChildAt(i);
+                if(!(item instanceof TextView))continue;
+                float alpha=down?.62f:1f;
+                item.animate().cancel();
+                if(!RsStrip.effects()||!isAttachedToWindow())item.setAlpha(alpha);
+                else item.animate().alpha(alpha).setDuration(down?75:165).setInterpolator(RsStrip.EASE).start();
+            }
+        }
+    }
     void info(String title,String artist){
         Track t=current();boolean saved=!t.local()&&Offline.saved(t);
         int available=Math.max(64,cw-edge-64);
@@ -294,7 +311,7 @@ final class RsDeck {
         if(!t.albumId.isEmpty()&&!on("offline"))m.hit(song,"currentAlbum","Альбом трека · "+title);
         else m.hit(song,"menu","Действия · "+title);
         int y=top+titleHeight;
-        LinearLayout line=at(m.row(),edge,y,available,seek-(tiny?1:7)-y);
+        LinearLayout line=at(new Credit(m),edge,y,available,seek-(tiny?1:7)-y);
         if(Artwork.visible()&&!t.look(2).isEmpty()){
             int size=tiny?21:26;
             CoverView photo=m.add(line,new CoverView(m),size,size);
@@ -303,7 +320,10 @@ final class RsDeck {
         }
         m.add(line,m.one(artist,tiny?14:16,550,SECONDARY),0,F,1);
         if(m.changingSong)RsMotion.reveal(line,0,dp(6));
-        if(!t.artistId.isEmpty()&&!on("offline"))m.hit(line,"currentArtist","Исполнитель · "+artist);
+        if(!t.artistId.isEmpty()&&!on("offline")){
+            line.setContentDescription("Исполнитель · "+artist);
+            line.setOnClickListener(v->m.act("currentArtist"));
+        }
         at(m.icon("menu","menu","Ещё",WHITE,23),cw-58,snug?16:24,48,48);
     }
     void timeline(){
@@ -423,6 +443,10 @@ final class RsDeck {
             int x=inset+i*(span-slot)/Math.max(1,count-1);
             FrameLayout box=at(new FrameLayout(m),x,tools,slot,48);
             Art v=control(plan[i+1],true);
+            if("signalInfo".equals(plan[i+1])){
+                v.setOnClickListener(view->QualityFan.show(m,stack,view));
+                v.setOnLongClickListener(view->{m.now.signal();return true;});
+            }
             int background=Math.min(42,slot-2);
             GradientDrawable fill=rounded(v.isSelected()?ACCENT:0x14ffffff,dp(15));
             if("lyrics".equals(plan[i+1])){lyricAction=v;lyricFill=fill;}
@@ -442,8 +466,25 @@ final class RsDeck {
         Art icon=m.add(button,new Art(m,"burst",ON_ACCENT,27),44,44);
         icon.setBackground(rounded(ACCENT,dp(22)));
         m.spacer(button,12);LinearLayout text=m.add(button,m.col(),0,W,1);
-        m.add(text,m.one(heading,13,600,0xbfffffff),F,20);
+        TextView caption=m.add(text,m.one(heading,13,600,0xbfffffff),F,20);
+        caption.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,TypedValue.COMPLEX_UNIT_DIP);
         m.add(text,m.one(name,18,800,WHITE),F,26);
-        m.hit(button,"trackwave",heading);Gestures.protect(button);
+        if(Artwork.visible()&&showing!=null){
+            int size=width-2*edge<302?40:48;
+            m.spacer(button,8);
+            stationCover=m.add(button,new CoverView(m).detail(),size,size);
+            stationCover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // Share the already visible cover and its late decode. Only the
+            // lyrics-first layout can lack a main picture to subscribe to.
+            if(cover instanceof ImageView){
+                stationCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                Drawable image=((ImageView)cover).getDrawable();
+                if(image instanceof BitmapDrawable)stationCover.setImageBitmap(((BitmapDrawable)image).getBitmap());
+                else if(showing.cover.isEmpty()&&!showing.local())stationCover.setImageDrawable(new Sleeve(showing.id));
+            }else m.artwork(stationCover,showing,dp(size));
+            stationCover.setBackground(rounded(0x10ffffff,dp(11)));
+            stationCover.setClipToOutline(true);
+        }
+        m.hit(button,"trackwave",heading+". "+name);Gestures.protect(button);
     }
 }

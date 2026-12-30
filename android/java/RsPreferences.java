@@ -261,7 +261,6 @@ final class RsPreferences {
     boolean toggleChanged(String key){
         if(m.prefPanel!=this||!onPage.equals(m.page))return false;
         switch(key){
-            case "preload":if(!onPage.equals("opt"))return false;break;
             case "transitions":case "motion":case "savePrefetch":
             case "addToEnd":case "autowave":case "resume":case "plainLyrics":
             case "private":case "wifi":case "saveLikes":case "fullUpdate":

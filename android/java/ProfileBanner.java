@@ -8,143 +8,56 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
-import java.io.File;
-import java.lang.ref.WeakReference;
-import java.util.ArrayList;
+import android.graphics.drawable.GradientDrawable;
 import static app.local.yandexmusicbld.Art.*;
 import static app.local.yandexmusicbld.Core.*;
 import static app.local.yandexmusicbld.Main.F;
 import static app.local.yandexmusicbld.Main.W;
 
-/** The default glow follows the avatar, including on wide screens.
- * A photo chosen on this device can replace it. */
-final class ProfileBanner extends ImageView {
-    private static WeakReference<Bitmap> cached=new WeakReference<>(null);
-    private static final ArrayList<WeakReference<ProfileBanner>> attached=new ArrayList<>();
-    private static int generation;
-    private static boolean loading,custom;
-    private android.animation.ValueAnimator transition;
-    private final Paint fadingPhoto=new Paint(Paint.FILTER_BITMAP_FLAG);
-    private final Matrix oldMatrix=new Matrix();
-    private Bitmap oldPhoto;
-    private boolean drawOrb,behindPhoto;
+/** Profile artwork is a single fixed scene. Camera and layout scale with
+ * the safe insets while avatar, controls and name stay native and static. */
+final class ProfileBanner extends View {
     private final Paint wash=new Paint(Paint.DITHER_FLAG);
-    private final Paint glow=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
-    private final Shader halo=radial(0xbafb001f,0x6bb90021,0x39a3001f,0x00860014);
-    private final Shader core=radial(0xffff1331,0xffff0422,0xf6d70016,0x00ad0018);
-    private final Shader cherry=radial(0xfffc0059,0xdcf50046,0x89ec0024,0x00d50022);
-    private final Shader ember=radial(0xffff8048,0xeaff4327,0x96ff271c,0x00ff0d10);
-    private final Shader shadow=radial(0xef7c0016,0xc0ad0018,0x87b0000f,0x00bc000e);
-    private final Shader rim=new RadialGradient(0,0,1,
-        new int[]{0x00ff6045,0x00ff5439,0x91ff7c54,0x00ff1f28},
-        new float[]{0,.73f,.84f,1},Shader.TileMode.CLAMP);
+    private final Paint scene=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
+    private final Paint contrast=new Paint(Paint.DITHER_FLAG);
+    private final PulseMesh geometry=new PulseMesh();
+    private final ProfileAudio spectrum=new ProfileAudio();
     private final Rect visible=new Rect();
     private final FramePacer pacer=new FramePacer(on("limit")?Math.max(15,Math.min(30,number("fps",30))):30);
     private final ViewTreeObserver.OnScrollChangedListener scroll=()->{
-        if(!this.scheduled&&getDrawable()==null&&getLocalVisibleRect(visible))invalidate();
+        if(!this.scheduled&&getLocalVisibleRect(visible))invalidate();
     };
     private final Runnable frame=()->{scheduled=false;invalidate();};
-    private boolean scheduled;
+    private final Main host;
     private final int inset;
-
-    private ProfileBanner(Context c,int gutter){
-        super(c);
-        inset=dp(gutter);
-        setScaleType(ScaleType.CENTER_CROP);
+    private boolean scheduled;
+    private long revealed,previous;
+    private float phase;
+    private PulseChrome artwork;
+    private ProfileBanner(Main m,int top){
+        super(m);host=m;inset=top;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        setBackgroundColor(0xff030103);
+        setBackgroundColor(Color.BLACK);
+        artwork=PulseChrome.current();
+        if(artwork==null)PulseChrome.request(this);
     }
-    static void restored(boolean exists){if(generation==0)custom=exists;}
-    static boolean hasPhoto(){return custom;}
-    // Publish a replacement only after its file was written successfully.
-    // Preserve the settings list, scroll position and avatar on this frame.
-    static void replace(Bitmap bitmap){
-        generation++;loading=false;custom=bitmap!=null;
-        publish(bitmap);
-    }
-    private static void publish(Bitmap bitmap){
-        cached=new WeakReference<>(bitmap);
-        for(WeakReference<ProfileBanner> ref:attached){
-            ProfileBanner banner=ref.get();
-            if(banner!=null&&banner.isAttachedToWindow())banner.display(bitmap,true);
-        }
-    }
-    private static Bitmap read(){
-        BitmapFactory.Options options=new BitmapFactory.Options();
-        options.inScaled=false;
-        try{
-            File custom=new File(app.getFilesDir(),"profile-banner.jpg");
-            return custom.isFile()?BitmapFactory.decodeFile(custom.getAbsolutePath(),options):null;
-        }catch(RuntimeException|OutOfMemoryError unavailable){return null;}
+    void loaded(PulseChrome image){
+        artwork=image;
+        if(isAttachedToWindow()&&RsStrip.effects())revealed=SystemClock.uptimeMillis();
+        invalidate();
     }
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();
+        if(getDisplay()!=null)pacer.reset(getDisplay().getRefreshRate());
         getViewTreeObserver().addOnScrollChangedListener(scroll);
-        attached.add(new WeakReference<>(this));
-        if(!custom){display(null,false);return;}
-        Bitmap image=cached.get();
-        if(image!=null){display(image,false);return;}
-        // Avoid flashing the red orb before the user's own image arrives.
-        drawOrb=false;
-        if(loading)return;
-        loading=true;
-        final int request=generation;
-        Main.worker.execute(()->{
-            Bitmap result=read();
-            boolean missing=result==null&&!new File(app.getFilesDir(),"profile-banner.jpg").exists();
-            Net.ui.post(()->{
-                if(request!=generation)return;
-                loading=false;if(missing)custom=false;
-                publish(result);
-            });
-        });
-    }
-    private void stopTransition(){
-        if(transition!=null){
-            transition.removeAllUpdateListeners();transition.cancel();transition=null;
-        }
-        behindPhoto=false;oldPhoto=null;setImageAlpha(255);
-    }
-    private void display(Bitmap image,boolean smooth){
-        stopTransition();stopFrame();
-        boolean blend=smooth&&getWidth()>0&&isShown()&&RsStrip.effects();
-        if(blend&&getDrawable() instanceof android.graphics.drawable.BitmapDrawable){
-            oldPhoto=((android.graphics.drawable.BitmapDrawable)getDrawable()).getBitmap();
-            oldMatrix.set(getImageMatrix());
-        }
-        behindPhoto=blend&&drawOrb;
-        drawOrb=image==null;
-        if(image==null)setImageDrawable(null);
-        else setImageBitmap(image);
-        if(blend&&(oldPhoto!=null||image!=null)){
-            if(image!=null)setImageAlpha(0);
-            fadingPhoto.setAlpha(255);
-            transition=android.animation.ValueAnimator.ofFloat(0,1);
-            transition.setDuration(235);transition.setInterpolator(RsMotion.MOVE);
-            transition.addUpdateListener(a->{
-                float progress=a.getAnimatedFraction();
-                if(getDrawable()!=null)setImageAlpha(Math.round(255*progress));
-                else fadingPhoto.setAlpha(Math.round(255*(1-progress)));
-                if(progress>=1){transition=null;oldPhoto=null;behindPhoto=false;}
-                invalidate();
-            });
-            transition.start();
-        }
-        invalidate();
     }
     @Override protected void onDetachedFromWindow(){
         getViewTreeObserver().removeOnScrollChangedListener(scroll);
-        stopFrame();stopTransition();
-        attached.removeIf(ref->ref.get()==null||ref.get()==this);
-        super.onDetachedFromWindow();
-    }
-    private static Shader radial(int center,int middle,int edge,int clear){
-        return new RadialGradient(0,0,1,new int[]{center,middle,edge,clear},
-            new float[]{0,.45f,.72f,1},Shader.TileMode.CLAMP);
+        stopFrame();super.onDetachedFromWindow();
     }
     private void stopFrame(){
         if(scheduled)removeCallbacks(frame);
-        scheduled=false;
+        scheduled=false;previous=0;spectrum.stop();
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
@@ -154,51 +67,48 @@ final class ProfileBanner extends ImageView {
         super.onVisibilityAggregated(shown);
         if(shown)invalidate();else stopFrame();
     }
-    private void lobe(Canvas c,Shader shader,float x,float y,float a,float b,float tilt){
-        int saved=c.save();
-        c.translate(x,y);c.rotate(tilt);c.scale(a,b);
-        glow.setShader(shader);c.drawCircle(0,0,1,glow);
-        c.restoreToCount(saved);
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+        super.onSizeChanged(w,h,oldW,oldH);
+        if(w<=0||h<=0)return;
+        // The studio highlights end behind the text, not on top of it.
+        int base=INK&0xffffff;
+        wash.setShader(new LinearGradient(0,inset,0,h,
+            new int[]{0x6a000000,0x0b000000,0x00000000,base|0x18000000,
+                base|(light?0xd9000000:0x24000000),base|(light?0xf6000000:0x5c000000),INK},
+            new float[]{0,.17f,.38f,.46f,.64f,.85f,1},Shader.TileMode.CLAMP));
+        Shader text=new RadialGradient(0,0,1,new int[]{INK,base|0xee000000,base|0x18000000,base},
+            new float[]{0,.42f,.89f,1},Shader.TileMode.CLAMP);
+        Matrix matrix=new Matrix();
+        matrix.setScale(w*.59f,(h-inset)*.39f);
+        matrix.postTranslate(w*.36f,h-dp(h-inset<dp(180)?40:52));
+        text.setLocalMatrix(matrix);contrast.setShader(text);
     }
-    private void orb(Canvas c){
-        // Keep the silhouette round. Only the red currents and their rim
-        // travel around the core. No per-frame bitmaps or shader allocations.
+    @Override protected void onDraw(Canvas canvas){
         boolean animate=on("motion")&&RsStrip.animationsAllowed();
-        float t=animate?(SystemClock.uptimeMillis()%24000L)*(float)(2*Math.PI/24000):0;
-        float a=(float)Math.sin(2*t),b=(float)Math.cos(3*t),d=(float)Math.sin(3*t);
-        float radius=getHeight()*.405f;
-        int saved=c.save();
-        c.translate(inset+radius*(.90f+.07f*a),getHeight()*(.446f+.024f*b));
-        c.scale(radius,radius);
-        lobe(c,halo,0,0,1.52f,1.47f,0);
-        lobe(c,core,0,0,1+.03f*d,1-.028f*a,0);
-        c.rotate(t*57.29578f);
-        lobe(c,cherry,.30f+.13f*d,-.37f,.71f,.64f+.12f*b,24*a);
-        lobe(c,shadow,.38f,.34f+.12f*a,.59f,.51f,-26*b);
-        lobe(c,rim,-.085f,.06f,.93f+.07f*a,.87f+.08f*b,31*d);
-        lobe(c,ember,-.32f+.14f*b,.06f+.25f*d,.56f+.09f*a,.76f,30+22*b);
-        c.restoreToCount(saved);
-        if(animate&&"profile".equals(((Main)getContext()).page)&&hasWindowFocus()&&isShown()&&getWindowVisibility()==VISIBLE&&getLocalVisibleRect(visible)){
+        boolean visibleNow=host.active&&"profile".equals(host.page)&&hasWindowFocus()&&isShown()
+            &&getWindowVisibility()==VISIBLE&&getLocalVisibleRect(visible);
+        long now=SystemClock.uptimeMillis();
+        float dt=previous==0?0:Math.min(.08f,(now-previous)*.001f);
+        if(animate&&visibleNow){
+            spectrum.advance(now,dt,host.strip,artwork!=null&&!on("eco"));
+            phase+=dt*(.40f+.53f*spectrum.mid+.24f*spectrum.air);
+        }
+        previous=now;
+        if(artwork!=null){
+            float blend=revealed==0||!animate?1:Math.min(1,(now-revealed)/235f);
+            scene.setAlpha(Math.round(255*blend*blend*(3-2*blend)));
+            geometry.update(getWidth(),getHeight(),inset,phase,
+                spectrum.bass,spectrum.mid,spectrum.air,spectrum.flash);
+            artwork.render(canvas,scene,geometry);
+        }
+        canvas.drawRect(0,0,getWidth(),getHeight(),wash);
+        if(!light)canvas.drawRect(0,0,getWidth(),getHeight(),contrast);
+        if(artwork!=null&&animate&&visibleNow){
             if(!scheduled){
                 scheduled=true;
                 postOnAnimationDelayed(frame,pacer.delayMillis(getDrawingTime()*1_000_000L,System.nanoTime()));
             }
         }else stopFrame();
-    }
-    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
-        super.onSizeChanged(w,h,oldW,oldH);
-        if(w<=0||h<=0)return;
-        int base=INK&0xffffff;
-        wash.setShader(new LinearGradient(0,0,0,h,
-            new int[]{0xab05040b,0x6505040b,0x0905040b,base|0x24000000,base|0xc4000000,INK},
-            new float[]{0,.12f,.34f,.48f,.74f,.97f},Shader.TileMode.CLAMP));
-    }
-    @Override protected void onDraw(Canvas canvas){
-        if(drawOrb||behindPhoto)orb(canvas);
-        else stopFrame();
-        if(oldPhoto!=null)canvas.drawBitmap(oldPhoto,oldMatrix,fadingPhoto);
-        if(getDrawable()!=null)super.onDraw(canvas);
-        canvas.drawRect(0,0,getWidth(),getHeight(),wash);
     }
     private static void tool(Main m,LinearLayout row,String glyph,String action,String caption){
         FrameLayout tap=m.add(row,new FrameLayout(m),48,48);
@@ -227,7 +137,7 @@ final class ProfileBanner extends ImageView {
     static void bind(Main m,FrameLayout surface,int top,boolean wide){
         boolean member=Net.signed();
         int gutter=16+Math.max(0,(m.contentWidth()-680)/2);
-        m.layer(surface,new ProfileBanner(m,gutter),F,F,0,0,0);
+        m.layer(surface,new ProfileBanner(m,top),F,F,0,0,0);
         LinearLayout tools=m.layer(surface,m.row(),F,wide?54:62,Gravity.TOP,0,0);
         ((FrameLayout.LayoutParams)tools.getLayoutParams()).topMargin=top;
         tools.setPadding(dp(gutter-10),0,dp(gutter-5),0);
@@ -238,7 +148,6 @@ final class ProfileBanner extends ImageView {
         edition.setTextSize(TypedValue.COMPLEX_UNIT_DIP,20);
         edition.setTextScaleX(1.02f);edition.getPaint().setTextSkewX(-.15f);
         edition.setLetterSpacing(-.04f);edition.setShadowLayer(dp(4),0,dp(1),0x80000000);
-        tool(m,tools,"profile_camera","chooseBanner","Изменить баннер");
         tool(m,tools,"menu",member?"account":"login",member?"Выйти из аккаунта":"Войти через Яндекс");
 
         String who=get("profileName").trim(),login=get("login").trim();
@@ -246,20 +155,23 @@ final class ProfileBanner extends ImageView {
         if(who.isEmpty())who="Яндекс Музыка";
         if(login.isEmpty()||login.equals(who))login="Яндекс ID";
         boolean compact=wide||m.contentWidth()<340;
-        int diameter=wide?70:compact?76:92,inside=diameter-6;
+        int diameter=wide?70:compact?76:92,inside=diameter-(member?10:6);
         LinearLayout info=m.layer(surface,m.row(),F,wide?78:98,Gravity.BOTTOM,0,0);
         info.setPadding(dp(gutter),0,dp(gutter),dp(4));
         FrameLayout ring=m.add(info,new FrameLayout(m),diameter,diameter);
-        ring.setBackground(rounded(INK,dp(diameter)));
+        if(member){
+            // A decorative frame around the avatar only. The profile action
+            // remains available on the full name and photo row.
+            GradientDrawable spectrum=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xffff694b,0xffff387d,0xffdb39ac,0xff9a47f6,0xff427bff});
+            spectrum.setShape(GradientDrawable.OVAL);
+            ring.setBackground(spectrum);
+            m.layer(ring,new View(m),inside+4,inside+4,Gravity.CENTER,0,0)
+                .setBackground(rounded(0xff0a090e,dp(diameter)));
+        }else ring.setBackground(rounded(INK,dp(diameter)));
         Art guest=m.layer(ring,new Art(m,"profile",0xffecedf3,inside/2),inside,inside,Gravity.CENTER,0,0);
         guest.setBackground(rounded(0xff353443,dp(inside)));
         Profile.avatar(m,ring,inside);
-        if(member){
-            FrameLayout camera=m.layer(ring,new FrameLayout(m),29,29,Gravity.BOTTOM|Gravity.END,0,0);
-            camera.setBackground(rounded(INK,dp(16)));
-            Art edit=m.layer(camera,new Art(m,"profile_camera",0xff111115,15),25,25,Gravity.CENTER,0,0);
-            edit.setBackground(rounded(WHITE,dp(14)));
-        }
         ring.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         m.spacer(info,compact?11:14);
         LinearLayout words=m.add(info,m.col(),0,W,1);

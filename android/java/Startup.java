@@ -15,7 +15,6 @@ final class Startup {
     private static long started;
     private final IndexedLibrary songs=new IndexedLibrary();
     private final List<Updates.Release> releases;
-    private final boolean banner;
     private final List<Track> recent=new ArrayList<>(),order=new ArrayList<>();
     private final Set<String> liked=new LinkedHashSet<>();
     private int pos=-1;
@@ -46,7 +45,6 @@ final class Startup {
         if(pos<0||pos>=order.size())pos=order.isEmpty()?-1:0;
         songs.prepareIndex();
         releases=Updates.readHistory();
-        banner=new java.io.File(app.getFilesDir(),"profile-banner.jpg").isFile();
     }
     static void start(){
         if(ready||task!=null)return;
@@ -62,15 +60,15 @@ final class Startup {
         waiting.add(callback);start();
     }
     static void remove(Runnable callback){waiting.remove(callback);}
-    static void finish(){
-        if(ready)return;
-        start();
+    // Only FutureTask.done posts this callback. Service creation must never
+    // wait on the library worker, even after Android reclaims the process.
+    private static void finish(){
+        if(ready||task==null||!task.isDone())return;
         try{
             Startup loaded=task.get();
             library.adopt(loaded.songs);history.addAll(loaded.recent);
             queue.addAll(loaded.order);likes.addAll(loaded.liked);index=loaded.pos;
             Updates.acceptHistory(loaded.releases);
-            ProfileBanner.restored(loaded.banner);
             Journal.event("library_ms",(int)(SystemClock.elapsedRealtime()-started));
         }catch(Exception failure){
             Journal.event("library_error",1);
