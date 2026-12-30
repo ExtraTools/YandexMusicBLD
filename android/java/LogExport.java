@@ -3,12 +3,14 @@ package app.local.yandexmusicbld;
 import java.io.*;
 import java.util.Arrays;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
 
 /** Streams the ring in order. Never loads the log into RAM. Durations use
  * monotonic clocks, including when a device changes its timezone or date. */
 final class LogExport extends OutputStream {
     private final OutputStream out;
     private final byte[] pending=new byte[LogStore.MAX_ROW];
+    private final Matcher valid=TraceLine.ROW.matcher("");
     private int used;
     private boolean overflow;
     private int rejected,failed;
@@ -63,10 +65,14 @@ final class LogExport extends OutputStream {
     private void line()throws IOException{
         if(!overflow&&used>0){
             String text=new String(pending,0,used,StandardCharsets.US_ASCII);
-            if(LogEvent.timestamp(text)>0&&TraceLine.ROW.matcher(text.substring(14)).matches()){
+            if(LogEvent.timestamp(text)>0&&valid.reset(text).region(14,text.length()).matches()){
                 String row=LogEvent.normalized(text);
                 if(pinned.equals(row))found=true;
-                put(row);out.write('\n');
+                // Current rows are already ASCII with Moscow timestamps.
+                // Re-encode only when migrating a legacy timestamp.
+                if(row==text)out.write(pending,0,used);
+                else put(row);
+                out.write('\n');
                 collect(row);
             }else rejected++;
         }else if(overflow)rejected++;
@@ -86,7 +92,11 @@ final class LogExport extends OutputStream {
                 else metric=change;
                 break;
             case "play_failed":failed++;return;
-            case "play_source":metric=source;break;
+            case "play_source":
+                // An existing decoder first seen on return from start()
+                // supplies a flow ID, not an assignment latency.
+                if(LogEvent.number(row,"at_start")==1)return;
+                metric=source;break;
             case "pause_ms":metric=pause;break;
             case "document_open_ms":metric=opened;break;
             case "api_response":api.record(LogEvent.number(row,"ms",-1));return;

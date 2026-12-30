@@ -48,6 +48,30 @@ final class DocumentChecks {
             if(!probe.cancelled.await(2,TimeUnit.SECONDS))throw new AssertionError("stale cover reads not cancelled");
             if(!probe.fresh.await(2,TimeUnit.SECONDS)||!fallback.await(2,TimeUnit.SECONDS))
                 throw new AssertionError("replacement thumbnail stalled");
+            // The QA provider generates an untagged PCM file for this URI.
+            // A second resolution knows the same file has no picture, but
+            // a new file at that URI must be checked again.
+            String uri="content://app.local.yandexmusicbld.qa/untagged-"+android.os.SystemClock.elapsedRealtimeNanos();
+            Track plain=Track.document(uri,"plain","QA","WAV",150000,4800044);
+            CountDownLatch missing=new CountDownLatch(1);
+            ui(runner,()->{
+                rows[1]=main.add(main.body,new CoverView(main){
+                    @Override public void setImageDrawable(Drawable image){
+                        super.setImageDrawable(image);
+                        if(image instanceof Sleeve)missing.countDown();
+                    }
+                },36,36);
+                Artwork.show(rows[1],plain,135);
+            });
+            if(!missing.await(10,TimeUnit.SECONDS))throw new AssertionError("missing local sleeve");
+            ui(runner,()->{
+                CoverView recycled=new CoverView(main);
+                Artwork.show(recycled,plain,600);
+                if(!(recycled.getDrawable() instanceof Sleeve))throw new AssertionError("blank cached local sleeve");
+                Artwork.show(recycled,Track.document(uri,"updated","QA","WAV",150000,4810000),600);
+                if(recycled.getDrawable()!=null)throw new AssertionError("old missing art hid a replacement");
+                recycled.cancelRequest();
+            });
         }finally{
             probe.first.countDown();probe.second.countDown();
             Tones.coverProbe=null;

@@ -63,7 +63,7 @@ public final class ReleaseDigitsTest {
             new int[]{41,49,50,32,34,50,34,35,36,38},new int[]{21,29,50,12,14,50,14,15,16,18});
 
         // The first install uses the known 0.1.0 -> 0.1.1 change, regardless of CBT.
-        for(String current:new String[]{"0.1.1cbt6","0.1.1cbt7","0.1.1cbt8","0.1.1"})
+        for(String current:new String[]{"0.1.1cbt6","0.1.1cbt7","0.1.1cbt8","0.1.1cbt9","0.1.1"})
             same("first install "+current,4,ReleaseDigits.mask("",current,0));
         tiles("0.1.1",4,false,20,50,1,50,11);
         same("known history",6,ReleaseDigits.mask("0.0.2","0.1.1cbt6",0));

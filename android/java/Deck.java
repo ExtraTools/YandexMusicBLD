@@ -279,7 +279,7 @@ final class Deck {
         if(closed){events.discard();dispose(handle,stream);return;}
         if(link!=null){link.cancel();link=null;}
         publishMs=Journal.elapsed(publishMs);
-        media=handle;appliedSpeed=100;cache=stream;openingStream=null;label=result;url=source;local=cached;
+        media=handle;appliedSpeed=100;appliedVolume=-1;cache=stream;openingStream=null;label=result;url=source;local=cached;
         if(!track.local()&&(epoch!=Net.epoch||!cached&&on("offline"))){
             events.discard();service.deckError(this,"Подключение изменилось");return;
         }
@@ -400,8 +400,13 @@ final class Deck {
         }
         return lastPosition;
     }
+    // Focus, resume, seek and overlap cleanup often request the same gain.
+    // Remember only calls that reached this player. The volume shaper
+    // multiplies that gain independently during a crossfade.
+    private float appliedVolume=-1;
     void volume(float gain){
-        if(ready)try{media.setVolume(gain,gain);}catch(IllegalStateException ignored){}
+        if(!ready||appliedVolume==gain)return;
+        try{media.setVolume(gain,gain);appliedVolume=gain;}catch(IllegalStateException ignored){}
     }
     int appliedSpeed=100;
     void speed(int percent){

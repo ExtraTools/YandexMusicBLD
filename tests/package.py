@@ -27,10 +27,10 @@ def verify(apk, prior=None):
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='10' versionName='0.1.1cbt8'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='11' versionName='0.1.1cbt9'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.1.1cbt8 (10), BLD application ID, SDK 26/35, ARM64")
+        "0.1.1cbt9 (11), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
         prototype="name='app.local.yandexmusicbld' versionCode='1' versionName='0.1.0'" in old
@@ -41,7 +41,8 @@ def verify(apk, prior=None):
         fourth="name='app.local.yandexmusicbld' versionCode='6' versionName='0.1.1cbt4'" in old
         firstCbt6="name='app.local.yandexmusicbld' versionCode='8' versionName='0.1.1cbt6'" in old
         cbt7="name='app.local.yandexmusicbld' versionCode='9' versionName='0.1.1cbt7'" in old
-        check(prototype or published or preview or second or third or fourth or firstCbt6 or cbt7,
+        cbt8="name='app.local.yandexmusicbld' versionCode='10' versionName='0.1.1cbt8'" in old
+        check(prototype or published or preview or second or third or fourth or firstCbt6 or cbt7 or cbt8,
               "previous APK is a compatible BLD 0.1.0 or 0.1.1 preview")
         check(signed(prior)==original,"matches the signing certificate of the previous APK")
         def code(badging):
@@ -72,8 +73,23 @@ def verify(apk, prior=None):
         for image in ("bld_logo.png","bld_sun.webp"):
             check(sum(p.startswith("res/drawable-nodpi") and p.endswith("/"+image) for p in names)==1,
                   "BLD Sun 06 "+image)
-        check(sum(p.endswith("/ic_bld_foreground.png") for p in names)==5,
-              "BLD Sun foregrounds for all five Android densities")
+        check(not any(p.endswith("/ic_bld_foreground.png") for p in names),
+              "no obsolete reduced-size launcher copies")
+        resources=android("aapt2","dump","resources",apk)
+        def drawable(name):
+            match=re.search(r"resource (0x[0-9a-f]+) drawable/"+name+r"\b",resources)
+            check(match,"launcher drawable "+name)
+            return "@"+match[1]
+        mark=drawable("launcher_mark")
+        base=drawable("launcher_ground")
+        inset=android("aapt","dump","xmltree",apk,"res/drawable/launcher_mark.xml")
+        check(drawable("bld_sun") in inset and "android:inset" in inset,
+              "adaptive foreground uses the shared transparent Sun 06")
+        for sdk in (26,33):
+            icon=android("aapt","dump","xmltree",apk,f"res/mipmap-anydpi-v{sdk}/launcher.xml")
+            check("E: adaptive-icon" in icon and "E: background" in icon and base in icon
+                  and "E: foreground" in icon and icon.count(mark)==(2 if sdk==33 else 1)
+                  and ("E: monochrome" in icon)==(sdk==33), f"adaptive layers on API {sdk}")
         png=[p for p in names if p.startswith("assets/test.") or p.lower().endswith((".key",".jks",".p12",".keystore",".rs",".slint",".m4a",".flac",".mp3"))]
         check(not png,"no signing stores, test media or old client sources")
         dex=z.read("classes.dex")
@@ -94,6 +110,6 @@ def verify(apk, prior=None):
                   not (set(deps)-safe), "AArch64 ELF, dependencies and 16 KiB segments · "+path.name)
     print("SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),apk.name)
 if __name__=="__main__":
-    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.1cbt8-arm64-v8a.apk",
+    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.1cbt9-arm64-v8a.apk",
            Path(sys.argv[2]) if len(sys.argv)>2 else None)
 

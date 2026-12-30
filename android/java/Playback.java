@@ -549,8 +549,21 @@ public final class Playback extends Service {
         endOverlap();
     }
     private final Runnable publishQueue=()->{if(!released&&current()!=null)publish(false);};
+    private boolean unchangedSuccessor(){
+        // A queue edit can move the selection and its successor together.
+        // Validate the actual occurrence, including filtering and wrap, so
+        // another copy of the same ID cannot inherit a pending decoder.
+        if(next==null||!ready()||released||waitingMore||continuation!=null||previewing()
+                ||front.track!=current()||activeRevision!=playRevision
+                ||next.epoch!=Net.epoch||!next.quality.equals(get("quality")))return false;
+        int pos=candidate();
+        return pos>=0&&queue.get(pos)==next.track;
+    }
     void editedQueue(){
-        replan();
+        // Keep the existing prefix, decoder and alarm when editing the
+        // rest of the queue. Download and preference changes have separate
+        // invalidation paths, independent of the order of the songs.
+        if(!unchangedSuccessor())replan();
         h.removeCallbacks(publishQueue);h.post(publishQueue);
     }
     void replan(){cancelTransition();failedPrime=false;considerNext();}
@@ -615,6 +628,10 @@ public final class Playback extends Service {
         if(!ready()||!wants||seeking||front.buffering||failedPrime||tail!=null)return;
         if(previewing()){excerpt(false);return;}
         if(front.track!=current())return;
+        // Without either transition mode there is no need to scan a long
+        // offline queue or ask the scheduler again after every resume.
+        int fade=number("fade",0);
+        if(fade==0&&!on("preload"))return;
         int pos=candidate();
         boolean tailBatch=pos<0&&index==queue.size()-1&&continuation==null&&mayWarmWave();
         if(pos<0&&!tailBatch)return;
@@ -625,7 +642,7 @@ public final class Playback extends Service {
         String cmd=call("transition","playing",1,"autonext",get("autonext"),"repeat",get("repeat"),
             "position",elapsed(),"duration",duration(),"next",1,"nextLen",tailBatch?0:t.ms,"episode",current().spoken()?1:0,
             "tailBatch",tailBatch?1:0,"nextEpisode",t!=null&&t.spoken()?1:0,"sleepEnd",sleepEnd?1:0,"speed",speed(),"eco",get("eco"),
-            "savePrefetch",get("savePrefetch"),"preload",get("preload"),"fade",number("fade",0),
+            "savePrefetch",get("savePrefetch"),"preload",get("preload"),"fade",fade,
             "local",saved?1:0,"offline",get("offline"),"primed",next!=null&&next.ready?1:0,
             "early",next==null&&(saved||!front.holdPrefetch)?1:0,"prepareMs",prepareCost,
             "metered",metered?1:0,"prefixReady",next!=null&&next.hasPrefix()?1:0,
@@ -1037,7 +1054,7 @@ public final class Playback extends Service {
         report("stop");drop();wants=regain=false;error=reason;signalRevision++;abandonFocus();state();
     }
     void resume(){
-        h.removeCallbacks(finishInterruption);h.removeCallbacks(expireNext);
+        h.removeCallbacks(finishInterruption);
         regain=false;
         if(released||current()==null)return;
         if(!timing.pending()&&!wants)timing.request("resume",Journal.now());
@@ -1053,6 +1070,9 @@ public final class Playback extends Service {
             if(manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){focusDenied();return;}
             focusHeld=true;
         }
+        // A denied resume remains paused. Its original 45 s deadline must
+        // still release the next decoder, including after repeated retries.
+        h.removeCallbacks(expireNext);
         if(FOCUS_ERROR.equals(error))error="";
         int before=front.lastPosition;
         // isPlaying() may lag an asynchronous pause, especially for a

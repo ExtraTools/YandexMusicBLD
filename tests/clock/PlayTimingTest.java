@@ -6,6 +6,7 @@ import java.util.ArrayDeque;
 final class Journal {
     static Handler clock;
     static boolean on;
+    static int sourceCost;
     static final ArrayDeque<String> rows=new ArrayDeque<>();
     static boolean enabled(){return on;}
     static long now(){return clock.now;}
@@ -16,6 +17,7 @@ final class Journal {
         String row=tag+(kind.isEmpty()?"":" "+kind)+" "+value+info.fields();
         if(!TraceLine.ROW.matcher(row).matches())throw new AssertionError("Invalid trace: "+row);
         rows.add(row);
+        if(tag.equals("play_source"))clock.now+=sourceCost;
     }
 }
 
@@ -40,6 +42,7 @@ public final class PlayTimingTest {
     private PlayTimingTest(){
         Journal.clock=h;
         Journal.on=Playback.active=true;
+        Journal.sourceCost=0;
         Playback.buffering=false;
     }
     private static void check(boolean ok,String message){
@@ -201,6 +204,23 @@ public final class PlayTimingTest {
         timing.started(deck,0);
         idle();
     }
+    private void resumedDecoder(){
+        // A paused decoder is already owned by the service. Timing first
+        // learns of that decoder on return from MediaPlayer.start().
+        timing.request("resume",h.now-4);
+        h.tick(20);
+        Journal.sourceCost=150;
+        timing.started(deck,34000);
+        expect("play_request resume 1","dispatch_ms=4");
+        expect("play_source resume 24","at_start=1","flow="+deck.flow);
+        expect("play_start_ms resume 24","position=34000","dispatch_ms=4");
+        deck.pos=34150;
+        h.tick(0);
+        expect("play_move_ms resume 174","start_ms=24","after_start_ms=150","poll_late_ms=118","probe_gap_ms=150");
+        check(deck.reads==1,"An overdue probe should run once");
+        timing.stop();
+        idle();
+    }
     private void resumeAndSeek(){
         timing.request("resume",h.now-372);
         timing.started(deck,34000);
@@ -299,6 +319,7 @@ public final class PlayTimingTest {
         new PlayTimingTest().watchdog();
         new PlayTimingTest().cancellation();
         new PlayTimingTest().disableDuringStart();
+        new PlayTimingTest().resumedDecoder();
         new PlayTimingTest().resumeAndSeek();
         new PlayTimingTest().stalls();
         new PlayTimingTest().retry();

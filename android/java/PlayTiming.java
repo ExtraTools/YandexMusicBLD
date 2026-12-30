@@ -58,18 +58,26 @@ final class PlayTiming implements Runnable {
         attach(d);
     }
     void attach(Deck d){
-        if(!pending())return;
+        if(pending())attach(d,Journal.now(),false);
+    }
+    private void attach(Deck d,long at,boolean atStart){
         deck=d;warm=d.ready;
-        Journal.operation("play_source",kind,Journal.elapsed(begin),details());
+        TraceLine info=details();
+        if(atStart)info.n("at_start",1);
+        Journal.operation("play_source",kind,at-begin,info);
     }
     void started(Deck d,int position){
         if(!pending())return;
+        // On resume the service may already own the decoder. Capture the
+        // return from start() and arm the first poll before writing either
+        // event, so the journal cannot inflate the platform start time.
+        long returned=Journal.now();
         if(!Journal.enabled()){stop();return;}
-        if(deck!=d)attach(d);
-        started=Journal.now();anchor=position;
-        Journal.operation("play_start_ms",kind,started-begin,details().n("dispatch_ms",command-begin).n("position",anchor));
+        started=returned;anchor=position;
         h.removeCallbacks(this);
         schedulePoll(started,32);
+        if(deck!=d)attach(d,started,true);
+        Journal.operation("play_start_ms",kind,started-begin,details().n("dispatch_ms",command-begin).n("position",anchor));
     }
     private void schedulePoll(long previous,long interval){
         probeAt=previous;

@@ -2247,6 +2247,9 @@ public final class Smoke extends Instrumentation {
         java.lang.reflect.Field next=Playback.class.getDeclaredField("next");
         java.lang.reflect.Field front=Playback.class.getDeclaredField("front");
         next.setAccessible(true);front.setAccessible(true);
+        java.lang.reflect.Field looper=Playback.class.getDeclaredField("h");
+        java.lang.reflect.Field expiry=Playback.class.getDeclaredField("expireNext");
+        looper.setAccessible(true);expiry.setAccessible(true);
         long seed=910000000L+System.currentTimeMillis()%70000000L;
         String uri="content://app.local.yandexmusicbld.qa/1";
         Track local=new Track(uri,"Начало","Тест",uri,"","WAV",150000);
@@ -2276,8 +2279,12 @@ public final class Smoke extends Instrumentation {
                 expect(Fixtures.previewBytes.get()==budget&&Fixtures.previewRanges.size()==1&&
                     ("0-"+(budget-1)).equals(Fixtures.previewRanges.get(0)),"unbounded preview "+Fixtures.previewRanges);
                 AtomicReference<Deck> lead=new AtomicReference<>();
+                Handler handler=(Handler)looper.get(Playback.self);
+                Runnable expire=(Runnable)expiry.get(Playback.self);
                 ui(()->{
                     expect(current()==local,"wrong first track");lead.set(deck(next));
+                    Core.enqueue(remote,false);
+                    expect(deck(next)==lead.get()&&lead.get().hasPrefix(),"append discarded the pending prefix");
                     expect(Playback.duration()-Playback.elapsed()>35000,"preview started too late");
                     Playback.seek(18000);
                 });
@@ -2290,9 +2297,13 @@ public final class Smoke extends Instrumentation {
                     service.focusChanged(android.media.AudioManager.AUDIOFOCUS_GAIN);
                     expect(deck(next)==lead.get()&&deck(front)==before&&Playback.playing(),"lost stream after focus gain");
                     service.pause();
+                    Core.removeQueued(queue.get(2),2);
+                    expect(deck(next)==lead.get()&&lead.get().hasPrefix(),"paused edit discarded the pending prefix");
                     service.focusDenied();
                     expect(deck(front)==before&&!Playback.playing()&&before.ready,"focus denial dropped decoder");
+                    if(Build.VERSION.SDK_INT>=29)expect(handler.hasCallbacks(expire),"no expiry after focus denial");
                     service.resume();
+                    if(Build.VERSION.SDK_INT>=29)expect(!handler.hasCallbacks(expire),"expiry survived successful resume");
                     expect(deck(next)==lead.get()&&deck(front)==before&&Playback.playing()&&Playback.error.isEmpty(),"cold retry after focus");
                 });
                 note(kind+"-pause-preserved-both-sources");
@@ -2336,7 +2347,18 @@ public final class Smoke extends Instrumentation {
                         deck(front).local&&"offline".equals(deck(front).medium)&&!Playback.waiting()&&
                         Playback.playing()!=paused&&Playback.elapsed()>=Math.max(0,cursor.get()-1200));
                     expect(callsTo("/get-file-info")==initial+1,"offline began another URL request");
-                    ui(()->Playback.self.pause());
+                    if(!paused){
+                        ui(()->Core.enqueue(local,false));
+                        await(kind+"-next-local-ready",()->deck(next)!=null&&deck(next).ready&&deck(next).local);
+                        ui(()->{
+                            Deck prepared=deck(next);
+                            Playback.self.pause();
+                            Core.enqueue(local,false);
+                            expect(deck(next)==prepared&&prepared.ready,"append reopened the saved decoder");
+                            Core.enqueue(local,true);
+                            expect(deck(next)==null&&prepared.media==null,"new occurrence kept stale decoder");
+                        });
+                    }
                 }finally{
                     if(!saved.delete())throw new AssertionError("offline fixture cleanup");
                     ui(()->{put("offline","0");Playback.self.option("offline");Offline.refresh();});
@@ -3149,13 +3171,26 @@ public final class Smoke extends Instrumentation {
             float size=((android.widget.TextView)described(main.root,"Все события")).getTextSize();
             for(String label:new String[]{"Замеры","Проблемы"})
                 expect(size==((android.widget.TextView)described(main.root,label)).getTextSize(),"journal filter typography");
-            for(String label:new String[]{"Сохранить TXT","Очистить","Все события","Замеры","Проблемы","Обновить список"}){
+            for(String label:new String[]{"Сохранить TXT","Отправить журнал","Очистить","Все события","Замеры","Проблемы","Обновить список"}){
                 android.widget.TextView button=(android.widget.TextView)described(main.root,label);
                 expect(button!=null&&button.getLayout()!=null&&button.getLayout().getEllipsisCount(0)==0,
                     "clipped journal button "+label);
             }
         });
         note("journal-controls-fit");
+        if(main.getString(R.string.diagnostics_host).isEmpty()){
+            ui(()->{
+                ReportPanel panel=main.root.findViewWithTag("rs-journal-send");
+                expect(panel!=null&&panel.dialog()==null,"upload prompt without tap");
+                described(main.root,"Отправить журнал").performClick();
+                Dialog sheet=panel.dialog();
+                expect(sheet!=null&&sheet.isShowing(),"missing manual upload notice");
+                android.widget.TextView positive=sheet.findViewById(android.R.id.button1);
+                expect("Сохранить TXT".contentEquals(positive.getText()),"empty host must not upload");
+                sheet.cancel();
+            });
+            note("journal-unconfigured-no-upload");
+        }
         ui(()->described(main.root,"Проблемы").performClick());
         await("logs-localized-filter",()->{
             android.widget.TextView recentRows=main.root.findViewWithTag("rs-journal-preview");

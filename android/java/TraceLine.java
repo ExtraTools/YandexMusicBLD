@@ -6,8 +6,35 @@ import java.util.regex.Pattern;
 // thread name or arbitrary key/value pairs. Attribute values are numbers.
 // Only classes, method names and line numbers from the app and OS are allowed.
 final class TraceLine {
-    static final Pattern TAG=Pattern.compile("[a-z_]{1,32}"), OP=Pattern.compile("[a-zA-Z]{0,28}");
-    private static final Pattern KEY=Pattern.compile("[a-z_][a-z_0-9]{0,23}");
+    // Validate small ASCII tokens in place. A single playback event can
+    // carry a dozen numeric fields on the service looper.
+    private static boolean label(String text,boolean key){
+        int n=text.length();
+        if(n==0||n>(key?24:32))return false;
+        for(int i=0;i<n;i++){
+            char c=text.charAt(i);
+            if(c=='_'||c>='a'&&c<='z'||key&&i>0&&c>='0'&&c<='9')continue;
+            return false;
+        }
+        return true;
+    }
+    static boolean tag(String text){return label(text,false);}
+    static boolean verb(String text){
+        if(text.length()>28)return false;
+        for(int i=0;i<text.length();i++){
+            char c=text.charAt(i);
+            if(!(c>='a'&&c<='z'||c>='A'&&c<='Z'))return false;
+        }
+        return true;
+    }
+    static boolean transport(String verb){
+        switch(verb){
+            case "select":case "next":case "prev":case "dislike":case "auto":
+            case "resume":case "gain":case "retry":case "restart":
+            case "toggle":case "start":case "end":case "stop":case "pause":return true;
+            default:return false;
+        }
+    }
     private static final String NAME="[A-Za-z0-9_$<>]{1,54}";
     private static final Pattern FRAME=Pattern.compile(NAME);
     // Historical files pass through the same filter as current records.
@@ -20,7 +47,7 @@ final class TraceLine {
     static final Pattern ROW=Pattern.compile("[a-z_]{1,32}(?: [a-zA-Z]{1,28})? -?[0-9]{1,20}(?: (?:"+ATTRIBUTE+")){0,26}");
     private final StringBuilder data=new StringBuilder();
     TraceLine n(String key,long number){
-        if(key.length()<=24&&KEY.matcher(key).matches()&&data.length()<410)
+        if(data.length()<410&&label(key,true))
             data.append(' ').append(key).append('=').append(number);
         return this;
     }

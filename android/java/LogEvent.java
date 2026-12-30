@@ -30,7 +30,9 @@ final class LogEvent {
         return number(row,name,0);
     }
     static long number(String row,String name,long fallback){
-        try{return Long.parseLong(field(row,name));}catch(NumberFormatException bad){return fallback;}
+        String value=field(row,name);
+        if(value.isEmpty())return fallback;
+        try{return Long.parseLong(value);}catch(NumberFormatException bad){return fallback;}
     }
     static boolean failure(String line){
         return line.length()<=LogStore.MAX_ROW&&line.endsWith("\n")&&timestamp(line)>0&&

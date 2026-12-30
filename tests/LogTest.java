@@ -86,7 +86,26 @@ public final class LogTest {
         test(!TraceLine.ROW.matcher(event+"\nsecret").matches(),"reject injection");
         test(!TraceLine.ROW.matcher("api_error tracks 429 query=PRIVATE_TOKEN").matches(),"reject arbitrary text field");
         test(!LogEvent.failure("1700000000000 crash 4 token=PRIVATE_TOKEN\n"),"reject untrusted marker");
-        test(!TraceLine.TAG.matcher("a.b").matches()&&!TraceLine.OP.matcher(secret).matches(),"reject metadata");
+        test(!TraceLine.tag("a.b")&&!TraceLine.verb(secret),"reject metadata");
+        for(String verb:new String[]{"next","resume","retry","gain","prev","dislike","select","auto","restart"}){
+            test(TraceLine.transport(verb)&&TraceLine.verb(verb),"fixed playback verb");
+            test(!TraceLine.transport(verb+":"+secret)&&!TraceLine.transport(verb+"More"),"no argument or prefix shortcut");
+        }
+        test(!TraceLine.transport(secret)&&!TraceLine.transport("Private"),"no generic verb shortcut");
+    }
+    static void token(String s){
+        test(TraceLine.tag(s)==s.matches("[a-z_]{1,32}"),"event tag grammar");
+        test(TraceLine.verb(s)==s.matches("[a-zA-Z]{0,28}"),"verb grammar");
+        String fields=new TraceLine().n(s,7).fields();
+        test(fields.equals(s.matches("[a-z_][a-z_0-9]{0,23}")?" "+s+"=7":""),"numeric field grammar");
+    }
+    static void tokens(){
+        for(int i=0;i<256;i++){
+            String unit=String.valueOf((char)i);
+            token(unit);token("a"+unit);token(unit+"b");
+        }
+        for(int len:new int[]{0,1,23,24,25,27,28,29,31,32,33})token("a".repeat(len));
+        token("трек");token("a１");token("over_100ms");
     }
     static void nestedFailure(){
         ClassCastException cause=new ClassCastException("PRIVATE_TOKEN");
@@ -137,7 +156,8 @@ public final class LogTest {
             "other".equals(LogEvent.screenKey("listing/PRIVATE"))&&"listing".equals(LogEvent.screenKey("listing")),"fixed route names only");
         for(String event:new String[]{"play_move_ms restart 42","pause_ms 6 flow=3 dispatch_ms=2 command_ms=1","api_response tracks 4000 ms=152",
             "api_response search 2999","document_open_ms 21 flow=4","play_move_ms next 52","play_move_ms retry 9601","play_move_ms gain 78",
-            "play_source select 91","play_start_ms select 123","play_failed 1 flow=4",
+            "play_source select 91","play_source resume 817 at_start=1 flow=2",
+            "play_start_ms select 123","play_failed 1 flow=4",
             "art_ready_ms 700 priority=1","art_ready_ms 15 priority=2","buffer_end 1000",
             "api_response search 50 query=PRIVATE_TOKEN"}){
             out.write(("1700000000000 "+event+"\n").getBytes(StandardCharsets.US_ASCII));
@@ -149,7 +169,8 @@ public final class LogTest {
             report.contains("Возобновление · 1 изм. · медиана 78 мс"),"do not mix decoder retries into track changes");
         test(report.contains("Пауза · 1 изм. · медиана 6 мс")&&report.contains("Ответ API · 1 изм. · медиана 152 мс")&&
             report.contains("С начала трека · 1 изм. · медиана 42 мс")&&report.contains("Открытие файла · 1 изм. · медиана 21 мс"),"pause, rewind, document and API latency");
-        test(report.contains("До назначения декодера · 1 изм. · медиана 91 мс")&&
+        test(report.contains("play_source resume 817 at_start=1 flow=2")&&
+            report.contains("До назначения декодера · 1 изм. · медиана 91 мс")&&
             report.contains("До команды плееру · 1 изм. · медиана 123 мс")&&
             report.contains("Ошибок воспроизведения за весь журнал · 1"),"playback stages");
         test(report.contains("приоритетной обложки · 1 изм. · медиана 15 мс")&&report.contains("art_ready_ms 700")&&
@@ -197,6 +218,52 @@ public final class LogTest {
             catch(IOException expected){}
         }
         test(log.clear(),"snapshot cleanup");
+    }
+    static void streaming(File dir)throws Exception{
+        LogStore log=new LogStore(dir);
+        log.pin("1700000000000 crash 4 type=NullPointerException\n");
+        String old="1700000000000 play_move_ms next 75 flow=4 utc=2023-11-14T22:13:20Z\n";
+        String block=old+movement(102)+"\n1700000000000 event 4 query=PRIVATE_TOKEN\n";
+        Files.writeString(log.part(0).toPath(),block.repeat(3000));
+        long before=log.size();
+        ByteArrayOutputStream reference=new ByteArrayOutputStream();
+        try(LogStore.Snapshot view=log.snapshot()){
+            LogExport txt=new LogExport(reference,view.pinned);
+            view.export(txt);txt.finish();
+        }
+        class Capture extends ByteArrayOutputStream{
+            boolean closed;
+            @Override public void close(){closed=true;}
+        }
+        Capture cancelled=new Capture();
+        for(boolean initial:new boolean[]{true,false}){
+            try(LogStore.Snapshot view=log.snapshot()){
+                view.writeReport(cancelled,()->initial||cancelled.size()>0);
+                throw new AssertionError("ignored cancellation");
+            }catch(InterruptedIOException expected){}
+            test(!cancelled.closed&&(initial?cancelled.size()==0:
+                cancelled.size()>0&&cancelled.size()<=65536&&cancelled.size()<reference.size()),
+                "stop before opening or soon after first write");
+        }
+        IOException disconnected=new IOException();
+        try(LogStore.Snapshot view=log.snapshot()){
+            view.writeReport(new OutputStream(){
+                @Override public void write(int one)throws IOException{throw disconnected;}
+            },()->false);
+            throw new AssertionError("disconnect ignored");
+        }catch(IOException expected){test(expected==disconnected,"propagate destination failure");}
+        Capture result=new Capture();
+        try(LogStore.Snapshot view=log.snapshot()){
+            log.append("1700000000001 after 3\n");
+            view.writeReport(result,()->false);
+        }
+        String text=result.toString("UTF-8");
+        test(!result.closed&&java.util.Arrays.equals(reference.toByteArray(),result.toByteArray())&&
+            text.contains("NullPointerException")&&text.contains("Смена трека · 200 изм.")&&
+            !text.contains("PRIVATE_TOKEN")&&!text.contains("utc=")&&!text.contains(" after 3"),
+            "exact retained filtered TXT, including pin, migration and summary");
+        test(log.size()>before&&log.pinned().contains("NullPointerException"),"delivery never clears the journal");
+        test(log.clear(),"stream cleanup");
     }
     static void failure(File dir)throws Exception{
         String token="PRIVATE_TOKEN",old="1700000000000 crash 7 screen=likes build=8 version=0.1.1cbt6";
@@ -268,9 +335,9 @@ public final class LogTest {
     public static void main(String[] args)throws Exception{
         File dir=Files.createTempDirectory("bld-logs").toFile();
         try{
-            privacy();rotation(dir);fullReport(dir);large(dir);concurrent(dir);failure(dir);
-            nestedFailure();legacy(dir);metrics();snapshot(dir);
-            System.out.println("PASS: redaction, 2,000 rotation writes, 100 MB cap, recovery, 400 concurrent writes, MSK, timing summaries, nested and legacy crashes, isolated export, clear");
+            privacy();tokens();rotation(dir);fullReport(dir);large(dir);concurrent(dir);failure(dir);
+            nestedFailure();legacy(dir);metrics();snapshot(dir);streaming(dir);
+            System.out.println("PASS: redaction, 2,000 rotation writes, 100 MB cap, recovery, 400 concurrent writes, MSK, timing summaries, nested and legacy crashes, isolated export, cancellable streaming, clear");
         }finally{
             new LogStore(dir).clear();
             if(!dir.delete())throw new IOException();

@@ -3,6 +3,7 @@ package app.local.yandexmusicbld;
 import java.io.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
@@ -26,6 +27,10 @@ final class Journal {
     // At most one active report and one queued snapshot, even if a document
     // provider stops responding. Never wait for a permit on the log worker.
     private static final Semaphore exports=new Semaphore(2);
+    // A stalled connection must not occupy the file export lane. Admit a
+    // single explicit upload, with no pending second copy or automatic retry.
+    private static final ExecutorService uploader=Workers.pool("upload",1);
+    private static final Semaphore uploads=new Semaphore(1);
     // Keep this path independent of Core: a native library failure can occur
     // before Core's static initializer or the activity has finished loading.
     static boolean enabled(){
@@ -75,8 +80,10 @@ final class Journal {
     static void operation(String tag,String verb,long value){operation(tag,verb,value,null);}
     static void operation(String tag,String verb,long value,TraceLine info){
         if(!enabled())return;
-        // The native action map discards arguments before the worker sees a record.
-        String action=verb==null||verb.isEmpty()?"":call("opCode","name",verb.substring(0,Math.min(verb.length(),48)));
+        // Only exact, fixed transport verbs avoid a native round trip.
+        // The native action map still strips arguments before queueing.
+        String action=verb==null||verb.isEmpty()?"":TraceLine.transport(verb)?verb:
+            call("opCode","name",verb.substring(0,Math.min(verb.length(),48)));
         write(tag,action,value,info);
     }
     static int code(Throwable problem){
@@ -161,7 +168,7 @@ final class Journal {
         event(tag,value,info);
     }
     private static void write(String tag,String action,long value,TraceLine info){
-        if(!enabled()||!TraceLine.TAG.matcher(tag).matches()||!TraceLine.OP.matcher(action).matches())return;
+        if(!enabled()||!TraceLine.tag(tag)||!TraceLine.verb(action))return;
         // Protect playback and low-memory devices, even during an export to
         // a slow third-party document provider. Report dropped entries.
         if(pending.incrementAndGet()>CAP){pending.decrementAndGet();lost.incrementAndGet();return;}
@@ -234,7 +241,7 @@ final class Journal {
                             if(localized){
                                 String[] parts=row.split(" ",4);
                                 if(parts.length<2||timings&&!measurement(parts[0]))continue;
-                                int last=TraceLine.OP.matcher(parts[1]).matches()?2:1;
+                                int last=TraceLine.verb(parts[1])?2:1;
                                 if(parts.length<=last)continue;
                                 switch(parts[0]){
                                     case "frames_slow":parts[last]=Long.toString(LogEvent.number(row,"peak_ms"));break;
@@ -270,38 +277,71 @@ final class Journal {
         }
         return selected.toString();
     }
-    private static boolean writeReport(android.net.Uri u,LogStore.Snapshot snapshot){
-        try(LogStore.Snapshot view=snapshot;OutputStream out=app.getContentResolver().openOutputStream(u,"wt")){
-            if(out==null)return false;
-            LogExport report=new LogExport(out,view.pinned);
-            view.export(report);
-            report.finish();
-            return true;
-        }catch(Exception unavailable){return false;}
-        finally{exports.release();}
+    // Retained bytes, before TXT normalization, deduplication and summary.
+    static void size(Consumer<Long> cb){
+        worker.execute(()->{
+            long bytes=files.size();
+            Net.ui.post(()->cb.accept(bytes));
+        });
+    }
+    interface Transfer { boolean send(Report report)throws IOException; }
+    // Synchronous, single use, valid only inside Transfer.send. The sender
+    // owns the output stream and reports whether the recipient accepted it.
+    static final class Report {
+        private LogStore.Snapshot snapshot;
+        private boolean written;
+        private Report(LogStore.Snapshot view){snapshot=view;}
+        void writeTo(OutputStream out,BooleanSupplier cancelled)throws IOException{
+            LogStore.Snapshot view=snapshot;
+            if(view==null||out==null||cancelled==null)throw new IOException();
+            snapshot=null;
+            view.writeReport(out,cancelled);
+            written=true;
+        }
+    }
+    private static boolean deliver(Transfer send,LogStore.Snapshot snapshot){
+        try(LogStore.Snapshot view=snapshot){
+            Report report=new Report(view);
+            try{return send.send(report)&&report.written;}
+            finally{report.snapshot=null;}
+        }catch(IOException|RuntimeException unavailable){return false;}
+    }
+    private static void submit(Transfer send,Consumer<Boolean> cb,ExecutorService pool,Semaphore permits){
+        if(!permits.tryAcquire()){Net.ui.post(()->cb.accept(false));return;}
+        try{
+            worker.execute(()->{
+                // Snapshot in order with writes and clears. Neither the
+                // provider nor the network runs on the journal worker.
+                LogStore.Snapshot held=null;
+                try{
+                    LogStore.Snapshot view=files.snapshot();
+                    held=view;
+                    pool.execute(()->{
+                        boolean ok;
+                        try{ok=deliver(send,view);}
+                        finally{permits.release();}
+                        Net.ui.post(()->cb.accept(ok));
+                    });
+                }catch(IOException|RuntimeException unavailable){
+                    if(held!=null)held.close();
+                    permits.release();
+                    Net.ui.post(()->cb.accept(false));
+                }
+            });
+        }catch(RuntimeException unavailable){
+            permits.release();
+            Net.ui.post(()->cb.accept(false));
+        }
+    }
+    static void transfer(Transfer send,Consumer<Boolean> cb){
+        submit(send,cb,uploader,uploads);
     }
     static void save(android.net.Uri u,Consumer<Boolean> cb){
-        worker.execute(()->{
-            if(!exports.tryAcquire()){Net.ui.post(()->cb.accept(false));return;}
-            // Snapshot here, in order with writes and clears. Only the I/O
-            // to the chosen document provider belongs on the export thread.
-            LogStore.Snapshot held=null;
-            boolean submitted=false;
-            try{
-                LogStore.Snapshot view=files.snapshot();
-                held=view;
-                exporter.execute(()->{
-                    boolean ok=writeReport(u,view);
-                    Net.ui.post(()->cb.accept(ok));
-                });
-                submitted=true;
-            }catch(IOException|RuntimeException unavailable){Net.ui.post(()->cb.accept(false));}
-            finally{
-                if(!submitted){
-                    if(held!=null)held.close();
-                    exports.release();
-                }
+        submit(report->{
+            try(OutputStream out=app.getContentResolver().openOutputStream(u,"wt")){
+                report.writeTo(out,()->false);
+                return true;
             }
-        });
+        },cb,exporter,exports);
     }
 }

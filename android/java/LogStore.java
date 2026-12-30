@@ -2,6 +2,7 @@ package app.local.yandexmusicbld;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.function.BooleanSupplier;
 
 // Single app-private ring. The budget is decimal MB and includes every line
 // separator and byte of metadata. The last part can be recovered after a kill.
@@ -162,11 +163,26 @@ final class LogStore {
         private final long[] sizes=new long[PARTS];
         private int count;
         private Snapshot(String pinned){this.pinned=pinned;}
-        void export(OutputStream dest)throws IOException{
+        private static void check(BooleanSupplier cancelled)throws InterruptedIOException{
+            if(Thread.currentThread().isInterrupted()||cancelled.getAsBoolean())throw new InterruptedIOException();
+        }
+        // All destinations receive the same filtered TXT. A network write
+        // failure or cancellation stops the scan without draining the ring.
+        void writeReport(OutputStream dest,BooleanSupplier cancelled)throws IOException{
+            check(cancelled);
+            LogExport report=new LogExport(dest,pinned);
+            export(report,cancelled);
+            check(cancelled);
+            report.finish();
+            check(cancelled);
+        }
+        void export(OutputStream dest)throws IOException{export(dest,()->false);}
+        private void export(OutputStream dest,BooleanSupplier cancelled)throws IOException{
             byte[] b=new byte[32768];
             for(int i=0;i<count;i++){
                 long left=sizes[i];
                 while(left>0){
+                    check(cancelled);
                     int n=streams[i].read(b,0,(int)Math.min(left,b.length));
                     if(n<=0)throw new EOFException();
                     dest.write(b,0,n);left-=n;

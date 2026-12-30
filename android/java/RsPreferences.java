@@ -126,8 +126,9 @@ final class RsPreferences {
         reset();
         TextView help=block(m.txt("В TXT сохраняется весь журнал с устройства и сводка задержек. Фильтры действуют только на экране. Токены, названия треков и поисковые запросы не записываются.",14,500,DIM),W,12,12);
         help.setLineSpacing(dp(1),1);
-        LinearLayout actions=block(m.col(),W,0,12);
+        LinearLayout actions=block(m.col(),W,0,8);
         journalFiles(actions,false);
+        block(new ReportPanel(m),W,0,12);
         section("Последние события");
         block(m.txt("На экране до 100 записей · МСК",14,500,DIM),W,0,12);
         LinearLayout filters=block(m.row(),52,0,12);
@@ -223,6 +224,7 @@ final class RsPreferences {
             journalButton(buttons,"Отмена",false,()->journalFiles(actions,false));
             journalButton(buttons,"Удалить",true,()->{
                 journalFiles(actions,false);
+                ReportPanel.forget();
                 Journal.clear(ok->{
                     if(!m.isDestroyed()){
                         m.toast(ok?"Журнал очищен":"Не все события удалось удалить");

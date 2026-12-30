@@ -44,9 +44,9 @@ final class Artwork {
         // Passed directly to a waiting decode of the same URL. Never hold
         // encoded data on the pending list or in the decoded bitmap cache.
         byte[] encoded;
-        Job(String key,Track track,int edge,int token){
+        Job(String key,String source,Track track,int edge,int token){
             this.key=key;this.track=track;this.edge=edge;this.token=token;
-            source=ArtKey.source(track);
+            this.source=source;
         }
         int priority(){
             if(notification!=null||track==current())return 3;
@@ -80,6 +80,7 @@ final class Artwork {
     }
     private static final LinkedHashMap<String,Job> jobs=new LinkedHashMap<>();
     private static final Map<String,Job> reading=new HashMap<>();
+    private static int untilSweep;
     private static final int THUMBNAIL=207;
     // On a cold play the notification and the page can both request
     // the same remote image before the first audio connection even starts.
@@ -119,6 +120,15 @@ final class Artwork {
     }
     private static final android.util.LruCache<String,Long> absent=new android.util.LruCache<>(600);
     private static final android.util.LruCache<String,Boolean> localWithoutArt=new android.util.LruCache<>(2048);
+    // Match the same document version as the bitmap cache. A replacement
+    // with an embedded picture can keep its URI and change its byte count.
+    private static boolean noPicture(Track track,String source){
+        return track.local()?localWithoutArt.get(source)!=null:track.cover.isEmpty();
+    }
+    private static boolean retryLater(String key){
+        Long until=absent.get(key);
+        return until!=null&&until>android.os.SystemClock.elapsedRealtime();
+    }
     private static volatile int epoch;
     static int generation(){return epoch;}
     static void invalidate(){epoch++;trim(true);}
@@ -134,7 +144,7 @@ final class Artwork {
     static void reduce(){inventory.reduce(folder(),number("budget",128)*1000000L);}
     private static byte[] embedded(Job job)throws Exception{
         Track t=job.track;
-        if(localWithoutArt.get(t.id)!=null)return null;
+        if(localWithoutArt.get(job.source)!=null)return null;
         android.os.CancellationSignal request=new android.os.CancellationSignal();
         job.document=request;
         try{
@@ -148,7 +158,7 @@ final class Artwork {
                     else r.setDataSource(fd.getFileDescriptor(),fd.getStartOffset(),fd.getDeclaredLength());
                     byte[] data=r.getEmbeddedPicture();
                     if(data==null||data.length==0){
-                        if(job.token==epoch&&!job.abandoned)localWithoutArt.put(t.id,true);
+                        if(job.token==epoch&&!job.abandoned)localWithoutArt.put(job.source,true);
                         return null;
                     }
                     if(data.length>12000000)return null;
@@ -242,9 +252,9 @@ final class Artwork {
             v.setBackground(Art.rounded(Art.PANEL,Art.dp(round?100:14)));
         }catch(Exception invalid){v.setTag(null);v.setImageDrawable(new Sleeve(address));}
     }
-    private static Bitmap existing(Track t){
-        if(!visible()||t==null)return null;
-        String prefix=epoch+":"+ArtKey.source(t)+"@";
+    private static Bitmap existing(Track t,String source){
+        if(!visible())return null;
+        String prefix=epoch+":"+source+"@";
         Bitmap b=images.get(prefix+1100);
         if(b==null)b=images.get(prefix+800);
         if(b==null)b=images.get(prefix+520);
@@ -266,7 +276,7 @@ final class Artwork {
     }
     static void preview(ImageView target,Track match){
         if(target.getDrawable()!=null&&!(target.getDrawable() instanceof Sleeve))return;
-        Bitmap image=existing(match);
+        Bitmap image=match==null?null:existing(match,ArtKey.source(match));
         if(image!=null)target.setImageBitmap(image);
     }
     // A generated sleeve is the final state for genuinely missing art.
@@ -276,7 +286,7 @@ final class Artwork {
     }
     static void show(ImageView v,Track t,int size){
         int token=epoch,edge=bucket(size);
-        String key=token+":"+ArtKey.source(t)+"@"+edge;
+        String source=ArtKey.source(t),key=token+":"+source+"@"+edge;
         boolean same=key.equals(v.getTag());
         if(!same&&v instanceof CoverView)((CoverView)v).resetBinding();
         v.setScaleType(ImageView.ScaleType.CENTER_CROP);v.setClipToOutline(true);
@@ -290,38 +300,52 @@ final class Artwork {
                 ((android.graphics.drawable.BitmapDrawable)v.getDrawable()).getBitmap()!=prev)v.setImageBitmap(prev);
             return;
         }
+        boolean missing=noPicture(t,source);
         if(!same&&!"avatar:".equals(t.source)){
-            Bitmap tiny=existing(t);
+            Bitmap tiny=missing?null:existing(t,source);
             if(tiny!=null)v.setImageBitmap(tiny);
-            else if(t.cover.isEmpty()&&!t.local())v.setImageDrawable(new Sleeve(t.id));
+            else if(missing)v.setImageDrawable(new Sleeve(t.id));
             else if(v instanceof CoverView)((CoverView)v).pendingImage();
             else v.setImageDrawable(null);
+        }
+        // A known miss can paint in this traversal. Preserve a thumbnail
+        // or a station's own motif when only its larger rendition failed.
+        if(missing||retryLater(key)){
+            if(v instanceof CoverView)((CoverView)v).cancelRequest();
+            fallback(v,t);return;
         }
         // The layout pass can rebind a row many times before it is drawn.
         // Skip all obsolete bindings before touching storage or the network.
         Runnable bind=()->{
             if(token!=epoch||!key.equals(v.getTag())||!v.isAttachedToWindow())return;
-            subscribe(key,token,t,edge,v,null);
+            subscribe(key,source,token,t,edge,v,null);
         };
         if(v instanceof CoverView)((CoverView)v).schedule(bind);else v.postOnAnimation(bind);
     }
     static void obtain(Track t,int size,java.util.function.Consumer<Bitmap> subscriber){
         int token=epoch,edge=bucket(size);
-        subscribe(token+":"+ArtKey.source(t)+"@"+edge,token,t,edge,null,subscriber);
+        String source=ArtKey.source(t);
+        subscribe(token+":"+source+"@"+edge,source,token,t,edge,null,subscriber);
     }
-    private static void subscribe(String key,int token,Track t,int edge,ImageView target,java.util.function.Consumer<Bitmap> listener){
+    private static void subscribe(String key,String source,int token,Track t,int edge,ImageView target,java.util.function.Consumer<Bitmap> listener){
         if(!allowed(t))return;
-        if(t.local()&&localWithoutArt.get(t.id)!=null||!t.local()&&t.cover.isEmpty()){fallback(target,t);return;}
         Bitmap cached=images.get(key);
         if(cached!=null){if(target!=null)target.setImageBitmap(cached);else listener.accept(cached);return;}
-        Long until=absent.get(key);if(until!=null&&until>android.os.SystemClock.elapsedRealtime()){fallback(target,t);return;}
-        Job job=jobs.computeIfAbsent(key,k->new Job(k,t,edge,token));
+        if(noPicture(t,source)||retryLater(key)){fallback(target,t);return;}
+        Job job=jobs.computeIfAbsent(key,k->new Job(k,source,t,edge,token));
         if(target!=null){
             for(java.lang.ref.WeakReference<ImageView> ref:job.targets)if(ref.get()==target)return;
             job.targets.add(new java.lang.ref.WeakReference<>(target));
             if(target instanceof CoverView&&((CoverView)target).detailArt())job.detail=true;
         }else{job.notification=listener;job.notified=t;}
-        if(jobs.size()>32)jobs.values().removeIf(x->reading.get(x.source)!=x&&!x.live());
+        // The next selection always checks its subscribers. During a fling
+        // prune the rest in batches instead of rescanning every waiting row
+        // for each new thumbnail.
+        if(jobs.size()<=32)untilSweep=0;
+        else if(--untilSweep<=0){
+            jobs.values().removeIf(x->reading.get(x.source)!=x&&!x.live());
+            untilSweep=16;
+        }
         if(reading.size()>=2){
             boolean priority=job.priority()>1;
             for(Job active:reading.values()){
@@ -331,6 +355,9 @@ final class Artwork {
                     active.abandon();jobs.remove(active.key,active);
                 }
             }
+            // Only a detail image or the current track can take slot three.
+            // Even a cancelled reader owns its slot until its worker exits.
+            if(!priority)return;
         }
         pump(null);
     }
@@ -339,6 +366,10 @@ final class Artwork {
             Job choice=null;
             for(Iterator<Job> it=jobs.values().iterator();it.hasNext();){
                 Job job=it.next();
+                // FIFO thumbnails cannot displace an earlier candidate.
+                // A second resolution sharing fresh bytes is the exception.
+                if(job.priority()==1&&(reading.size()>=2||
+                        choice!=null&&(prior==null||!job.source.equals(prior.source))))continue;
                 if(reading.containsKey(job.source))continue;
                 if(!job.live()){it.remove();continue;}
                 if(job.deferred&&job.track.cover.equals(deferredCover))continue;

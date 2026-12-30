@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
-"""Import the supplied BLD Sun 06 mobile mark, wordmark and Android layers."""
+"""Import the supplied BLD Sun 06 shared Android mark and wordmark."""
 import argparse
 from pathlib import Path
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1] / 'android/res'
-DENSITIES = {'mdpi': 108, 'hdpi': 162, 'xhdpi': 216, 'xxhdpi': 324, 'xxxhdpi': 432}
 VARIANT = '06-blue-pulse'
 
 
 def images():
     yield 'WebP/' + VARIANT + '.webp', 'drawable-nodpi/bld_sun.webp', (512, 512)
     yield 'BLD/' + VARIANT + '.png', 'drawable-nodpi/bld_logo.png', (1080, 384)
-    for density, size in DENSITIES.items():
-        name = f'mipmap-{density}/ic_bld_foreground.png'
-        yield f'Android/{VARIANT}/res/' + name, name, (size, size)
 
 
 def validate(name, blob, size):
@@ -53,7 +49,7 @@ def main():
             path.write_bytes(data)
     for _, name, size in images():
         validate(name, (ROOT/name).read_bytes(), size)
-    print(f'PASS BLD Sun {VARIANT}, 2 marks and {len(DENSITIES)} launcher densities')
+    print(f'PASS BLD Sun {VARIANT}, shared launcher mark and wordmark')
 
 
 if __name__ == '__main__':

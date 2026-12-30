@@ -757,6 +757,15 @@ final class MotionChecks {
         });
         until("final fallback",()->detail.get().getDrawable() instanceof Sleeve);
         ui(()->{
+            CoverView recycled=new CoverView(m){
+                @Override void schedule(Runnable work){throw new AssertionError("scheduled a known artwork miss");}
+            };
+            Artwork.show(recycled,b,135);
+            require(bitmap(recycled,240),"missing cached thumbnail");
+            Artwork.show(recycled,broken,600);
+            require(recycled.getDrawable() instanceof Sleeve,"reused row blank during backoff");
+            Artwork.show(recycled,new Track(""+(base+4),"T","F","remote:","","",0),135);
+            require(recycled.getDrawable() instanceof Sleeve,"missing artwork without a URL");
             Artwork.trim(true);
             Artwork.audioStarting(activeDeck,a);
             put("offline","1");
@@ -791,6 +800,7 @@ final class MotionChecks {
         long seed=System.currentTimeMillis();
         AtomicReference<FrameLayout> frame=new AtomicReference<>();
         CoverView[] images=new CoverView[3];
+        CoverView[] waiting=new CoverView[40];
         try{
             ui(()->{
                 FrameLayout box=new FrameLayout(m);frame.set(box);
@@ -803,13 +813,25 @@ final class MotionChecks {
             });
             until("two slow thumbnails",()->started.getCount()==0);
             ui(()->{
+                for(int i=0;i<waiting.length;i++){
+                    waiting[i]=m.layer(frame.get(),new CoverView(m),38,38,0,0,0);
+                    String address="https://art.invalid/queue-art/"+seed+"/"+i;
+                    Artwork.show(waiting[i],new Track(""+(seed+3+i),"A","B","remote:",address,"",0),135);
+                }
                 images[2]=m.layer(frame.get(),new CoverView(m).detail(),100,100,0,0,0);
                 String url="https://art.invalid/priority/"+seed;
                 Artwork.show(images[2],new Track(""+(seed+2),"A","B","remote:",url,"",0),600);
             });
             until("detail bypasses pending thumbnails",()->bitmap(images[2],480));
+            ui(()->{
+                for(int i=0;i<waiting.length;i++){
+                    require(waiting[i].getDrawable()==null,"queued thumbnail took the reserved worker");
+                    if(i+1<waiting.length)frame.get().removeView(waiting[i]);
+                }
+            });
             release.countDown();
-            until("thumbnails still delivered",()->bitmap(images[0],240)&&bitmap(images[1],240));
+            until("thumbnails still delivered",()->bitmap(images[0],240)&&bitmap(images[1],240)
+                &&bitmap(waiting[waiting.length-1],240));
         }finally{
             release.countDown();Fixtures.coversRelease=null;Fixtures.coversStarted=null;
             ui(()->{

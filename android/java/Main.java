@@ -651,6 +651,7 @@ public final class Main extends Activity {
                 if("shuffle".equals(parts[1]))QueueOrder.toggle();else if(Playback.self!=null)Playback.self.option(parts[1]);if(parts[1].equals("wifi")||parts[1].equals("offline"))Transfers.policyChanged();if(parts[1].equals("checks")||parts[1].equals("updateWifi"))Updates.schedule();
                 if(Arrays.asList("preload","offline","private","family","eco","savePrefetch","wifi").contains(parts[1]))FirstWave.invalidate();
                 if((parts[1].equals("alerts")||parts[1].equals("saveLikes"))&&on(parts[1]))requestNotifications(true);
+                if("offline".equals(parts[1])&&on("offline"))ReportPanel.cancel();
                 if(parts[1].equals("offline")&&!on("offline")){Artwork.retry();Profile.fetchRecommendations();Likes.refresh(false);Updates.onOpen();}
                 if(Updates.automaticStage&&(!on("autoStage")||!on("checks")||on("offline")))Updates.cancel();
                 if(prefPanel==null||!prefPanel.toggleChanged(parts[1]))changed();
@@ -720,9 +721,12 @@ public final class Main extends Activity {
         if(a.equals("account"))account();
         if(a.equals("clearLog")){
             new RsPrompt(this).setTitle("Очистить журнал?").setMessage("События и ошибки будут удалены с этого устройства.")
-                .setPositiveButton("Очистить",(d,i)->Journal.clear(ok->{
-                    if(!isDestroyed()){toast(ok?"Журнал очищен":"Не все события удалось удалить");changed();}
-                })).setNegativeButton("Отмена",null).show();
+                .setPositiveButton("Очистить",(d,i)->{
+                    ReportPanel.forget();
+                    Journal.clear(ok->{
+                        if(!isDestroyed()){toast(ok?"Журнал очищен":"Не все события удалось удалить");changed();}
+                    });
+                }).setNegativeButton("Отмена",null).show();
         }
         if(a.equals("export")){
             try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -839,6 +843,7 @@ public final class Main extends Activity {
             "Приложение запросит отзыв доступа BLD на этом устройстве. Вход в основную RS сохранится.";
         options=new RsPrompt(this).setTitle("Выйти из аккаунта?").setMessage(get("login")+(on("offline")?"\n"+help:""))
             .setNegativeButton("Остаться",null).setPositiveButton("Выйти",(d,i)->{
+                ReportPanel.forget();
                 Net.invalidate();String sealed=on("offline")?"":get("access");
                 Reactions.clear();catalog.reset();wheel.clear();searchPanel.reset();query="";lookup++;
                 if(Transfers.self!=null)Transfers.self.finish("");

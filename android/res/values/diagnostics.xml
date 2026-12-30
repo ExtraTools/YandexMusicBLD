@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Opt-in per send. Operator supplies only the DNS host when the private
+         HTTPS receiver is live. An empty host disables all report traffic. -->
+    <string name="diagnostics_host" translatable="false"></string>
+</resources>
