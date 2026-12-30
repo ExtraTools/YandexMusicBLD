@@ -15,9 +15,9 @@ final class ReleaseImages {
     private static volatile int epoch;
     final Bitmap wave,logo;
     final Bitmap[] digits;
-    private final int mask;
+    private final long mask;
 
-    private ReleaseImages(Bitmap background,Bitmap mark,Bitmap[] tiles,int bits){
+    private ReleaseImages(Bitmap background,Bitmap mark,Bitmap[] tiles,long bits){
         wave=background;logo=mark;digits=tiles;mask=bits;
     }
     static synchronized void trim(){epoch++;news=art=null;}
@@ -25,38 +25,34 @@ final class ReleaseImages {
         if(epoch!=generation)return;
         if(value.mask==0)news=value;else art=value;
     }
-    static void request(Target view,boolean fullAtlas){
-        request(view,fullAtlas?0x7ff:0);
+    static void requestNews(Target view){request(view,0);}
+    static Bitmap cachedSilk(){
+        ReleaseImages ready=art;
+        return ready==null?null:ready.wave;
     }
-    static void request(Target view,String version){
-        int bits=1<<10; // point
-        for(int i=0;i<version.length();i++){
-            int d=version.charAt(i)-'0';
-            if(d>=0&&d<=9)bits|=1<<d;
-            else if(version.charAt(i)!='.'){
-                // Keep an unrecognised label readable without indexing
-                // outside the atlas or substituting a made-up version.
-                view.images(new ReleaseImages(null,null,null,0));return;
-            }
-        }
-        request(view,bits);
+    private static final Target WARM=ignored->{};
+    static void warm(){
+        String target=Updates.ready()?Updates.verifiedVersion:Updates.next==null?Updates.version:Updates.next.version;
+        long bits=ReleaseDigits.bits(Updates.titleTiles(ReleaseDigits.base(target),true));
+        if(bits!=0)request(WARM,bits);
     }
-    private static void request(Target view,int bits){
+    static void request(Target view,long bits){
         ReleaseImages ready=bits==0?news:art;
         if(ready!=null&&(ready.mask&bits)==bits){view.images(ready);return;}
         int generation=epoch;
+        boolean warming=view==WARM;
         WeakReference<Target> owner=new WeakReference<>(view);
         worker.execute(()->{
-            if(owner.get()==null)return;
+            if(owner.get()==null||(warming&&epoch!=generation))return;
             ReleaseImages previous=bits==0?news:art;
             try{
                 ReleaseImages result=previous!=null&&(previous.mask&bits)==bits?previous:
                     bits==0?newsCover():chrome(previous,bits);
                 remember(result,generation);
-                Net.ui.post(()->{Target target=owner.get();if(target!=null)target.images(result);});
+                if(!warming)Net.ui.post(()->{Target target=owner.get();if(target!=null)target.images(result);});
             }catch(IOException|RuntimeException|OutOfMemoryError unavailable){
                 Journal.event("update_art_fallback",1);
-                if(bits!=0)Net.ui.post(()->{
+                if(!warming&&bits!=0)Net.ui.post(()->{
                     Target target=owner.get();
                     if(target!=null)target.images(new ReleaseImages(null,null,null,0));
                 });
@@ -64,39 +60,41 @@ final class ReleaseImages {
         });
     }
     private static ReleaseImages newsCover()throws IOException{
-        try(InputStream stream=app.getAssets().open("update-wave.png")){
+        return new ReleaseImages(background("update-wave.png"),null,null,0);
+    }
+    private static Bitmap background(String name)throws IOException{
+        // The fixed filaments are pre-rendered. Only the light sweep moves.
+        try(InputStream stream=app.getAssets().open(name)){
             Bitmap cover=BitmapFactory.decodeStream(stream);
             if(cover==null)throw new IOException();
             cover.prepareToDraw();
-            return new ReleaseImages(cover,null,null,0);
+            return cover;
         }
     }
 
-    // tools/release_studio.py renders a 4x4 atlas. Decode only the symbols
-    // displayed by this release. A new version can reuse all shared symbols.
-    private static ReleaseImages chrome(ReleaseImages previous,int bits)throws IOException{
-        Bitmap[] tiles=previous==null?new Bitmap[11]:previous.digits.clone();
-        Bitmap mark=previous==null?null:previous.logo;
-        try(InputStream input=app.getAssets().open("update-chrome.webp")){
-            BitmapRegionDecoder decoder=BitmapRegionDecoder.newInstance(input,false);
-            if(decoder==null)throw new IOException();
-            try{
-                if(mark==null)mark=crop(decoder,12,8,6,514,305);
-                for(int d=0;d<=10;d++){
-                    if((bits&(1<<d))==0||tiles[d]!=null)continue;
-                    tiles[d]=d==10?crop(decoder,d,95,121,165,191):
-                        d==1?crop(decoder,d,56,12,196,300):crop(decoder,d,19,12,241,300);
-                }
-            }finally{decoder.recycle();}
+    // Each mobile glyph has a 384 px high transparent canvas. Decode one
+    // copy of each actual (digit, material) pair, not every palette and
+    // numeral. The cap bounds retained images across unrelated checks.
+    private static ReleaseImages chrome(ReleaseImages previous,long bits)throws IOException{
+        long retained=previous==null?0:previous.mask;
+        if(Long.bitCount(bits|retained)>16)retained&=bits;
+        Bitmap[] tiles=new Bitmap[ReleaseDigits.DOT+1];
+        long mask=bits|retained;
+        for(long rest=mask;rest!=0;rest&=rest-1){
+            int d=Long.numberOfTrailingZeros(rest);
+            Bitmap found=previous==null?null:previous.digits[d];
+            tiles[d]=found!=null?found:load(ReleaseDigits.path(d));
         }
-        return new ReleaseImages(previous==null?ReleaseSilk.render():previous.wave,mark,tiles,
-            bits|(previous==null?0:previous.mask));
+        Bitmap mark=previous==null?load("update/yellow/alpha-star.webp"):previous.logo;
+        return new ReleaseImages(previous==null?background("update-silk.png"):previous.wave,mark,tiles,mask);
     }
-    private static Bitmap crop(BitmapRegionDecoder decoder,int cell,int l,int t,int r,int b)throws IOException{
-        int x=cell%4*260,y=cell/4*312;
-        Bitmap image=decoder.decodeRegion(new Rect(x+l,y+t,x+r,y+b),null);
-        if(image==null)throw new IOException();
-        image.setHasMipMap(true);image.prepareToDraw();
-        return image;
+    private static Bitmap load(String path)throws IOException{
+        try(InputStream input=app.getAssets().open(path)){
+            Bitmap image=BitmapFactory.decodeStream(input);
+            if(image==null||image.getHeight()!=384)throw new IOException();
+            image.setHasMipMap(true);
+            image.prepareToDraw();
+            return image;
+        }
     }
 }

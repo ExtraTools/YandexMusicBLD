@@ -23,6 +23,13 @@ fn transition(s:Map<str,str>) -> str {
     let cost=std.num.min(n(s,"prepareMs"),24000)
     let guard=if yes(s,"tailBatch") { std.num.max(20000,cost+12000) }
               else if yes(s,"local") { if fade>=5000 { 9000u64 } else { 4500u64 } }
+              // On mobile keep the small prefix for longer. Avoid a full
+              // decoder and its read-ahead for most of a short song. Leave
+              // the requested overlap intact even with a slow last open.
+              else if yes(s,"metered") {
+                  if yes(s,"prefixReady") { std.num.min(8000,3000+cost/3) }
+                  else { std.num.max(5000,cost+2500) }
+              }
               else { std.num.max(14000,cost+8000) }
     if !yes(s,"primed") {
         if yes(s,"pending") || remaining<380 { return "" }
@@ -95,6 +102,18 @@ test "smart preload waits for stable audio, uses one prefix and adapts to slow s
     assert dispatch("${b}position\t2000\nsleepEnd\t1")==""
     assert dispatch("${b}position\t2000\ntailBatch\t1")=="alarm\t138000"
     assert dispatch("${b}position\t2000\nbuffering\t1")==""
+}
+test "metered streams keep the prefix until the final decoder window" {
+    let m="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\nduration\t14000\npreload\t1\nmetered\t1\n"
+    assert dispatch("${m}early\t1\n")=="alarm\t1800"
+    assert dispatch("${m}early\t1\nposition\t2000\n")=="prefix"
+    assert dispatch("${m}position\t2000\n")=="alarm\t7000"
+    assert dispatch("${m}position\t9000\nprefixReady\t1\n")=="alarm\t2000"
+    assert dispatch("${m}position\t11000\nprefixReady\t1\n")=="prime"
+    assert dispatch("${m}position\t5000\nprefixReady\t1\nfade\t6\n")=="prime"
+    assert dispatch("${m}position\t5000\nprepareMs\t12000\n")=="prime"
+    assert dispatch("${m}position\t5000\nlocal\t1\nearly\t1\n")=="prime"
+    assert dispatch("${m}position\t11000\neco\t1\n")==""
 }
 test "fade waits for the next prepared song and protects podcasts" {
     let start="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\nfade\t6\nduration\t132000\nposition\t126000\n"

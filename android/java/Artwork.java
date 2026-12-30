@@ -12,6 +12,7 @@ final class Artwork {
     // Two list reads at most. A slow pair of thumbnails must not hold up
     // the current song, its notification, or a full-screen portrait.
     private static final java.util.concurrent.ExecutorService pool=Workers.pool("art",3);
+    private static final java.util.concurrent.ExecutorService cancelDocuments=Workers.pool("art-cancel",1,true);
     private static final android.util.LruCache<String,Bitmap> images=new android.util.LruCache<String,Bitmap>(16*1024*1024){
         protected int sizeOf(String k,Bitmap b){return b.getAllocationByteCount();}
     };
@@ -29,6 +30,16 @@ final class Artwork {
         Track notified;
         boolean detail,deferred;
         volatile boolean abandoned;
+        volatile android.os.CancellationSignal document;
+        void abandon(){
+            if(abandoned)return;
+            abandoned=true;
+            fetch.cancel();
+            android.os.CancellationSignal signal=document;
+            if(signal!=null)cancelDocuments.execute(()->{
+                try{signal.cancel();}catch(RuntimeException ignored){}
+            });
+        }
         final MediaRequest fetch=new MediaRequest();
         // Passed directly to a waiting decode of the same URL. Never hold
         // encoded data on the pending list or in the decoded bitmap cache.
@@ -121,14 +132,32 @@ final class Artwork {
         invalidate();inventory.clear(dir);images.evictAll();
     }
     static void reduce(){inventory.reduce(folder(),number("budget",128)*1000000L);}
-    private static byte[] embedded(Track t)throws Exception{
+    private static byte[] embedded(Job job)throws Exception{
+        Track t=job.track;
         if(localWithoutArt.get(t.id)!=null)return null;
-        MediaMetadataRetriever r=new MediaMetadataRetriever();
+        android.os.CancellationSignal request=new android.os.CancellationSignal();
+        job.document=request;
         try{
-            r.setDataSource(app,Uri.parse(t.source));byte[] data=r.getEmbeddedPicture();
-            if(data==null||data.length==0){localWithoutArt.put(t.id,true);return null;}
-            return data.length>12000000?null:data;
-        }finally{r.release();}
+            if(job.abandoned||job.token!=epoch)return null;
+            try(android.content.res.AssetFileDescriptor fd=app.getContentResolver()
+                    .openAssetFileDescriptor(Uri.parse(t.source),"r",request)){
+                if(fd==null||job.abandoned||job.token!=epoch)return null;
+                MediaMetadataRetriever r=new MediaMetadataRetriever();
+                try{
+                    if(fd.getDeclaredLength()<0)r.setDataSource(fd.getFileDescriptor());
+                    else r.setDataSource(fd.getFileDescriptor(),fd.getStartOffset(),fd.getDeclaredLength());
+                    byte[] data=r.getEmbeddedPicture();
+                    if(data==null||data.length==0){
+                        if(job.token==epoch&&!job.abandoned)localWithoutArt.put(t.id,true);
+                        return null;
+                    }
+                    if(data.length>12000000)return null;
+                    job.received=data.length;
+                    job.encoded=data; // Share one provider read across icon and detail sizes.
+                    return data;
+                }finally{r.release();}
+            }
+        }finally{job.document=null;}
     }
     private static Bitmap disk(Job job,File file)throws IOException{
         if(!file.isFile())return null;
@@ -150,7 +179,7 @@ final class Artwork {
     }
     private static Bitmap readPicture(Job job)throws Exception{
         Track t=job.track;
-        if(t.local())return unpack(embedded(t),job.edge);
+        if(t.local())return unpack(embedded(job),job.edge);
         if(!TrackKey.cover(t.id)||t.cover.isEmpty())return null;
         File folder=folder(),file=new File(folder,job.source);
         boolean checked=job.deferred;
@@ -189,7 +218,7 @@ final class Artwork {
             if(length>4000000)return null;
             return BoundedBody.read(cn.getInputStream(),length,4000000,
                 ()->job.abandoned||job.token!=epoch||on("offline"));
-        }finally{MediaRequest.detach(cn);cn.disconnect();}
+        }finally{MediaRequest.detach(cn);MediaRequest.release(cn);}
     }
     static void card(ImageView v,String address,int size,boolean round){
         card(v,address,size,round,false);
@@ -293,10 +322,13 @@ final class Artwork {
             if(target instanceof CoverView&&((CoverView)target).detailArt())job.detail=true;
         }else{job.notification=listener;job.notified=t;}
         if(jobs.size()>32)jobs.values().removeIf(x->reading.get(x.source)!=x&&!x.live());
-        if(job.priority()>1&&reading.size()>=2){
+        if(reading.size()>=2){
+            boolean priority=job.priority()>1;
             for(Job active:reading.values()){
-                if(active!=job&&!active.live()){
-                    active.abandoned=true;active.fetch.cancel();jobs.remove(active.key,active);
+                // A slow document provider must not occupy both thumbnail
+                // slots once its rows have scrolled completely out of view.
+                if(active!=job&&(priority||active.track.local())&&!active.live()){
+                    active.abandon();jobs.remove(active.key,active);
                 }
             }
         }
@@ -341,7 +373,11 @@ final class Artwork {
             if(job.token!=epoch||job.abandoned)return;
             if(job.encoded!=null){job.deferred=false;bitmap=unpack(job.encoded,job.edge);}
             else bitmap=readPicture(job);
-        }catch(Exception ignored){if(!job.abandoned&&job.token==epoch)Journal.event("cover_error",1);}
+        }catch(Exception failure){
+            if(!job.abandoned&&job.token==epoch)
+                Journal.event("cover_error",1,Journal.span(began).n("local",job.track.local()?1:0)
+                    .n("priority",job.detail?2:1).n("edge",job.edge).error(failure));
+        }
         catch(OutOfMemoryError insufficient){trim(true);Journal.event("cover_error",3);}
         finally{
             Bitmap done=bitmap;

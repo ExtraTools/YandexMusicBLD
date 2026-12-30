@@ -63,7 +63,7 @@ final class RsHome {
             // station's icon or start radio just by opening the Home tab.
             if(fromQueue)station="Моя волна";
             else{
-                reset=!stationId.isEmpty()&&!"user:onyourwave".equals(stationId)
+                reset=!get("waveOptions").isEmpty()||!stationId.isEmpty()&&!"user:onyourwave".equals(stationId)
                     ||!"Моя волна".equals(source[3])&&!source[3].isEmpty();
                 if(started||reset)station=source[3].isEmpty()?"Моя волна":source[3];
             }
@@ -282,10 +282,19 @@ final class RsHome {
                 badge.setBackground(rounded(ACCENT,dp(8)));
             }
         }
-        int margin=started?10:56;
+        int margin=started?8:56;
         TrackName text=trackName=m.layer(surface,new TrackName(m,17,800,WHITE,true),Math.max(1,width-2*margin),F,0,margin,0);
         text.artworkBadge(!started).song(song,song.title);
         if(started){
+            // Fit a short title between the saved and explicit badges.
+            // Avoid shrinking long titles that would still be truncated.
+            float space=dp(width-2*margin)-text.getPaddingLeft()-text.getPaddingRight()-dp(1);
+            float measured=text.getPaint().measureText(song.title);
+            if(measured>space&&space>0){
+                float fit=text.getTextSize()*space/measured;
+                float floor=Math.max(dp(13),text.getTextSize()*.74f);
+                if(fit>=floor)text.setTextSize(TypedValue.COMPLEX_UNIT_PX,fit);
+            }
             m.hit(surface,"player","Открыть плеер. "+song.title);
             if(m.changingSong)RsMotion.reveal(text,dp(7),0);
             new RsStrip(m,surface,text,song);
@@ -365,7 +374,7 @@ final class RsHome {
         if(reset){
             Art close=m.add(row,new Art(m,"clear",0xdfffffff,17),end,48);
             close.setContentDescription("Сбросить и включить Мою волну");
-            close.setOnClickListener(v->m.wave(""));
+            close.setOnClickListener(v->m.resetWave());
         }else m.spacer(row,end);
     }
     private void quality(){

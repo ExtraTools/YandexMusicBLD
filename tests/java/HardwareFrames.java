@@ -49,6 +49,13 @@ final class HardwareFrames {
         }
         return false;
     }
+    private int countSize(){
+        ViewGroup action=host.root.findViewWithTag("entity-favorite");
+        if(action==null)throw new AssertionError("missing favorite action");
+        android.widget.TextView label=(android.widget.TextView)action.getChildAt(action.getChildCount()-1);
+        if(!label.getText().toString().equals(host.browse.artist.likeCount))throw new AssertionError("artist count not bound");
+        return Math.round(label.getTextSize());
+    }
     private void copy(String name,String route)throws Exception{
         until(name,()->host.active&&host.page.equals(route)&&host.root.isHardwareAccelerated()&&host.root.hasWindowFocus()
             &&host.root.isLaidOut()&&!host.root.isLayoutRequested()&&host.root.getTranslationY()==0f&&
@@ -171,10 +178,16 @@ final class HardwareFrames {
             ui(()->host.listing("artist","105","Север"));
             until("artist image",()->host.browse.hasArtist()&&!host.browse.artist.likeCount.isEmpty()&&photo(host.body,Art.dp(220)));
             copy("artist","listing");
+            AtomicInteger countPixels=new AtomicInteger();
+            ui(()->countPixels.set(countSize()));
             fromCard();
             ui(host::onBackPressed);
             until("artist still bound",()->host.browse.hasArtist()&&photo(host.body,Art.dp(220)));
             copy("artist-return","listing");
+            ui(()->{
+                if(countPixels.get()!=countSize())throw new AssertionError("artist count changed size on return");
+            });
+            result.accept("artist-count-stable");
         }finally{Fixtures.artistImage=false;}
     }
 }

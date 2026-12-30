@@ -160,6 +160,26 @@ final class MotionChecks {
         });
         result.accept("song-colours-on-software-canvas");
     }
+    private void firstMini(){
+        for(boolean enabled:new boolean[]{false,true}){
+            ui(()->{
+                put("transitions",enabled?"1":"0");
+                queue.clear();index=0;m.draw();
+            });
+            settled("likes");
+            ui(()->{
+                View before=m.root;
+                queue.add(library.lookup("2"));m.draw();
+                if(!m.showMini())return;
+                if(RsStrip.effects()){
+                    require(before!=m.root&&before.getParent()==stage()&&before.getAlpha()==1f&&
+                        stage().getChildAt(1)==before,"first mini appeared without a transition");
+                }else require(before==m.root&&stage().getChildCount()==1,"disabled mini fade");
+            });
+            settled("likes");
+        }
+        result.accept("first-mini-fade-and-reduced-motion");
+    }
     private void tabs(){
         if(m.sideNav())return;
         ui(()->{
@@ -185,7 +205,15 @@ final class MotionChecks {
         result.accept("phone-bar-preserved");
         ui(this::dock);
         for(String route:new String[]{"home","collection","likes"}){
-            ui(()->m.switchTab(route));
+            ui(()->{
+                ViewGroup before=m.root;
+                int tabTop=before.getChildAt(before.getChildCount()-1).getTop();
+                m.switchTab(route);
+                if("home".equals(route)&&RsStrip.effects()){
+                    Rect clip=before.getClipBounds();
+                    require(clip!=null&&clip.bottom==tabTop,"outgoing mini clipped before the fade");
+                }
+            });
             settled(route);
             if(route.equals("collection")){ui(this::collectionTile);collectionRows();}
         }
@@ -448,6 +476,43 @@ final class MotionChecks {
         require(Smoke.described(row,"Одна песня, скачано")==null,"kept old download mark");
         require(Smoke.described(row,"Ещё · Одна песня")==menu,"menu changed");
     }
+    private void interruptedPull(){
+        ui(()->{
+            if(!RsStrip.effects())return;
+            m.scroll.scrollTo(0,0);
+            View signal=Smoke.described(m.header,"Качество звука · ");
+            require(signal!=null&&signal.performClick()&&m.capsule!=null,"missing player signal overlay");
+            int[] at=new int[2];m.header.getLocationInWindow(at);
+            float x=at[0]+m.header.getWidth()/2f,y=at[1]+m.header.getHeight()/2f;
+            long t=SystemClock.uptimeMillis();
+            MotionEvent press=MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,x,y,0);
+            MotionEvent move=MotionEvent.obtain(t,t+50,MotionEvent.ACTION_MOVE,x,y+dp(160),0);
+            MotionEvent up=MotionEvent.obtain(t,t+80,MotionEvent.ACTION_UP,x,y+dp(160),0);
+            try{
+                m.dispatchTouchEvent(press);m.dispatchTouchEvent(move);
+                require(m.transitions.pullOffset()>0,"player did not follow drag");
+                m.dispatchTouchEvent(up);
+                require("player".equals(m.page),"one gesture closed both overlay and player");
+            }finally{press.recycle();move.recycle();up.recycle();}
+        });
+        settled("player");
+        result.accept("consumed-back-released-player");
+    }
+    private void returnToPlayer(){
+        ui(()->m.go("soundPrefs"));settled("soundPrefs");
+        ui(()->{
+            View before=m.root;
+            m.onBackPressed();
+            if(!RsStrip.effects())return;
+            require(before.getParent()==stage()&&before.getClipBounds()==null&&before.getAlpha()==1f&&
+                m.root.getTranslationY()==0,"bottom of player exposed before return");
+            m.transitions.pull(m.root,dp(56));
+            require(m.transitions.pullOffset()>0&&m.root.getTranslationY()==0,"ignored drag during return");
+            m.transitions.rebound(m.root);
+        });
+        settled("player");
+        result.accept("player-return-full-height-and-drag");
+    }
     private void navigation(){
         ui(()->{
             put("theme","dark");put("amoled","0");put("eco","0");put("transitions","1");
@@ -457,6 +522,7 @@ final class MotionChecks {
         });
         settled("likes");
         ui(this::rebindRow);result.accept("recycled-song-title-download-explicit-menu-gutters");
+        firstMini();
         tabs();
         ui(()->{
             boolean effects=RsStrip.effects();
@@ -536,6 +602,7 @@ final class MotionChecks {
         });
         settled("player");
         result.accept("player-palette-stable");
+        interruptedPull();
         ui(()->{
             if(RsStrip.effects()){
                 m.transitions.pull(m.root,dp(56));
@@ -555,6 +622,7 @@ final class MotionChecks {
             }
         });
         settled("player");
+        returnToPlayer();
         ui(()->{m.onBackPressed();m.go("soundPrefs");m.go("opt");m.onBackPressed();});
         settled("soundPrefs");
         result.accept("player-interrupt-pull-rebound");

@@ -472,10 +472,10 @@ final class RsEntity {
             holder.setTag("entity-"+(play?"listen":action));
             if(action.equals("favorite")){
                 favoriteLabel=word;heart=glyph;
-                if(label.isEmpty()){
-                    word.setMaxLines(1);
-                    word.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
-                }
+                // A fetched count can replace the caption after the first
+                // frame. Keep identical metrics on return with a cached count.
+                word.setMaxLines(1);
+                word.setAutoSizeTextTypeUniformWithConfiguration(11,cell<94?12:15,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
             }
             if(across||h.lineBox(14)>14){
                 word.setMaxLines(1);

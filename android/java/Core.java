@@ -343,11 +343,12 @@ final class Core {
         if("start".equals(action)){
             FirstWave.selected(current());
         }
-        // A skip at the end of a dormant queue can be a no-op. It is
-        // initiated by a visible activity and must not promise a new FGS.
-        boolean skip="next".equals(action)||"prev".equals(action)||"dislike".equals(action);
+        // Skips and stops can be no-ops. Only a cold play request promises
+        // Android a foreground service, even if its selection later changes.
+        boolean launch=Playback.self==null&&("start".equals(action)||"toggle".equals(action));
         try{
-            if(Playback.self!=null||skip)app.startService(i);else app.startForegroundService(i);
+            if(launch)app.startForegroundService(i.putExtra(Playback.FOREGROUND_START,true));
+            else app.startService(i);
         }catch(IllegalStateException|SecurityException denied){
             Journal.error("service_start_failed",denied);
             Playback.error="Android ограничил запуск плеера. Нажми «Играть» в приложении";

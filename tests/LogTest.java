@@ -35,6 +35,28 @@ public final class LogTest {
         test(rejected,"oversize");
         test(log.clear(),"clear");
     }
+    private static String movement(int id){
+        long stamp=1700000000000L+id;
+        return stamp+" play_move_ms next "+id+" flow="+id+" msk="+LogEvent.time(stamp);
+    }
+    static void fullReport(File dir)throws Exception{
+        // Twelve parts of 25 equal-length events. Only the last ten survive.
+        LogStore log=new LogStore(dir,25L*(movement(100).length()+1));
+        for(int i=100;i<400;i++)log.append(movement(i)+"\n");
+        ByteArrayOutputStream data=new ByteArrayOutputStream();
+        try(LogStore.Snapshot view=log.snapshot()){
+            log.append(movement(400)+"\n"); // Rotate again after the save request.
+            LogExport out=new LogExport(data,view.pinned);
+            view.export(out);out.finish();
+        }
+        String report=data.toString("UTF-8");
+        String[] events=report.lines().filter(line->!line.startsWith("#")).toArray(String[]::new);
+        test(events.length==250,"TXT includes all retained events across parts");
+        for(int i=0;i<events.length;i++)test(events[i].equals(movement(150+i)),"TXT event at index "+i);
+        test(report.contains("Смена трека · 200 изм. · медиана 299 мс · p95 389 мс · макс. 399 мс"),
+            "only the timing summary is limited to the last 200 samples");
+        test(log.clear(),"report cleanup");
+    }
     static void large(File dir)throws Exception{
         // Sparse files exercise the real 100 MB rotation boundary cheaply.
         LogStore log=new LogStore(dir);
@@ -62,7 +84,119 @@ public final class LogTest {
         test(TraceLine.ROW.matcher(event).matches(),"parse record");
         test(TraceLine.ROW.matcher("api_error tracks 429").matches(),"old record");
         test(!TraceLine.ROW.matcher(event+"\nsecret").matches(),"reject injection");
+        test(!TraceLine.ROW.matcher("api_error tracks 429 query=PRIVATE_TOKEN").matches(),"reject arbitrary text field");
+        test(!LogEvent.failure("1700000000000 crash 4 token=PRIVATE_TOKEN\n"),"reject untrusted marker");
         test(!TraceLine.TAG.matcher("a.b").matches()&&!TraceLine.OP.matcher(secret).matches(),"reject metadata");
+    }
+    static void nestedFailure(){
+        ClassCastException cause=new ClassCastException("PRIVATE_TOKEN");
+        cause.setStackTrace(new StackTraceElement[]{
+            new StackTraceElement("android.widget.ListView","removeUnusedFixedViews",null,317),
+            new StackTraceElement("android.widget.ListView","layoutChildren",null,318),
+            new StackTraceElement("android.widget.ListView","onLayout",null,319),
+            new StackTraceElement("app.local.yandexmusicbld.RsMotion$Page","onLayout",null,99)});
+        RuntimeException wrapper=new RuntimeException(cause),outer=new RuntimeException(wrapper);
+        StackTraceElement[] frames={
+            new StackTraceElement("android.app.ActivityThread","performLaunchActivity",null,9),
+            new StackTraceElement("android.app.ActivityThread","handleLaunchActivity",null,10),
+            new StackTraceElement("android.app.ActivityThread","handleMessage",null,11),
+            new StackTraceElement("app.local.yandexmusicbld.Main","onCreate",null,12)};
+        wrapper.setStackTrace(frames);outer.setStackTrace(frames);
+        String row="1700000000000 crash 0 api=37"+new TraceLine().error(outer).fields()+"\n";
+        String card=LogEvent.describe(row);
+        test(card.contains("ClassCastException")&&card.contains("API 37")&&card.contains("RsMotion$Page.onLayout:99")
+            &&card.contains("ListView.removeUnusedFixedViews:317")&&!card.contains("ActivityThread")&&!row.contains("PRIVATE_TOKEN"),
+            "root Android failure, not ActivityThread wrapper");
+    }
+    static void legacy(File dir)throws Exception{
+        LogStore log=new LogStore(dir);
+        String crash="1700000000000 crash 4 api=37 reason=null at=Deck.open:12 utc=2023-11-14T22:13:20Z\n";
+        String exit="1700000180000 process_exit_error 4 at_ms=1700000003200 utc=2023-11-14T22:16:20Z\n";
+        // The crash crosses a 64 KiB scan boundary beyond the old preview
+        // suffix, in another part, before a generic exit recorded on restart.
+        String block="1700000005000 event 1\n";
+        int size=9*65536-1;
+        String later=block.repeat(size/block.length())+"x".repeat(size%block.length());
+        Files.writeString(log.part(7).toPath(),"\n"+crash+later);
+        log.append(exit);
+        test(log.recoverFailure().equals(crash)&&log.pinned().equals(crash),"prefer detailed pre-restart crash");
+        test(LogEvent.describe(crash).contains("NullPointerException"),"legacy reason");
+        test(LogEvent.describe(exit).contains("01:13:23.200 МСК")&&
+            LogEvent.normalized(exit.trim()).startsWith("1700000003200 process_exit_error 4 at_ms=1700000003200 msk=2023-11-15T01:13:23.200+03:00"),
+            "actual Android exit time");
+        test(log.clear(),"migration cleanup");
+        String nativeExit="1700000180000 process_exit_error 5 status=11 at_ms=1700000003200\n";
+        log.append(crash);log.append(nativeExit);
+        test(log.recoverFailure().equals(nativeExit)&&LogEvent.describe(nativeExit).contains("Сигнал 11"),"distinct native crash retained");
+        test(log.clear(),"native cleanup");
+    }
+    static void metrics()throws IOException{
+        ByteArrayOutputStream result=new ByteArrayOutputStream();
+        LogExport out=new LogExport(result,"");
+        test("landing".equals(LogEvent.screenKey("landing/PRIVATE/4"))&&"tag".equals(LogEvent.screenKey("tag/PRIVATE"))&&
+            "other".equals(LogEvent.screenKey("listing/PRIVATE"))&&"listing".equals(LogEvent.screenKey("listing")),"fixed route names only");
+        for(String event:new String[]{"play_move_ms restart 42","pause_ms 6 flow=3 dispatch_ms=2 command_ms=1","api_response tracks 4000 ms=152",
+            "api_response search 2999","document_open_ms 21 flow=4","play_move_ms next 52","play_move_ms retry 9601","play_move_ms gain 78",
+            "play_source select 91","play_start_ms select 123","play_failed 1 flow=4",
+            "art_ready_ms 700 priority=1","art_ready_ms 15 priority=2","buffer_end 1000",
+            "api_response search 50 query=PRIVATE_TOKEN"}){
+            out.write(("1700000000000 "+event+"\n").getBytes(StandardCharsets.US_ASCII));
+        }
+        out.finish();
+        String report=result.toString("UTF-8");
+        test(report.contains("Смена трека · 1 изм. · медиана 52 мс")&&
+            report.contains("Восстановление воспроизведения · 1 изм. · медиана 9601 мс")&&
+            report.contains("Возобновление · 1 изм. · медиана 78 мс"),"do not mix decoder retries into track changes");
+        test(report.contains("Пауза · 1 изм. · медиана 6 мс")&&report.contains("Ответ API · 1 изм. · медиана 152 мс")&&
+            report.contains("С начала трека · 1 изм. · медиана 42 мс")&&report.contains("Открытие файла · 1 изм. · медиана 21 мс"),"pause, rewind, document and API latency");
+        test(report.contains("До назначения декодера · 1 изм. · медиана 91 мс")&&
+            report.contains("До команды плееру · 1 изм. · медиана 123 мс")&&
+            report.contains("Ошибок воспроизведения за весь журнал · 1"),"playback stages");
+        test(report.contains("приоритетной обложки · 1 изм. · медиана 15 мс")&&report.contains("art_ready_ms 700")&&
+            !report.contains("Буферизация ·")&&!report.contains("PRIVATE_TOKEN"),"sampled art, absent duration and redaction");
+    }
+    static void snapshot(File dir)throws Exception{
+        LogStore log=new LogStore(dir);
+        String failure="1700000000000 crash 0 type=SecurityException\n",before="1700000000001 before 1\n";
+        log.pin(failure);log.append(before);
+        try(LogStore.Snapshot view=log.snapshot()){
+            // Simulate clearing the journal while the document provider
+            // is still opening. Neither the marker nor the rows may change.
+            log.append("1700000000002 appended 1\n");
+            test(log.clear(),"clear during provider open");
+            log.pin("1700000000003 crash 4 type=NullPointerException\n");
+            log.append("1700000000004 after 1\n");
+            ByteArrayOutputStream result=new ByteArrayOutputStream();
+            LogExport out=new LogExport(result,view.pinned);
+            view.export(out);out.finish();
+            String report=result.toString("UTF-8");
+            test(report.contains("SecurityException")&&report.contains(" before 1")&&
+                !report.contains("NullPointerException")&&!report.contains(" after 1")&&!report.contains(" appended 1"),
+                "pin and data captured at request time");
+        }
+        CountDownLatch blocked=new CountDownLatch(1),resume=new CountDownLatch(1);
+        ExecutorService pool=Executors.newFixedThreadPool(2);
+        try{
+            Future<?> send=pool.submit(()->{
+                log.export(new OutputStream(){
+                    @Override public void write(int one)throws IOException{
+                        blocked.countDown();
+                        try{if(!resume.await(8,TimeUnit.SECONDS))throw new IOException("timeout");}
+                        catch(InterruptedException e){throw new IOException(e);}
+                    }
+                });
+                return null;
+            });
+            test(blocked.await(5,TimeUnit.SECONDS),"waiting for provider");
+            Future<?> crash=pool.submit(()->{log.pin(failure);log.append(failure);return null;});
+            crash.get(3,TimeUnit.SECONDS);resume.countDown();send.get(5,TimeUnit.SECONDS);
+        }finally{resume.countDown();pool.shutdownNow();}
+        OutputStream unavailable=new OutputStream(){public void write(int one)throws IOException{throw new IOException();}};
+        for(int i=0;i<80;i++){
+            try{log.export(unavailable);throw new AssertionError("provider error ignored");}
+            catch(IOException expected){}
+        }
+        test(log.clear(),"snapshot cleanup");
     }
     static void failure(File dir)throws Exception{
         String token="PRIVATE_TOKEN",old="1700000000000 crash 7 screen=likes build=8 version=0.1.1cbt6";
@@ -134,8 +268,9 @@ public final class LogTest {
     public static void main(String[] args)throws Exception{
         File dir=Files.createTempDirectory("bld-logs").toFile();
         try{
-            privacy();rotation(dir);large(dir);concurrent(dir);failure(dir);
-            System.out.println("PASS: redaction, 2,000 rotations test writes, 100 MB cap, recovery, 400 concurrent writes, MSK and timing summaries, crash persistence, export, clear");
+            privacy();rotation(dir);fullReport(dir);large(dir);concurrent(dir);failure(dir);
+            nestedFailure();legacy(dir);metrics();snapshot(dir);
+            System.out.println("PASS: redaction, 2,000 rotation writes, 100 MB cap, recovery, 400 concurrent writes, MSK, timing summaries, nested and legacy crashes, isolated export, clear");
         }finally{
             new LogStore(dir).clear();
             if(!dir.delete())throw new IOException();

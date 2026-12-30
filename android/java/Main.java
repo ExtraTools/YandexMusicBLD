@@ -128,6 +128,7 @@ public final class Main extends Activity {
         Art.theme();FrameLayout stage=transitions.attach(this);
         stage.addOnLayoutChangeListener((view,l,t,r,bottom,pl,pt,pr,pb)->{
             if(active&&(viewport(true)!=layoutHeight||viewport(false)!=layoutWidth)){
+                transitions.resize();
                 h.removeCallbacks(resizePlayer);h.post(resizePlayer);
             }
         });
@@ -139,11 +140,12 @@ public final class Main extends Activity {
         });
         if(!Startup.ready){
             // Keep the system splash visually continuous while a large library loads.
-            ImageView logo=add(root,new ImageView(this),F,F);
-            logo.setScaleType(ImageView.ScaleType.FIT_CENTER);logo.setImageResource(R.drawable.alpha);
-            int side=Math.max(0,Math.min(getResources().getDisplayMetrics().widthPixels/2-dp(53),
-                getResources().getDisplayMetrics().heightPixels/2-dp(53)));
-            logo.setPadding(side,side,side,side);
+            FrameLayout launch=add(root,new FrameLayout(this),F,F);
+            launch.setBackgroundColor(Color.BLACK);
+            int size=Build.VERSION.SDK_INT>=31?288:212;
+            ImageView logo=layer(launch,new ImageView(this),size,size,Gravity.CENTER,0,0);
+            logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            logo.setImageResource(R.drawable.launcher_mark);
         }
     }
     void requestNotifications(boolean explicit){
@@ -394,6 +396,17 @@ public final class Main extends Activity {
     <T extends View> T hit(T view,String action,String hint){
         view.setContentDescription(hint);
         view.setOnClickListener(v->act(action));
+        if("profile".equals(action)||"updates".equals(action)){
+            // Start decoding on press, without warming either destination
+            // on every cold start or waiting for the end of the gesture.
+            view.setOnTouchListener((target,event)->{
+                if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
+                    if("profile".equals(action))PulseChrome.request(null);
+                    else ReleaseImages.warm();
+                }
+                return false;
+            });
+        }
         view.setForeground(new RippleDrawable(ColorStateList.valueOf(light?0x19000000:0x33ffffff),null,rounded(-1,dp(22))));
         return view;
     }
@@ -625,7 +638,7 @@ public final class Main extends Activity {
                 if(prefPanel==null||!prefPanel.toggleChanged(parts[1]))changed();
                 break;
             case "set":put(parts[1],parts[2]);
-                if("quality".equals(parts[1]))FirstWave.invalidate();
+                if("quality".equals(parts[1]))FirstWave.qualityChanged();
                 if(Playback.self!=null)Playback.self.option(parts[1]);
                 if("quality".equals(parts[1])&&(fan!=null||signalPanel!=null||page.equals("quality"))){
                     if(signalPanel!=null)signalPanel.refresh();
@@ -822,6 +835,12 @@ public final class Main extends Activity {
         if(!Net.signed()){login();return;}
         if(on("offline")){toast("Включён офлайн-режим");return;}
         Likes.refresh(true);
+    }
+    void resetWave(){
+        // An explicitly empty value also suppresses the remote last-used
+        // language/mood. Removing the preference would restore those filters.
+        if(Net.signed()&&!on("offline"))put("waveOptions","");
+        wave("");
     }
     void wave(String seed){wave(seed,"");}
     void wave(String seed,String name){
@@ -1078,8 +1097,11 @@ public final class Main extends Activity {
         Journal.screen(page);
         measureBars();
         boolean routeChange=!previous.equals(page)||previousDepth!=stack.size();
-        if(routeChange&&list instanceof Gestures.Songs)((Gestures.Songs)list).freezeRows();
-        transitions.prepare(this,previous,page,returning,routeChange);
+        boolean firstMini=!routeChange&&shownTrack==null&&showMini()&&!typing&&
+            (search==null||!search.hasFocus())&&!rsSaved.focused()&&
+            layoutWidth==viewport(false)&&layoutHeight==viewport(true)&&RsStrip.effects();
+        if((routeChange||firstMini)&&list instanceof Gestures.Songs)((Gestures.Songs)list).freezeRows();
+        transitions.prepare(this,previous,page,returning,routeChange,firstMini);
         rsLibrary.begin();rsSaved.detach();
         connection.watch(page.equals("likes"));
         changingSong=!routeChange&&shownTrack!=null&&current()!=null&&!shownTrack.id.equals(current().id);
@@ -1179,10 +1201,10 @@ public final class Main extends Activity {
         transitions.arrive(slot!=null?slot:area);
         if(routeChange){
             screenTiming.screen(root,viewBegan,returning);
-            Journal.operation("screen",page,this.stack.size(),Journal.span(viewBegan)
+            Journal.operation("screen",Journal.currentScreen(),this.stack.size(),Journal.span(viewBegan)
                 .n("back",returning?1:0).n("width",layoutWidth).n("height",layoutHeight).n("rows",visible.size()));
         }else if(Journal.elapsed(viewBegan)>=70){
-            Journal.operation("slow_draw",page,Journal.elapsed(viewBegan),new TraceLine().n("rows",visible.size()));
+            Journal.operation("slow_draw",Journal.currentScreen(),Journal.elapsed(viewBegan),new TraceLine().n("rows",visible.size()));
         }
         if(page.equals("search")&&search!=null&&!returning&&!previous.equals(page)){
             EditText field=search;
@@ -1458,7 +1480,11 @@ public final class Main extends Activity {
                 boolean change=player&&!captured&&(result.equals("prev")||result.equals("next"));
                 if(back||change){
                     if(!captured)cancelPlayerTouch(event);
-                    act(result);return true;
+                    act(result);
+                    // Back may only dismiss an overlay or cancel a pending
+                    // album request. Release the drag if the player stayed.
+                    if(back&&captured&&page.equals("player"))transitions.rebound(root);
+                    return true;
                 }
                 if(captured)return true;
             }else{

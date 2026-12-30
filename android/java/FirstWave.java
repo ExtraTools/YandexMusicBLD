@@ -14,7 +14,7 @@ final class FirstWave {
     private static long quietUntil;
     private final long revision=playRevision,created=SystemClock.elapsedRealtime();
     private final int epoch=Net.epoch;
-    private final String seed,key,quality=get("quality");
+    private final String seed,key;
     private WeakReference<Main> requester;
     private boolean restarted,showLoading;
     private long playAt;
@@ -41,7 +41,13 @@ final class FirstWave {
     private Link file;
     private FirstWave(String seed,String key){this.seed=seed;this.key=key;}
     private static String keyOf(String seed){
-        return String.join("\n",Net.uid(),seed,get("family"),get("lessAi"),prefs.contains("waveOptions")?get("waveOptions"):"-",get("quality"));
+        return String.join("\n",Net.uid(),seed,get("family"),get("lessAi"),prefs.contains("waveOptions")?get("waveOptions"):"-");
+    }
+    static void qualityChanged(){
+        // A station request has no audio format. Keep an explicit Play
+        // until its batch arrives and choose the format when resolving audio.
+        if(slot!=null&&slot.requester!=null&&slot.result==null)return;
+        invalidate();
     }
     static void invalidate(){
         if(slot!=null){
@@ -154,7 +160,7 @@ final class FirstWave {
         Track first=batch.tracks.get(0);
         if(seed.isEmpty()&&current()==null)update();
         if(Offline.playable(first))return;
-        file=new Link(first,quality,true);
+        file=new Link(first,get("quality"),true);
     }
     // A tap on the preview opens the cover in the paused player. Keep the
     // prefetched stream available to Play without starting a service here.
@@ -175,7 +181,7 @@ final class FirstWave {
         // An explicit Play can resolve the selected URL while Android
         // creates the foreground service. Never open audio during a preview.
         Track first=result.tracks.get(0);
-        if(file==null&&!Offline.playable(first))file=new Link(first,quality,false);
+        if(file==null&&!Offline.playable(first))file=new Link(first,get("quality"),false);
         reservation=file;
         prefs.edit().putString("session",result.session).putString("station",seed).apply();
         long issued=playAt>0?playAt:Journal.now();

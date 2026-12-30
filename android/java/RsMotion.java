@@ -150,12 +150,12 @@ final class RsMotion {
         animation.removeAllListeners();animation.removeAllUpdateListeners();
         animation.cancel();animation=null;
     }
-    private void settle(){
+    private void settle(boolean keepPull){
         if(area!=null){
             area.setTranslationX(0);
-            if(localPull)area.setTranslationY(0);
+            if(localPull&&!keepPull)area.setTranslationY(0);
         }
-        localPull=false;page.setTranslationY(0);
+        localPull=keepPull;page.setTranslationY(0);
         if("rise".equals(direction)&&old!=null){
             underlay=old;old=null;
         }
@@ -165,17 +165,27 @@ final class RsMotion {
         direction=from="";amount=0;ready=false;
     }
     void stop(){
-        cancel();settle();releaseUnderlay();grab=-1;
+        cancel();settle(false);releaseUnderlay();grab=-1;
     }
     private boolean sliding(){
         return direction.equals("forward")||direction.equals("back");
     }
-    private void clipContent(){
-        if(area==null||area.getHeight()<=0)return;
-        // The dock and the side rail are stationary. Include the top inset
-        // so scrolling artwork can extend underneath the status bar.
-        Rect r=new Rect(0,0,area.getWidth(),area.getHeight());
-        page.offsetDescendantRectToMyCoords(area,r);
+    private void clipContent(Main m){
+        if(area==null||area.getHeight()<=0||!(area.getParent() instanceof ViewGroup))return;
+        // Only shared controls stay stationary. Clipping away a disappearing
+        // dock exposes the bottom of the full player before the first frame.
+        ViewGroup column=(ViewGroup)area.getParent();
+        boolean rail=column!=page;
+        int last=column.getChildCount()-1;
+        View bar=column.getChildAt(last);
+        boolean tabs=bar instanceof Navigation.PhoneBar;
+        if(rail!=m.sideNav()||tabs!=(m.bottomTabs()>0))return;
+        View mini=column.getChildAt(tabs?last-1:last);
+        boolean commonMini=mini instanceof RsMini.Dock&&m.showMini();
+        if(!rail&&!tabs&&!commonMini)return;
+        int bottom=commonMini?mini.getTop():tabs?bar.getTop():column.getHeight();
+        Rect r=new Rect(0,0,column.getWidth(),bottom);
+        if(rail)page.offsetDescendantRectToMyCoords(column,r);
         r.top=0;page.setClipBounds(r);
     }
     /** Replace a palette without recreating the Activity or briefly showing
@@ -184,13 +194,27 @@ final class RsMotion {
     void palette(Main m){
         stop();
         stage.setBackgroundColor(INK);
-        if(!RsStrip.effects()||!page.painted||!page.isLaidOut()||page.getHeight()==0)return;
-        direction="palette";duration=230;
+        fade(m,"palette",230);
+    }
+    private void fade(Main m,String kind,int ms){
+        if(animation!=null||ready||!RsStrip.effects()||!page.painted||!page.isLaidOut()||page.getHeight()==0)return;
+        direction=kind;from=m.page;duration=ms;
         replace(m,false);
     }
-    void prepare(Main m,String source,String target,boolean back,boolean change){
+    void resize(){
+        if(!"mini".equals(direction))return;
+        // The keyboard can finish closing after the first track arrives.
+        // Hide the stale bar before drawing, detach only after layout.
+        old.setAlpha(0f);
+        ValueAnimator pending=animation;
+        stage.post(()->{if(pending!=null&&pending==animation)stop();});
+    }
+    void prepare(Main m,String source,String target,boolean back,boolean change,boolean firstMini){
         if(!change){
             if(!RsStrip.effects())stop();
+            // The list keeps its original scroll anchor. Measure the shorter
+            // viewport once and reveal it together with the new controls.
+            else if(firstMini)fade(m,"mini",180);
             return;
         }
         // Several taps can be delivered before the next traversal. An
@@ -221,7 +245,7 @@ final class RsMotion {
         boolean rise="rise".equals(direction);
         if(sliding()){
             if(remaining<.035f){direction=from="";return;}
-            clipContent();
+            clipContent(m);
             int step=dp(Integer.parseInt(result[2]))*("back".equals(direction)?-1:1);
             start=reverse?reverseStart:step;
             offset=-step*.42f;opacity=remaining;
@@ -258,7 +282,7 @@ final class RsMotion {
         animate(direction.equals("return")?RETURN:MOVE);
     }
     private void frame(float t){
-        if("palette".equals(direction)){
+        if("palette".equals(direction)||"mini".equals(direction)){
             old.setAlpha(1f-t);
         }else if(sliding()){
             amount=start*(1f-t);
@@ -277,7 +301,13 @@ final class RsMotion {
         animation.addUpdateListener(v->frame(v.getAnimatedFraction()));
         animation.addListener(new AnimatorListenerAdapter(){
             @Override public void onAnimationEnd(Animator a){
-                if(a==animation){animation=null;settle();}
+                if(a!=animation)return;
+                animation=null;
+                // A pull can begin while the queue is still fading out.
+                // Finish its horizontal motion without dropping the finger.
+                boolean keepPull=sliding()&&localPull;
+                settle(keepPull);
+                if(keepPull&&grab<0)rebound(page);
             }
         });
         animation.start();
@@ -285,10 +315,13 @@ final class RsMotion {
     void pull(View root,float down){
         if(!RsStrip.effects()||root!=page)return;
         if(grab<0){
-            if("rise".equals(direction)){cancel();underlay=old;old=null;}
-            else if("rebound".equals(direction))cancel();
-            else if(animation!=null)return;
-            direction="";localPull=underlay==null;grab=pullOffset();
+            if(!sliding()){
+                if("rise".equals(direction)){cancel();underlay=old;old=null;}
+                else if("rebound".equals(direction))cancel();
+                else if(animation!=null)return;
+                direction="";
+            }
+            localPull=underlay==null;grab=pullOffset();
         }
         float y=Math.max(0,Math.min(root.getHeight(),grab+down));
         // A notification or a restored activity can open the player without
@@ -305,7 +338,7 @@ final class RsMotion {
     void rebound(View root){
         grab=-1;
         if(root!=page||animation!=null)return;
-        if(pullOffset()<=0||!RsStrip.effects()){settle();return;}
+        if(pullOffset()<=0||!RsStrip.effects()){settle(false);return;}
         start=pullOffset();offset=0;direction="rebound";
         duration=170+Math.min(110,Math.round(start*140/Math.max(1,root.getHeight())));
         animate(MOVE);

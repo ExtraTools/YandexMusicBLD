@@ -14,7 +14,20 @@ public final class PulseFieldTest {
             check(p[i]*p[j+1]-p[j]*p[i+1]>.005f,"neighbouring rays crossed");
         }
     }
+    private static void resetMotion(){
+        PulseMotion reused=new PulseMotion(),fresh=new PulseMotion();
+        for(int i=0;i<30;i++)reused.apply(0xffffffff,.033f);
+        check(reused.bass>0&&reused.flash>0,"missing prior signal");
+        reused.resetMotion();
+        reused.apply(0,0);
+        check(reused.bass==0&&reused.mid==0&&reused.air==0&&reused.flash==0,
+            "stale signal in first visible frame");
+        reused.apply(0x40303080,.033f);fresh.apply(0x40303080,.033f);
+        check(reused.bass==fresh.bass&&reused.mid==fresh.mid&&reused.air==fresh.air&&reused.flash==fresh.flash,
+            "previous track masked the next attack");
+    }
     public static void main(String[] args){
+        resetMotion();
         PulseField idle=new PulseField(),live=new PulseField();
         check(PulseField.COUNT==11,"composition");
         for(int f=0;f<1800;f++){

@@ -84,7 +84,11 @@ final class PulseSpectrum {
         values.set(bucket&(SLOTS-1),word);
     }
     private static int byteValue(float value){return Math.round(255*Math.max(0,Math.min(1,value)));}
-    int at(int millis){
+    // A published bin of digital silence still has a nonzero timestamp.
+    // Seeking back into it needs no new decoder, even after EOF.
+    boolean contains(int millis){return sample(millis)!=0;}
+    int at(int millis){return (int)sample(millis);}
+    private long sample(int millis){
         if(millis<0)return 0;
         int target=millis/BIN;
         // A slightly delayed CPU decoder can catch up. Stale data after a
@@ -92,7 +96,7 @@ final class PulseSpectrum {
         for(int age=0;age<10&&target>=age;age++){
             int index=target-age;
             long pair=values.get(index&(SLOTS-1));
-            if((pair>>>32)==index+1)return (int)pair;
+            if((pair>>>32)==index+1)return pair;
         }
         return 0;
     }

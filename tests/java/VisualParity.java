@@ -13,9 +13,13 @@ import static app.local.yandexmusicbld.Art.*;
  * a network-capable APK. Draws Android views, including all their normal
  * measurement and ellipsis rules, at a requested logical viewport. */
 final class VisualParity implements ReleaseImages.Target {
-    private ReleaseImages release;
-    @Override public void images(ReleaseImages value){release=value;}
-    boolean hasReleaseArt(){return release!=null&&release.wave!=null&&release.logo!=null&&release.digits!=null;}
+    private boolean coverLoaded,digitsLoaded;
+    @Override public void images(ReleaseImages value){
+        if(value.wave==null)return;
+        if(value.digits==null)coverLoaded=true;
+        else if(value.logo!=null)digitsLoaded=true;
+    }
+    boolean hasReleaseArt(){return coverLoaded&&digitsLoaded;}
     private static final String[] titles={"На другом берегу","Линии света","Между нами и холодными звёздами","Кино и танцы","Мимо облаков","Сквозь шум","Высота","Море внутри"};
     private static final String[] artists={"ATLAS","LUMI","Окна, Кипарис","Макс","Время","MOOD","SORA","Лето"};
     private static final int[][] colors={
@@ -235,6 +239,7 @@ final class VisualParity implements ReleaseImages.Target {
             try{put("fade","6");return render(label,w,h);}finally{put("fade",before);}
         }
         if(!label.startsWith("upgrade"))return render(label,w,h);
+        String oldName=Updates.version;
         List<Updates.Release> keep=new ArrayList<>(Updates.entries);
         Updates.Release prior=Updates.next;
         int previous=Updates.selected;
@@ -242,13 +247,22 @@ final class VisualParity implements ReleaseImages.Target {
         int oldProgress=Updates.percent;
         String oldPolicy=get("fullUpdate");
         try{
-            Updates.Release release=new Updates.Release("0.4.0",Updates.build()+1,"Улучшена работа очереди. • Исправлено отображение обложек при переходе из поиска.");
+            String number="0.4.0";
+            switch(label){
+                case "upgrade-one":Updates.version="2.0.1";number="2.0.2";break;
+                case "upgrade-two":Updates.version="2.0.0";number="2.1.1";break;
+                case "upgrade-major":Updates.version="1.0.0";number="2.0.0";break;
+                case "upgrade-ten":Updates.version="2.0.9";number="2.0.10";break;
+            }
+            Updates.Release release=new Updates.Release(number,Updates.build()+1,"Улучшена работа очереди. • Исправлено отображение обложек при переходе из поиска.");
             release.available=true;release.bytes=2420000;release.delta=890000;
             release.patchDigest=String.format(Locale.ROOT,"%064d",0);
             Updates.entries.add(0,release);Updates.next=release;Updates.checked=true;put("fullUpdate","0");
             boolean download=label.endsWith("-progress");
             Updates.staging=download;Updates.cancellable=download;Updates.percent=61;
-            Bitmap frame=render(label,w,h);
+            Bitmap frame=render(download?label:"upgrade",w,h);
+            if(m.alpha==null||!m.alpha.loaded()||!number.equals(m.alpha.version)||!m.alpha.available)
+                throw new AssertionError("incorrect version art "+number);
             if(!download){
                 View apk=m.dock.findViewWithTag("release-apk");
                 View patch=m.dock.findViewWithTag("release-patch");
@@ -262,6 +276,7 @@ final class VisualParity implements ReleaseImages.Target {
             }
             return frame;
         }finally{
+            Updates.version=oldName;
             Updates.entries.clear();Updates.entries.addAll(keep);Updates.next=prior;
             Updates.selected=previous;Updates.checked=oldCheck;Updates.staging=oldStage;Updates.cancellable=oldCancel;
             Updates.percent=oldProgress;put("fullUpdate",oldPolicy);

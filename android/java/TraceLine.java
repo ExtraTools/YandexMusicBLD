@@ -8,8 +8,16 @@ import java.util.regex.Pattern;
 final class TraceLine {
     static final Pattern TAG=Pattern.compile("[a-z_]{1,32}"), OP=Pattern.compile("[a-zA-Z]{0,28}");
     private static final Pattern KEY=Pattern.compile("[a-z_][a-z_0-9]{0,23}");
-    private static final Pattern FRAME=Pattern.compile("[A-Za-z0-9_$<>]{1,54}");
-    static final Pattern ROW=Pattern.compile("[a-z_]{1,32}(?: [a-zA-Z]{1,28})? -?[0-9]{1,20}(?: [a-z_][a-z_0-9]{0,23}=[a-zA-Z0-9.$_<>:+,-]{1,600}){0,26}");
+    private static final String NAME="[A-Za-z0-9_$<>]{1,54}";
+    private static final Pattern FRAME=Pattern.compile(NAME);
+    // Historical files pass through the same filter as current records.
+    // Unknown text fields (even plain ASCII) never enter a card or report.
+    private static final String ATTRIBUTE="[a-z_][a-z_0-9]{0,23}=-?[0-9]{1,20}"+
+        "|(?:reason|cause|screen)=[a-zA-Z]{1,28}|type="+NAME+
+        "|(?:at|os)="+NAME+"[.]"+NAME+":-?[0-9]{1,11}"+
+        "|version=[0-9]+[.][0-9]+[.][0-9]+(?:cbt[0-9]+)?"+
+        "|(?:utc|msk)=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})";
+    static final Pattern ROW=Pattern.compile("[a-z_]{1,32}(?: [a-zA-Z]{1,28})? -?[0-9]{1,20}(?: (?:"+ATTRIBUTE+")){0,26}");
     private final StringBuilder data=new StringBuilder();
     TraceLine n(String key,long number){
         if(key.length()<=24&&KEY.matcher(key).matches()&&data.length()<410)

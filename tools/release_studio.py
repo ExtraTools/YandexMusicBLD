@@ -1,8 +1,9 @@
-"""Model and render the Alpha release art. Does not read a screenshot or font.
+"""Model and render the legacy Alpha prototype, independent of the app.
+The shipped mobile WebPs are imported by tools/import_chrome.py.
 
 blender -b --factory-startup -t 2 -P tools/release_studio.py -- /tmp/alpha
 ffmpeg -i /tmp/alpha/atlas.png -c:v libwebp -quality 96 -pix_fmt yuva420p \
-    -compression_level 6 android/assets/update-chrome.webp
+    -compression_level 6 /tmp/alpha/preview.webp
 
 Four by four tiles, in reading order. Tiles 0-9 are digits, 10 is the point,
 and tiles 12-13 together form the Alpha mark. The image is independent of the

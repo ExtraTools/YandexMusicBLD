@@ -55,12 +55,20 @@ final class Lyrics extends Dialog {
     private int selected=-1;
     private final boolean immersive;
     private final RsMini.Overlay controls=new RsMini.Overlay();
-    private LinearLayout foot;
+    private LinearLayout foot,playerRoot;
+    private TextView signalText;
+    private int headerHeight,signalRevision;
     private int span;
     private final Runnable progress=this::transportProgress;
     private void transportProgress(){
         if(!isShowing()||!host.active||!hasFocus()||foot==null)return;
         if(!currentTrack()){dismiss();return;}
+        if(signalText!=null&&signalRevision!=Playback.signalRevision){
+            signalRevision=Playback.signalRevision;
+            String value=SignalCapsule.caption(current());
+            signalText.setText(value);
+            ((View)signalText.getParent()).setContentDescription("Качество звука · "+value);
+        }
         bindTransport();
         if(Playback.playing())h.postDelayed(progress,on("eco")?980:430);
     }
@@ -198,6 +206,8 @@ final class Lyrics extends Dialog {
         if(focus){returnToLine=true;h.post(sync);}
     }
     @Override public void onStop(){
+        if(playerRoot!=null&&host.capsule!=null&&host.capsule.getParent()==playerRoot.getParent())
+            host.capsule.dismiss(false);
         h.removeCallbacksAndMessages(null);
         if(content!=null)updateVisibleLines(false);
         super.onStop();
@@ -225,7 +235,7 @@ final class Lyrics extends Dialog {
             // ListView to push the last line to the bottom on taller phones.
             content.setPadding(0,0,0,0);
             content.addHeaderView(gap(topOffset()),null,false);
-            int tail=sheet.synced()?Math.max(dp(32),dp(host.viewport(true)-56-88)-topOffset()-dp(48)):dp(24);
+            int tail=sheet.synced()?Math.max(dp(32),dp(host.viewport(true)-headerHeight-88)-topOffset()-dp(48)):dp(24);
             content.addFooterView(gap(tail),null,false);
         }else{
             content.setClipToPadding(false);content.setPadding(0,dp(8),0,dp(148));
@@ -265,23 +275,24 @@ final class Lyrics extends Dialog {
             bindTransport();
         }
     }
+    void bindSignal(View target,TextView detail){
+        signalText=detail;signalRevision=Playback.signalRevision;
+        host.hit(target,"","Качество звука · "+detail.getText());
+        target.setOnClickListener(v->{
+            if(currentTrack())SignalCapsule.toggle(host,current(),null,playerRoot);
+        });
+    }
     private void playerHeader(LinearLayout root){
-        LinearLayout bar=host.add(root,host.row(),-1,56);
-        int side=Math.max(33,Math.min(48,(host.viewport(false)-122)/4));
-        Art back=host.add(bar,new Art(host,"collapse",0xe6ffffff,22),side,48);
+        playerRoot=root;
+        int width=host.viewport(false);
+        headerHeight=RsDeck.headerHeight(width,host.viewport(true));
+        LinearLayout bar=host.add(root,host.row(),-1,headerHeight);
+        int side=RsDeck.buttonWidth(width);
+        Art back=host.add(bar,new Art(host,"collapse",WHITE,22),side,48);
         back.setOnClickListener(v->dismiss());back.setContentDescription("Свернуть текст");
-        host.add(bar,host.icon("share","shareTrack","Поделиться треком",WHITE,21),side,48);
-        LinearLayout labels=host.add(bar,host.col(),0,Main.W,1);
+        host.add(bar,host.icon("share","shareTrack","Поделиться треком",WHITE,20),side,48);
         String title=NowPlaying.origin()[3];
-        TextView name=host.add(labels,host.one(title.isEmpty()?"Сейчас играет":title,14,550,WHITE),Main.F,19);
-        name.setGravity(Gravity.CENTER);
-        String fmt=RsHome.signal(track);
-        if(!fmt.isEmpty()){
-            LinearLayout signal=host.add(labels,host.row(),Main.F,20);signal.setGravity(Gravity.CENTER);
-            if(host.viewport(false)>=342){host.add(signal,new SignalMark(host,ACCENT),13,13);host.spacer(signal,5);}
-            host.add(signal,host.one(fmt,13,710,ACCENT),Main.W,20);
-        }
-        labels.setOnClickListener(v->{dismiss();host.act("openSource");});
+        RsDeck.headerLabels(host,bar,width,side,headerHeight==48,title.isEmpty()?"Сейчас играет":title,false,this);
         host.add(bar,host.icon("devices","devices","Устройства",WHITE,21),side,48);
         Art next=host.add(bar,new Art(host,"queue",WHITE,22),side,48);
         next.setContentDescription("Очередь");

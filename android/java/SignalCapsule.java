@@ -35,12 +35,7 @@ final class SignalCapsule extends LinearLayout {
                 target.setContentDescription("Качество звука · "+next);
             }
         };
-        target.setOnClickListener(v->{
-            if(host.capsule!=null){host.capsule.dismiss(true);return;}
-            if(song==null||song!=current()||!host.active)return;
-            host.capsule=new SignalCapsule(host,song,slot!=null);
-            host.capsule.reveal(slot);
-        });
+        target.setOnClickListener(v->toggle(host,song,slot,host.root));
         // A metadata refresh can rebind the stage while the details are open.
         // Move the existing capsule into the new slot, preserving its timeout.
         SignalCapsule active=host.capsule;
@@ -106,15 +101,22 @@ final class SignalCapsule extends LinearLayout {
         slot.getChildAt(0).setVisibility(INVISIBLE);
         slot.addView(this,new FrameLayout.LayoutParams(F,dp(44),Gravity.CENTER));
     }
-    private void reveal(FrameLayout slot){
+    static void toggle(Main host,Track song,FrameLayout slot,View root){
+        if(host.capsule!=null){host.capsule.dismiss(true);return;}
+        if(song==null||song!=current()||!host.active||root==null||!root.isAttachedToWindow())return;
+        host.capsule=new SignalCapsule(host,song,slot!=null);
+        host.capsule.reveal(slot,root);
+    }
+    private void reveal(FrameLayout slot,View root){
         if(inline)attachInline(slot);
         else{
-            FrameLayout parent=(FrameLayout)host.root.getParent();
-            int w=Math.min(dp(280),host.root.getWidth()-host.root.getPaddingLeft()-host.root.getPaddingRight()-dp(20));
+            if(!(root.getParent() instanceof FrameLayout)){host.capsule=null;return;}
+            FrameLayout parent=(FrameLayout)root.getParent();
+            int w=Math.min(dp(280),root.getWidth()-root.getPaddingLeft()-root.getPaddingRight()-dp(20));
             if(w<=0){host.capsule=null;return;}
             FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(w,dp(60),Gravity.TOP|Gravity.CENTER_HORIZONTAL);
-            params.topMargin=host.root.getPaddingTop()+Math.max(dp(48),host.header.getHeight())+dp(5);
-            params.leftMargin=host.root.getPaddingLeft();params.rightMargin=host.root.getPaddingRight();
+            params.topMargin=root.getPaddingTop()+Math.max(dp(48),host.header.getHeight())+dp(5);
+            params.leftMargin=root.getPaddingLeft();params.rightMargin=root.getPaddingRight();
             parent.addView(this,params);
         }
         refresh();

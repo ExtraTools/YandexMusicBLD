@@ -95,29 +95,41 @@ final class RsTrackSheet {
         if(playerMenu)artistLine();
     }
     private void artistLine(){
-        m.spacer(list,16);
-        LinearLayout row=m.add(list,m.row(),F,36);m.inset(row,16,0);
-        if(Artwork.visible()){
+        m.spacer(list,10);
+        LinearLayout row=m.add(list,new RsDeck.Credit(m),F,48);m.inset(row,16,0);
+        if(Artwork.visible()&&!song.look(2).isEmpty()){
             CoverView face=m.add(row,new CoverView(m),36,36);
             Artwork.card(face,song.look(2),dp(54),true);
             m.spacer(row,8);
         }
         m.add(row,m.one(song.artist,17,400,STRONG),0,F,1);
         if(!song.artistId.isEmpty()&&!on("offline")){
-            m.hit(row,"","Перейти к исполнителю");
+            row.setContentDescription("Перейти к исполнителю · "+song.artist);
+            row.setFocusable(true);
             row.setOnClickListener(v->pick("artist"));
         }
     }
     private void radio(String[] line){
-        m.spacer(list,playerMenu?24:18);
+        m.spacer(list,18);
         LinearLayout box=m.add(list,m.row(),F,72);m.inset(box,16,0);
         LinearLayout wave=m.add(box,m.row(),F,F);
         wave.setBackground(rounded(PANEL,dp(20)));m.inset(wave,12,0);
         Art mark=m.add(wave,new Art(m,"burst",ON_ACCENT,24),44,44);
         mark.setBackground(rounded(ACCENT,dp(22)));m.spacer(wave,12);
         LinearLayout words=m.add(wave,m.col(),0,W,1);
-        m.add(words,m.one(line[1],13,540,DIM),F,20);
+        TextView caption=m.add(words,m.one(line[1],13,540,DIM),F,20);
+        caption.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
         m.add(words,m.one(song.title,18,800,PAPER),F,26);
+        int span=width-32;
+        if(Artwork.visible()&&span>=240){
+            int size=span<302?40:48;
+            m.spacer(wave,8);
+            CoverView art=m.add(wave,new CoverView(m),size,size);
+            art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // Share the menu header's request, including an in-flight decode.
+            m.artwork(art,song,200);
+            art.setBackground(rounded(PANEL,dp(11)));art.setClipToOutline(true);
+        }
         button(wave,line);Gestures.protect(wave);
     }
     private void row(String[] line){

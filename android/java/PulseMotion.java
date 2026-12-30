@@ -7,6 +7,10 @@ class PulseMotion {
     float bass,mid,air,flash;
     private float floorLow,floorMid,floorHigh;
 
+    final void resetMotion(){
+        bass=mid=air=flash=floorLow=floorMid=floorHigh=0;
+    }
+
     final void apply(int energy,float seconds){
         float low=(energy>>>24)*(1f/255);
         float body=((energy>>>16)&255)*(1f/255);

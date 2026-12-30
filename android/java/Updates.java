@@ -47,6 +47,20 @@ final class Updates {
         return !message.equals("Установлена последняя версия");
     }
     static boolean ready(){return !verifiedVersion.isEmpty()&&!verifiedDigest.isEmpty()&&(next==null||verifiedCode>=next.code);}
+    static String transferLabel(){
+        if(cancellable)return "Загрузка · "+percent+"%";
+        return message.isEmpty()?"Проверяем файл…":message;
+    }
+    static String releaseLabel(boolean available){
+        if(checking)return "Проверяем обновления…";
+        if(staging)return transferLabel();
+        if(ready())return "К установке · сборка "+verifiedCode;
+        if(failed)return "Проверка не удалась";
+        if(available&&next!=null)return "Доступна сборка "+next.code;
+        String state=checked?"Актуально":"На устройстве";
+        int code=build();
+        return code>0?state+" · сборка "+code:state;
+    }
     static void cancel(){
         if(!cancellable)return;
         cancelled=true;
@@ -156,18 +170,21 @@ final class Updates {
         return list;
     }
     private static final LinkedHashMap<String,Release> bundled=new LinkedHashMap<>();
-    private static synchronized void readBundled(){
-        if(!bundled.isEmpty())return;
-        try(BufferedReader in=new BufferedReader(new InputStreamReader(app.getAssets().open("release-notes.txt"),java.nio.charset.StandardCharsets.UTF_8))){
-            int current=build();
-            String row;
-            while((row=in.readLine())!=null){
-                String[] parts=row.split("\t",-1);
-                if(parts.length!=3)continue;
-                int code=Integer.parseInt(parts[1]);
-                if(code<=current&&!parts[2].isEmpty())bundled.put(parts[0],new Release(parts[0],code,parts[2]));
-            }
-        }catch(IOException|NumberFormatException failure){Journal.event("release_notes_missing",0);}
+    private static void readBundled(){
+        // Reading the notes must not hold the lock used by readInstalled().
+        synchronized(bundled){
+            if(!bundled.isEmpty())return;
+            try(BufferedReader in=new BufferedReader(new InputStreamReader(app.getAssets().open("release-notes.txt"),java.nio.charset.StandardCharsets.UTF_8))){
+                int current=build();
+                String row;
+                while((row=in.readLine())!=null){
+                    String[] parts=row.split("\t",-1);
+                    if(parts.length!=3)continue;
+                    int code=Integer.parseInt(parts[1]);
+                    if(code<=current&&!parts[2].isEmpty())bundled.put(parts[0],new Release(parts[0],code,parts[2]));
+                }
+            }catch(IOException|NumberFormatException failure){Journal.event("release_notes_missing",0);}
+        }
     }
     static void set(List<Release> rows){
         readBundled();
@@ -198,10 +215,29 @@ final class Updates {
         // An update job can finish its live request during a cold launch.
         if(entries.isEmpty())set(rows);
     }
+    private static volatile int installedAccent;
+    static int[] titleTiles(String number,boolean pending){
+        // Never consume the previous version when just checking for an
+        // update, opening a downloaded APK, or cancelling an installation.
+        int diff=pending?ReleaseDigits.changes(version,number):0;
+        return ReleaseDigits.tiles(number,diff!=0?diff:installedAccent,diff!=0);
+    }
+    private static void rememberInstalled(){
+        if(installedCode<=0)return;
+        String now=ReleaseDigits.base(version);
+        if(now.isEmpty())return;
+        String prior=get("releaseBase");
+        installedAccent=ReleaseDigits.mask(prior,now,number("releaseAccent",0));
+        if(!prior.equals(now))prefs.edit().putString("releaseBase",now)
+            .putString("releaseAccent",Integer.toString(installedAccent)).apply();
+    }
     static void restorePrepared(){
+        // A failed library restore can skip acceptHistory() entirely.
+        version=name();
+        rememberInstalled();
         int code=number("verifiedCode",0);
         if(code>0&&code>build()&&new File(app.getCacheDir(),"verified.apk").isFile()){
-            verifiedCode=number("verifiedCode",0);verifiedVersion=get("verifiedVersion");verifiedDigest=get("verifiedDigest");
+            verifiedCode=code;verifiedVersion=get("verifiedVersion");verifiedDigest=get("verifiedDigest");
         }else if(!get("verifiedDigest").isEmpty())resetPrepared();
     }
     // A scheduled job may start without an Activity or a library.
@@ -233,7 +269,10 @@ final class Updates {
                 Net.ui.post(()->{
                     set(list);checked=!list.isEmpty();
                     Journal.event("update_result",list.size(),Journal.span(began).n("available",next==null?0:next.code));
+                    // A large successful response supersedes the older feed,
+                    // even if only bundled notes can be kept for offline use.
                     if(raw.length()<=300000)put("releaseRows",raw);
+                    else prefs.edit().remove("releaseRows").apply();
                     message=next!=null?"Доступна версия "+next.version:list.isEmpty()?"В канале Alpha пока нет сборок":"Установлена последняя версия";
 
                     finishCheck(after);
@@ -357,6 +396,7 @@ final class Updates {
                magic==0x504b0304&&(kind==PICK_APK||kind==PICK_ANY);
     }
     private static final class FileMismatch extends IOException{}
+    private static final class LocalPatchFailure extends IOException{}
     private static File local(Uri uri,File apk,File tmp,int kind)throws Exception{
         try(InputStream in=app.getContentResolver().openInputStream(uri);FileOutputStream dest=new FileOutputStream(tmp)){
             if(in==null)throw new IOException();byte[] buf=new byte[65536];int n,bytes=0;
@@ -364,7 +404,10 @@ final class Updates {
         }
         int magic;try(DataInputStream s=new DataInputStream(new FileInputStream(tmp))){magic=s.readInt();}
         if(!expectedFile(kind,magic))throw new FileMismatch();
-        if(magic==0x594d5031)return rebuild(tmp,apk);
+        if(magic==0x594d5031){
+            try{return rebuild(tmp,apk);}
+            catch(IOException failure){throw new LocalPatchFailure();}
+        }
         if(!tmp.renameTo(apk))throw new IOException();
         return apk;
     }
@@ -382,7 +425,8 @@ final class Updates {
         Journal.operation("update_fetch",uri==null?"remote":"file",release==null?0:release.code);
         final boolean usePatch=release!=null&&release.usePatch(after==null);
         automaticStage=after!=null;networkAt=0;percent=0;
-        cancelled=false;cancellable=uri==null;staging=true;message=uri==null?"Загрузка обновления":"Проверяем файл обновления";updatePart(UI_RELEASES);
+        failed=false;cancelled=false;cancellable=uri==null;staging=true;
+        message=uri==null?"Загрузка обновления":"Проверяем файл обновления";updatePart(UI_RELEASES);
         Net.io.execute(()->{
             File apk=new File(app.getCacheDir(),"update.apk"),tmp=new File(app.getCacheDir(),"import.tmp");
             try{
@@ -420,6 +464,7 @@ final class Updates {
                 else Journal.error("update_error","verify",ex,began);
                 String reason=cancelled?"Загрузка отменена":ex instanceof FileMismatch?
                     (kind==PICK_APK?"Выбери установочный файл APK":kind==PICK_PATCH?"Выбери патч .ympatch":"Нужен APK или патч BLD"):
+                    ex instanceof LocalPatchFailure?"Не удалось применить патч. Выбери патч для установленной сборки или полный APK":
                     ex instanceof SecurityException?"Нужна более новая сборка BLD с той же подписью":"Проверка файла не прошла";
                 Net.ui.post(()->{cancellable=false;staging=false;automaticStage=false;message=reason;updatePart(UI_RELEASES);
                     if(after!=null){if(!cancelled)notifyRelease();after.run();}
@@ -433,9 +478,17 @@ final class Updates {
         confirm(activity,f,verifiedVersion);
     }
     static void confirm(Main activity,File apk,String version){
-        new RsPrompt(activity).setTitle("Обновить BLD до "+version+"?").setMessage("Подпись совпадает. Приложение закроется на время установки. Android может запросить дополнительное подтверждение.")
+        final long code=verifiedCode;
+        final String digest=verifiedDigest;
+        boolean rebuild=version.equals(name());
+        String target=rebuild?"сборки "+code:version;
+        String installed=rebuild?"Сейчас установлена сборка "+build()+" версии "+version+". ":"";
+        new RsPrompt(activity).setTitle("Обновить BLD до "+target+"?").setMessage(installed+
+            "Подпись совпадает. Приложение закроется на время установки. Android может запросить дополнительное подтверждение.")
             .setPositiveButton("Установить",(dialog,i)->{
-                if(!verifiedVersion.equals(version))return;installing=verifiedDigest;
+                // Two signed builds can share the same displayed version.
+                if(code!=verifiedCode||!digest.equals(verifiedDigest)||!version.equals(verifiedVersion))return;
+                installing=digest;
                 if(!activity.getPackageManager().canRequestPackageInstalls()){
                     try{activity.startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+app.getPackageName())),89);}
                     catch(ActivityNotFoundException|SecurityException e){installing="";activity.toast("Открой разрешения BLD в настройках");}
@@ -453,7 +506,7 @@ final class Updates {
     static void install(File apk){
         if(!apk.isFile()||staging||!app.getPackageManager().canRequestPackageInstalls()||installing.isEmpty()||!installing.equals(verifiedDigest))return;
         final String expected=installing;installing="";
-        staging=true;cancellable=false;message="Передаём обновление Android";updatePart(UI_RELEASES);
+        failed=false;staging=true;cancellable=false;message="Передаём обновление Android";updatePart(UI_RELEASES);
         Net.io.execute(()->{
             PackageInstaller pi=app.getPackageManager().getPackageInstaller();int id=-1;
             try{

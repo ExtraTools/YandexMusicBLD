@@ -1,16 +1,17 @@
 namespace bld
 
-// BLD has an independent 0.x.y release train. Android's build number is a
-// separate monotonic value, never a fourth component of the displayed version.
+// Each field fits in four decimal places. Reserve zero for invalid versions
+// and 0.0.0. Android's build number is checked separately.
 fn alphaVersion(v:str) -> u64 {
     let chunks=v.split(".")
-    if chunks.len()!=3 || chunks[0]!="0" { return 0 }
+    if chunks.len()!=3 { return 0 }
+    let key=0u64
     for p in chunks {
         if p.len()>4 || !numberId(p) || (p.len()>1 && p.starts_with("0")) { return 0 }
+        let value=std.num.parse_u64(p) ?? 0
+        key=key*10000+value
     }
-    let minor=std.num.parse_u64(chunks[1]) ?? 0
-    let patch=std.num.parse_u64(chunks[2]) ?? 0
-    minor*10000 + patch
+    key
 }
 // A signed private build such as 0.1.1cbt6 belongs between the previous
 // release and its stable 0.1.1. Public GitHub tags remain strictly numeric.
@@ -51,7 +52,7 @@ fn releaseBullets(input:str) -> str {
 fn parseRelease(v:std.json.Cursor,build:u64) -> str fails { std.json.Bad } {
     if v.bool_or("draft",true)? { return "" }
     let tag=stringField(v,"tag_name")
-    if !tag.starts_with("v0.") { return "" }
+    if !tag.starts_with("v") { return "" }
     let pair=tag[1..].clone().split("-build")
     if pair.len()!=2 || !numberId(pair[1]) || pair[1].len()>9 { return "" }
     let version=pair[0]
@@ -191,12 +192,16 @@ fn releaseAdvanced(s:Map<str,str>) -> str {
     ui.push(text("На Android 12 и новее BLD может установить проверенное обновление после твоего подтверждения в приложении. Android может запросить дополнительное подтверждение."))
     ui
 }
-test "version is numeric and isolated from RS" {
+test "BLD versions use three canonical ASCII numbers in numeric order" {
     assert alphaVersion("0.12.0")>alphaVersion("0.9.9")
     assert alphaVersion("0.1.0")==10000
-    assert alphaVersion("2.3.1")==0
-    assert alphaVersion("0.1.02")==0
-    assert alphaVersion("0.1.2/../")==0
+    assert alphaVersion("2.0.0")>alphaVersion("1.9999.9999")
+    assert alphaVersion("10.0.0")>alphaVersion("9.0.0")
+    assert alphaVersion("9999.9999.9999")==999999999999u64
+    for bad in ["0.0.0","1.0","1.2.3.4","2..3","2.1.","01.0.0","1.00.0","0.1.02",
+                "10000.0.0","2.10000.0","2.0.10000","+2.3.1","２.3.1","0.1.2/../"] {
+        assert alphaVersion(bad)==0
+    }
     assert dispatch("op\tupdateFile\napk\t1200\npatch\t180\n")=="patch"
     assert dispatch("op\tupdateFile\napk\t1200\npatch\t901\n")=="apk"
 }
@@ -214,12 +219,25 @@ test "release parser rejects drafts and a different channel" {
     assert dispatch("$req$wrong\n")==""
     let same=raw.replace("0.1.1","0.1.0")
     assert dispatch("$req$same\n").starts_with("history")
+    let major=raw.replace("0.1.1","2.0.0")
+    let older=req.replace("0.1.0","1.9999.9999")
+    assert dispatch("$older$major\n").starts_with("upgrade\t2.0.0\t3\t")
+    let sameBuild=older.replace("build\t2","build\t3")
+    assert dispatch("$sameBuild$major\n").starts_with("history")
+    let wrongMajor=major.replace("ExtraTools/YandexMusicBLD","ExtraTools/YandexMusicRS")
+    assert dispatch("$req$wrongMajor\n")==""
+    let privateTag=major.replace("2.0.0","2.0.0cbt1")
+    assert dispatch("$req$privateTag\n")==""
 }
 test "alpha header and download state come from validated version metadata" {
     let current="op\tui\npage\tupdates\nversion\t0.9.4\n"
     assert dispatch(current).contains("alpha\t0.9.4\tВерсия Alpha\tinstalled")
     assert dispatch("$current\navailable\t1\nnextVersion\t0.10.13\n").contains("alpha\t0.10.13\tЕсть обновление\tnew")
-    assert dispatch("$current\navailable\t1\nnextVersion\t2.3.1\n").contains("dock\tcheck")
+    assert dispatch("$current\navailable\t1\nnextVersion\t2.3\n").contains("dock\tcheck")
+    let major=current.replace("0.9.4","2.0.0")
+    assert dispatch(major).contains("alpha\t2.0.0\tВерсия Alpha\tinstalled")
+    assert dispatch("$major\navailable\t1\nnextVersion\t2.1.1\n").contains("alpha\t2.1.1\tЕсть обновление\tnew")
+    assert dispatch("$major\navailable\t1\nnextVersion\t1.9.9\n").contains("dock\tcheck")
     assert dispatch("$current\nstaging\t1\ncancellable\t1\n").contains("dock\tcancelUpdate")
     assert dispatch("$current\nready\t1\n").contains("dock\tinstallReady")
 }
@@ -231,12 +249,16 @@ fn acceptVersion(s:Map<str,str>) -> str {
     if a>0 && b>=a { return "yes" }
     "no"
 }
-test "manual APK imports reject unrelated channels and semantic downgrades" {
+test "manual APK imports require valid versions and reject semantic downgrades" {
     let request="op\tacceptVersion\nversion\t0.10.0\nfile\t"
     assert dispatch("${request}0.9.9") == "no"
     assert dispatch("${request}0.10.0") == "yes"
     assert dispatch("${request}0.10.1") == "yes"
-    assert dispatch("${request}2.3.1") == "no"
+    assert dispatch("${request}2.3.1") == "yes"
+    assert dispatch("${request}2.3.01") == "no"
+    let major="op\tacceptVersion\nversion\t2.0.1\nfile\t"
+    assert dispatch("${major}2.0.2")=="yes"
+    assert dispatch("${major}1.9999.9999")=="no"
 }
 
 test "private builds display the numeric hero and can move forward to stable" {
@@ -253,6 +275,9 @@ test "private builds display the numeric hero and can move forward to stable" {
     assert installedRank("0.2.3cbt7/0") == 0
     assert installedRank("0.2.3cbt99") < installedRank("0.2.3")
     assert installedRank("0.2.3") < installedRank("0.2.4cbt1")
+    assert installedRank("1.9999.9999") < installedRank("2.0.0cbt1")
+    assert installedRank("2.0.0cbt99") < installedRank("2.0.0")
+    assert installedRank("2.0.0cbt100")==0
     assert alphaVersion("0.2.3cbt6")==0
 }
 

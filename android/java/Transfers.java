@@ -37,6 +37,9 @@ public final class Transfers extends Service {
     private static long notBefore;
     private static volatile HttpURLConnection active;
     private static String clearing="";
+    // Main-thread state. A removal queued behind a rename can already have
+    // deleted the file and its format by the time the UI sees that rename.
+    private static final Set<String> erasing=new HashSet<>();
     static void clearSaved(String account){
         if(!Net.signed()||!Net.uid().equals(account))return;
         if(self!=null||!clearing.isEmpty())return;
@@ -103,15 +106,23 @@ public final class Transfers extends Service {
     static void erase(Track track,String user){
         if(track.local()||!Store.trackKey(track.id)||user.isEmpty()||!user.equals(Net.uid()))return;
         int session=Net.epoch;
+        String key=session+"."+user+"."+track.id;
+        if(!erasing.add(key))return;
         worker.execute(()->{
-            if(session!=Net.epoch||!user.equals(Net.uid()))return;
-            File saved=file(track,user);
-            boolean removed=saved.delete()||!saved.exists();
-            if(removed){
-                DownloadStore.forget(user,track.id);
-                prefs.edit().remove("fmt."+user+"."+track.id).apply();
-            }
+            boolean deleted=false;
+            try{
+                if(session==Net.epoch&&user.equals(Net.uid())){
+                    File saved=file(track,user);
+                    deleted=saved.delete()||!saved.exists();
+                    if(deleted){
+                        DownloadStore.forget(user,track.id);
+                        prefs.edit().remove("fmt."+user+"."+track.id).apply();
+                    }
+                }
+            }catch(RuntimeException failure){Journal.event("clear_download_error",1);}
+            boolean removed=deleted;
             Net.ui.post(()->{
+                erasing.remove(key);
                 if(session!=Net.epoch||!user.equals(Net.uid()))return;
                 if(removed)Offline.removed(user,track.id);else Offline.refresh();
                 if(listener!=null)android.widget.Toast.makeText(app,
@@ -120,6 +131,21 @@ public final class Transfers extends Service {
         });
     }
     static boolean saved(Track t){return !t.local()&&Net.signed()&&file(t).length()>0;}
+    // A committed file survives a pause or queue cancellation. Only consume
+    // the original queue entry. A pending erase reconciles the index itself.
+    private static boolean completed(Track t,String label,long bytes){
+        boolean keep=!owner.equals(clearing)&&!erasing.contains(Net.epoch+"."+owner+"."+t.id);
+        if(pending.get(t.id)==t){
+            pending.remove(t.id);
+            DownloadStore.finish(owner,t,keep?label:"existing");
+            if(self==null&&pending.isEmpty()){
+                pauseState(false);dismissPause();put("held."+owner,"0");
+                status=failed.isEmpty()?"Загрузка завершена":"Не загружено · "+errors();
+            }
+        }
+        if(keep)Offline.completed(owner,t.id,bytes);
+        return keep;
+    }
     static void initQueue(){
         String user=Net.uid();if(owner.equals(user))return;
         if(!owner.isEmpty())dismissPause();
@@ -190,8 +216,10 @@ public final class Transfers extends Service {
         ArrayList<Track> added=new ArrayList<>(),records=new ArrayList<>();
         for(Track t:items){
             if(t.local()||!Store.trackKey(t.id)||pending.containsKey(t.id)||Offline.saved(t))continue;
-            Track entry=t;
-            if(!t.format.startsWith("save:")){
+            // Re-enqueuing the same snapshot must not revive its old callbacks.
+            Track entry;
+            if(t.format.startsWith("save:"))entry=t.atRank(t.queueRank);
+            else{
                 entry=new Track(t.id,t.title,t.artist,t.source,t.cover,"save:"+mode,t.ms,t.albumId,t.artistId,t.type,destination,-1,t.explicit?1:0,t.style);
                 added.add(t);
             }
@@ -324,11 +352,12 @@ public final class Transfers extends Service {
         notBefore=0;
         Track t=first();
         if(present>0){
-            Offline.completed(owner,t.id,present);
-            pending.remove(t.id);attempts=0;failureStreak=0;DownloadStore.finish(owner,t,"existing");h.post(resume);return;
+            completed(t,"existing",present);
+            attempts=0;failureStreak=0;h.post(resume);return;
         }
         report(t.title);
         int gen=++generation,e=Net.epoch,attempt=attempts;
+        String user=owner;
         final File target=checkedFile;
         long began=Journal.now();
         Journal.event("download_start",attempt+1,new TraceLine().n("left",pending.size()).n("total",total));
@@ -347,7 +376,7 @@ public final class Transfers extends Service {
                         AudioHeader fmt=AudioHeader.inspect(hit);
                         if(cacheMatches(quality,fmt,recorded)&&e==Net.epoch&&gen==generation&&hit.renameTo(target)){
                             label=fmt.describe(recorded);StreamCache.forget(hit);transfer.discard();
-                            Journal.event("save_cache_hit",1);Offline.refresh();
+                            Journal.event("save_cache_hit",1);Offline.streamChanged();
                         }
                     }catch(IOException ignored){}
                 }
@@ -376,10 +405,14 @@ public final class Transfers extends Service {
                 Journal.error("download_error","transfer",error,began);
             }
             String result=label,recovery=policy,hint=reason;long bytes=target.length(),requested=delay;
-            h.post(()->{
-                if(self!=this||gen!=generation||e!=Net.epoch)return;
-                running=false;
+            // finish() drops all service callbacks. Post disk results on the
+            // same handler as erase/clear, in the single worker's FIFO order.
+            Net.ui.post(()->{
+                if(e!=Net.epoch||!user.equals(owner)||!user.equals(Net.uid()))return;
+                boolean live=self==this&&gen==generation;
+                if(live)running=false;
                 if(result.isEmpty()){
+                    if(!live)return;
                     if(requested>0)notBefore=SystemClock.elapsedRealtime()+requested;
                     if(recovery.equals("pause")){finish("На паузе · "+hint);return;}
                     if(Net.transport()==0){pump();return;}
@@ -390,15 +423,19 @@ public final class Transfers extends Service {
                         report("Повторяем попытку · "+attempts+" из 2");
                         h.removeCallbacks(resume);h.postDelayed(resume,ms);return;
                     }
-                }
-                pending.remove(t.id);attempts=0;
-                DownloadStore.finish(owner,t,result);
-                if(result.isEmpty())failed.put(t.id,t);else{
-                    Offline.completed(owner,t.id,bytes);
+                    pending.remove(t.id);failed.put(t.id,t);
+                    DownloadStore.finish(owner,t,result);
+                }else{
+                    boolean keep=completed(t,result,bytes);
+                    if(!live){
+                        if(self==this&&pending.isEmpty())pump();
+                        return;
+                    }
                     Journal.event("download_bytes",bytes,Journal.span(began).n("attempt",attempt+1)
                         .n("left",pending.size()).n("errors",failed.size()).n("total",total));
-                    if(on("saveCopies"))PublicAudio.automatic(t,target,owner);
+                    if(keep&&on("saveCopies"))PublicAudio.automatic(t,target,owner);
                 }
+                attempts=0;
                 String[] advance=call("saveAdvance","success",result.isEmpty()?0:1,"streak",failureStreak,"left",pending.size()).split("\t");
                 failureStreak=Integer.parseInt(advance[0]);
                 if("pause".equals(advance[1])){

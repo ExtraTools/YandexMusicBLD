@@ -73,7 +73,7 @@ final class ChoiceSheet {
             close.setTextSize(21);close.setBackground(rounded(INK,dp(22)));close.setTextColor(PAPER);
             close.setContentDescription("Закрыть без изменений");close.setOnClickListener(v->dialog.dismiss());
             host.spacer(shell,9);
-            scroll=host.add(shell,new ScrollView(host),F,W,1);scroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_INSET);
+            scroll=host.add(shell,new ScrollView(host),F,W,1);scroll.setVerticalScrollBarEnabled(false);
             scroll.setForeground(new ScrollShade(scroll,PANEL,true));
             list=host.col();scroll.addView(list,new ScrollView.LayoutParams(F,W));
         }

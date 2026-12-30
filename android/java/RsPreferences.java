@@ -124,16 +124,18 @@ final class RsPreferences {
         item("toggle:diagnostics","Записывать события","Задержки плеера, сеть, экраны, загрузки и ошибки","queue");
         logMeter=new Meter();logMeter.amount.setText("Лимит 100 МБ");
         reset();
-        TextView help=block(m.txt("Журнал хранится на устройстве. В TXT есть замеры и сводка. Токены, треки и поисковые запросы не записываются.",14,500,DIM),W,12,12);
+        TextView help=block(m.txt("В TXT сохраняется весь журнал с устройства и сводка задержек. Фильтры действуют только на экране. Токены, названия треков и поисковые запросы не записываются.",14,500,DIM),W,12,12);
         help.setLineSpacing(dp(1),1);
         LinearLayout actions=block(m.col(),W,0,12);
         journalFiles(actions,false);
         section("Последние события");
-        block(m.txt("До 100 записей · время МСК",14,500,DIM),W,0,12);
+        block(m.txt("На экране до 100 записей · МСК",14,500,DIM),W,0,12);
         LinearLayout filters=block(m.row(),52,0,12);
         LinearLayout reload=block(m.row(),52,0,12);
         logData=block(m.txt("Читаем журнал…",14,500,STRONG),W,0,12);
         logData.setTextIsSelectable(true);
+        logData.setLineSpacing(dp(5),1);
+        logData.setFontFeatureSettings("tnum");
         logData.setTag("rs-journal-preview");
         journalButtons(filters);
         journalButton(reload,"Обновить список",false,this::journalRead);
@@ -155,10 +157,42 @@ final class RsPreferences {
         logTicket++;
         String units=size<1_000_000L?(size==0?"0":Long.toString(Math.max(1,size/1000)))+" КБ":m.mb(size);
         logMeter.bind(units+" из 100 МБ",size,100);
-        bindCrash();logData.setText(rows);
+        bindCrash();
+        if(!rows.contentEquals(logData.getText()))logData.setText(logRows(rows));
+    }
+    // A single, selectable view keeps the history cheap to scroll. Separate
+    // timestamps visually and line up wrapped descriptions with their first line.
+    private CharSequence logRows(String rows){
+        if(rows.length()<12||rows.charAt(2)!=':'||rows.charAt(5)!=':')return rows;
+        android.text.SpannableString text=new android.text.SpannableString(rows);
+        int start=0;
+        while(start<rows.length()){
+            int end=rows.indexOf('\n',start);
+            if(end<0)end=rows.length();
+            if(end-start>11&&rows.charAt(start+2)==':'&&rows.charAt(start+5)==':'){
+                text.setSpan(new android.text.style.ForegroundColorSpan(DIM),start,start+8,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                int indent=(int)Math.ceil(logData.getPaint().measureText(rows,start,start+11));
+                // On an extremely narrow or large-font display let the wrapped
+                // text use the whole row instead of a one-word column.
+                if(indent*2<dp(span))text.setSpan(new android.text.style.LeadingMarginSpan.Standard(0,indent),
+                    start,Math.min(end+1,rows.length()),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if(rows.startsWith(" мс",end-3)){
+                    int n=end-3;
+                    while(n>start+11&&Character.isDigit(rows.charAt(n-1)))n--;
+                    if(n<end-3)text.setSpan(new android.text.style.ForegroundColorSpan(MARK),n,end,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+            }
+            start=end+1;
+        }
+        return text;
     }
     private void journalButtons(LinearLayout filters){
         filters.removeAllViews();
+        // Keep the text at one optical size. A longer label gets a wider
+        // target instead of a different font size in each segment.
+        TextView[] buttons=new TextView[3];
+        float[] weight=span<248?new float[]{.63f,1.03f,1.34f}:new float[]{1.19f,.8f,1.01f};
+        float common=dp(16);
         for(int i=0;i<3;i++){
             boolean problems=i==2,timings=i==1;
             boolean selected=problems==m.issuesOnly&&timingsOnly==timings;
@@ -166,7 +200,16 @@ final class RsPreferences {
                 if(!selected){m.issuesOnly=problems;timingsOnly=timings;journalButtons(filters);}
             });
             option.setSelected(selected);
+            if(span<248&&i==0)option.setText("Все");
+            int pad=dp(span<248?3:6);
+            option.setPadding(pad,0,pad,0);
+            ((LinearLayout.LayoutParams)option.getLayoutParams()).weight=weight[i];
+            option.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+            float room=dp(span-16)*weight[i]/3f-2*pad-dp(2);
+            common=Math.min(common,room*option.getTextSize()/option.getPaint().measureText(option.getText().toString()));
+            buttons[i]=option;
         }
+        for(TextView v:buttons)v.setTextSize(TypedValue.COMPLEX_UNIT_PX,Math.max(dp(10),common));
         journalRead();
     }
     private void journalFiles(LinearLayout actions,boolean confirm){
@@ -215,7 +258,8 @@ final class RsPreferences {
         FrameLayout hero=block(new RsLibrary.Rounded(m),120,8,0);
         hero.setBackground(rounded(0xff111116,dp(18)));hero.setClipToOutline(true);
         int size=span<286?52:68;
-        m.layer(hero,new Art(m,"burst",ACCENT,size),size,size,Gravity.CENTER_VERTICAL,span-size-22,0);
+        ImageView logo=m.layer(hero,new ImageView(m),size,size,Gravity.CENTER_VERTICAL,span-size-22,0);
+        logo.setImageResource(R.drawable.bld_sun);
         LinearLayout info=m.layer(hero,m.col(),span-size-50,F,0,20,0);
         info.setGravity(Gravity.CENTER_VERTICAL);
         TextView word=m.add(info,m.one("Музыка BLD",30,800,ACCENT),F,40);

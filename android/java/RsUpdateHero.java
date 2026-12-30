@@ -23,8 +23,13 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     private int scroll,top;
     private long readyAt;
     private ReleaseImages image;
-    private float units;
+    // A check can change the version and require new digit tiles. Retain
+    // the existing backdrop underneath them until the worker responds.
+    private final Bitmap previousSilk=ReleaseImages.cachedSilk();
+    private float units,markGap;
+    private int[] tiles;
     private Bitmap[] glyphs;
+    private String wrapped,firstLine,secondLine;
 
     RsUpdateHero(Context c){
         super(c,"updateArt",0,0);
@@ -40,19 +45,28 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     }
     @Override void badge(String target,String hint,boolean upgrade){
         super.badge(target,hint,upgrade);
-        ReleaseImages.request(this,version);
+        glyphs=null;
+        tiles=Updates.titleTiles(version,upgrade);
+        if(tiles.length>0)ReleaseImages.request(this,ReleaseDigits.bits(tiles));
+        else invalidate();
     }
     boolean loaded(){return glyphs!=null;}
     @Override public void images(ReleaseImages value){
         image=value;
-        if(value.digits!=null){
-            units=value.logo.getWidth()+64;
-            glyphs=new Bitmap[version.length()];
-            for(int i=0;i<glyphs.length;i++){
-                char ch=version.charAt(i);
-                glyphs[i]=value.digits[ch=='.'?10:ch-'0'];
-                units+=glyphs[i].getWidth()+3;
+        if(value.digits!=null&&tiles.length>0){
+            // BLD Studio keeps each glyph's original transparent margins,
+            // including the baseline of the full-height dot.
+            // The new 3:2 mark already includes 33 px of transparent
+            // left margin. Keep the optical gap of the BLD Studio title.
+            markGap=value.logo.getHeight()*.045f;
+            units=value.logo.getWidth()+markGap;
+            Bitmap[] ordered=new Bitmap[tiles.length];
+            for(int i=0;i<tiles.length;i++){
+                ordered[i]=value.digits[tiles[i]];
+                if(ordered[i]==null)return;
+                units+=ordered[i].getWidth();
             }
+            glyphs=ordered;
         }
         if(isLaidOut()&&isShown()&&moving)readyAt=SystemClock.uptimeMillis();
         invalidate();
@@ -68,19 +82,18 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         if(!loaded()){
             // A plain label is needed only if decoding failed. Never flash
             // placeholder numerals while the worker is preparing the art.
-            if(image!=null)label(c,version+"  α",WHITE,cx-width*.5f,cy,width,height*.8f,opacity);
+            if(image!=null||tiles==null||tiles.length==0)label(c,version+"  α",WHITE,cx-width*.5f,cy,width,height*.8f,opacity);
             return;
         }
         float scale=Math.min(width/units,height/image.logo.getHeight());
         float x=cx-units*scale*.5f;
         brush.setColor(Color.WHITE);
         brush.setAlpha(Math.round(255*opacity));
-        for(int i=0;i<glyphs.length;i++){
-            Bitmap tile=glyphs[i];
-            tile(c,tile,x,cy+(version.charAt(i)=='.'?102*scale:0),scale);
-            x+=(tile.getWidth()+3)*scale;
+        for(Bitmap tile:glyphs){
+            tile(c,tile,x,cy,scale);
+            x+=tile.getWidth()*scale;
         }
-        tile(c,image.logo,x+64*scale,cy+2*scale,scale);
+        tile(c,image.logo,x+markGap*scale,cy+5*scale,scale);
     }
     private void label(Canvas c,String text,int color,float x,float y,float width,float size,float opacity){
         brush.setColor(color);brush.setAlpha(Math.round(255*opacity));
@@ -88,6 +101,33 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         float measured=brush.measureText(text);
         if(measured>width)brush.setTextSize(size*width/measured);
         c.drawText(text,x,y-(brush.ascent()+brush.descent())*.5f,brush);
+    }
+    // On a short landscape display the caption sits beside the metal mark.
+    // Give the build number its own line before reducing the type size.
+    private void caption(Canvas c,int color,float x,float y,float width,float size,float opacity,boolean wide){
+        if(wide){
+            brush.setTextSize(size);
+            if(brush.measureText(status)>width){
+                if(!status.equals(wrapped)){
+                    wrapped=status;
+                    int split=status.indexOf(" · "),skip=3;
+                    if(split<0){
+                        int middle=status.length()/2;
+                        int before=status.lastIndexOf(' ',middle),after=status.indexOf(' ',middle);
+                        split=before<0||after>=0&&after-middle<middle-before?after:before;
+                        skip=1;
+                    }
+                    firstLine=split>0?status.substring(0,split):null;
+                    secondLine=split>0?status.substring(split+skip):null;
+                }
+                if(firstLine!=null){
+                    label(c,firstLine,color,x,y-size*.63f,width,size,opacity);
+                    label(c,secondLine,color,x,y+size*.63f,width,size,opacity);
+                    return;
+                }
+            }
+        }
+        label(c,status,color,x,y,width,size,opacity);
     }
     private void gradient(Canvas c,Shader shade,float x,float y,float w,float h,float opacity){
         c.save();c.translate(x,y);c.scale(w,h);
@@ -113,10 +153,11 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         centre+=(rise-centre)*collapse;
         float foot=wide?centre:h-dp(expanded<dp(200)?24:30);
         c.save();c.clipRect(0,0,w,h);c.drawColor(Color.BLACK);
-        if(opacity>0&&image!=null&&image.wave!=null){
+        Bitmap silk=image!=null&&image.wave!=null?image.wave:previousSilk;
+        if(visible>0&&silk!=null){
             float y=top+dp(32);
-            brush.setColor(Color.WHITE);brush.setAlpha(Math.round(255*opacity));
-            dst.set(0,y,w,h);c.drawBitmap(image.wave,null,dst,brush);
+            brush.setColor(Color.WHITE);brush.setAlpha(Math.round(220*(previousSilk==null?opacity:visible)));
+            dst.set(0,y,w,h);c.drawBitmap(silk,null,dst,brush);
             if(shine){
                 float p=(now-check)/870f;
                 float beam=(float)Math.sin(p*Math.PI);
@@ -139,9 +180,10 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         float caption=1-ease(collapse/.42f);
         if(caption>0){
             float x=left+(wide?width*.63f:dp(20));
-            int color=light&&!wide?(Updates.failed?0xff8a2618:available?0xff00513a:0xff35332f):
-                Updates.failed?0xffffc5ab:available?0xff8affbd:0xffc7c6ca;
-            label(c,status,color,x,foot,left+width-x-dp(16),dp(expanded<dp(183)?15:17),caption);
+            boolean warning=Updates.failed&&!Updates.ready();
+            int color=light&&!wide?(warning?0xff8a2618:available?0xff00513a:0xff35332f):
+                warning?0xffffc5ab:available?0xff8affbd:0xffc7c6ca;
+            caption(c,color,x,foot,left+width-x-dp(16),dp(expanded<dp(183)?15:17),caption,wide);
         }
         c.restore();
         if(collapse>0)gradient(c,edge,0,h,w,dp(16),ease(collapse/.62f));

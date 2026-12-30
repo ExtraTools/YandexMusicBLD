@@ -163,6 +163,9 @@ final class QualityFan extends FrameLayout {
         float pad=chip.getMeasuredWidth()*.5f+dp(8);
         float x=Math.max(pad,Math.min(getWidth()-pad,cx+dp(dx)*scale));
         boolean narrow=i!=3&&chips[3].getLeft()<cx+dp(4);
+        // Keep BALANCE halfway between its neighbours as AUTO moves left,
+        // leaving all three 48 dp hit targets clear of one another.
+        if(narrow&&i==2)dy=119;
         if(narrow&&i==0){
             int right=chips[3].getLeft();
             x=Math.max((chips[2].getRight()+right)*.5f,right-dp(8));

@@ -379,7 +379,7 @@ final class Browse {
             for(int i=0;i<keys.length;i++)titles[i]=groups.get(keys[i]).get(0)[1];
             titles[keys.length]="Сбросить настройки";
             new RsPrompt(host).setTitle("Настроить волну").setItems(titles,(d,index)->{
-                if(index==keys.length){put("waveOptions","");host.wave("");return;}
+                if(index==keys.length){host.resetWave();return;}
                 List<String[]> values=groups.get(keys[index]);String[] names=new String[values.size()];
                 LinkedHashSet<String> selected=new LinkedHashSet<>(Arrays.asList(get("waveOptions").split(",")));
                 selected.remove("");int current=-1;

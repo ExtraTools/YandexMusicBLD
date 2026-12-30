@@ -27,8 +27,8 @@ case "$suite" in
     device) shots=(device-all device-zero device-result device-wide);;
     focus) shots=(focus-devices focus-queue focus-inline focus-full focus-related focus-prompt);;
     fade) shots=(playback);;
-    parity|narrow|landscape|tablet|phone|sections) shots=();;
-    likes-return|search-big|wave-perf|wave-preload|performance|cold-service|wave-controls|pulse-audio|pulse-stream|pulse-eco|remove-downloads|smart-preload|transport|screen-off|ui-cost|remote|library|news|catalog|actions) shots=();;
+    release-art|parity|narrow|landscape|tablet|phone|sections) shots=();;
+    file-handoff|cancel-io|likes-return|search-big|wave-perf|wave-preload|performance|cold-service|wave-controls|pulse-audio|pulse-stream|pulse-eco|remove-downloads|smart-preload|transport|screen-off|ui-cost|remote|library|news|catalog|actions) shots=();;
     logs) shots=(journal journal-issues journal-crash);;
     wave) shots=(home-390-842-wave-wait home-390-842-wave-ready home-320-414-wave-ready home-320-680-wave-bell
         home-360-760-wave-ready home-412-915-wave-ready-oled home-539-344-wave-ready home-720-340-wave home-390-842-wave home-390-842-long);;
@@ -73,11 +73,12 @@ if [[ "$suite" == wave-perf || "$suite" == wave-preload ]];then
 fi
 dir=$reports/${SCREENS_DIR:-screens}
 mkdir -p "$dir"
-if [[ "$suite" =~ ^(parity|narrow|landscape|tablet|phone|sections)$ ]];then
+if [[ "$suite" =~ ^(release-art|parity|narrow|landscape|tablet|phone|sections)$ ]];then
     # Match the exact set rendered by this installed APK. The probe fails
     # before PASS on any missing scene or layout assertion.
     mapfile -t shots < <(grep -E '^rs-[0-9]+-[A-Za-z0-9-]+$' "$report")
     case "$suite" in
+        release-art) viewports=(390 320 720 800);minimum=13;;
         parity) viewports=(390 320 720 800);minimum=47;;
         phone) viewports=(390);minimum=31;;
         sections) viewports=(390);minimum=20;;
@@ -87,7 +88,9 @@ if [[ "$suite" =~ ^(parity|narrow|landscape|tablet|phone|sections)$ ]];then
     esac
     [[ ${#shots[@]} -ge $minimum ]] || exit 6
     for viewport in "${viewports[@]}";do
-        grep -qx "rs-$viewport-wave" "$report" || exit 6
+        required=wave
+        if [[ $suite == release-art ]];then required=updates;fi
+        grep -qx "rs-$viewport-$required" "$report" || exit 6
     done
 fi
 if (( ${#shots[@]} ));then

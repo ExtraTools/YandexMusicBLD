@@ -17,6 +17,12 @@ static inline float sample(const uint8_t *p, int fp) {
     return (float)v * (1.f / 32768.f);
 }
 
+/* Keep a little side signal for material mixed out of phase. */
+static inline float mix(const uint8_t *p, int channels, int bytes, int fp) {
+    float x = sample(p, fp);
+    return channels >= 2 ? .62f * x + .38f * sample(p + bytes, fp) : x;
+}
+
 JNIEXPORT jint JNICALL Java_app_local_yandexmusicbld_PulseSpectrum_filter(
         JNIEnv *env, jclass type, jobject packet, jint start, jint frames,
         jint channels, jint step, jboolean fp, jfloat bass, jfloat air, jfloatArray state) {
@@ -35,13 +41,39 @@ JNIEXPORT jint JNICALL Java_app_local_yandexmusicbld_PulseSpectrum_filter(
     if ((*env)->ExceptionCheck(env)) return 0;
     float low = v[0], deep = v[1], presence = v[2];
     float sumLow = v[3], sumMiddle = v[4], sumHigh = v[5];
+    /* Average before decimation so a tone near rate/step cannot masquerade
+     * as bass. Add the within-group variance to the treble at the high-pass
+     * filter's Nyquist gain. The three filters still run only once per group. */
+    float gain = 2.f * (1.f - air) / (2.f - air);
+    float scale = 1.f / step;
     int count = 0;
     for (int i = 0; i < frames; i += step) {
         const uint8_t *p = data + start + i * stride;
-        float mono = sample(p, fp);
-        /* Keep a little side signal for material mixed out of phase. */
-        if (channels >= 2) mono = .62f * mono + .38f * sample(p + bytes, fp);
-        if (fp && (!isfinite(mono) || mono < -8.f || mono > 8.f)) continue;
+        int n = frames - i < step ? frames - i : step;
+        float mono = mix(p, channels, bytes, fp);
+        if (fp && !(fabsf(mono) <= 8.f)) continue;
+        if (n == 2) {
+            /* At 44.1/48 kHz the variance is just the squared half-difference. */
+            float next = mix(p + stride, channels, bytes, fp);
+            if (fp && !(fabsf(next) <= 8.f)) continue;
+            float diff = .5f * gain * (mono - next);
+            sumHigh += diff * diff;
+            mono = .5f * (mono + next);
+        } else if (n > 2) {
+            float energy = mono * mono;
+            int j = 1;
+            for (; j < n; j++) {
+                float x = mix(p + j * stride, channels, bytes, fp);
+                if (fp && !(fabsf(x) <= 8.f)) break;
+                mono += x;
+                energy += x * x;
+            }
+            if (j < n) continue;
+            float inv = n == step ? scale : 1.f / n;
+            mono *= inv;
+            float variance = energy * inv - mono * mono;
+            if (variance > 0) sumHigh += gain * gain * variance;
+        }
         low += bass * (mono - low);
         deep += bass * (low - deep);
         presence += air * (mono - presence);

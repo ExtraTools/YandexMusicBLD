@@ -9,6 +9,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class PlayTiming implements Runnable {
     private static final AtomicInteger flows=new AtomicInteger();
     static int flow(){return flows.incrementAndGet();}
+    private static final AtomicInteger processAttempts=new AtomicInteger();
+    private final AtomicInteger attempts;
     private final Handler h;
     private long begin=-1,command,started,lastAt,stallAt;
     private int attempt,anchor,lastPosition;
@@ -25,13 +27,15 @@ final class PlayTiming implements Runnable {
             if(waiting<30000)h.postDelayed(this,waiting<10000?7500:20000);
         }
     };
-    PlayTiming(Handler handler){h=handler;}
+    PlayTiming(Handler handler){this(handler,processAttempts);}
+    PlayTiming(Handler handler,AtomicInteger sequence){h=handler;attempts=sequence;}
     boolean pending(){return begin>=0;}
-    void request(String cause,long issued){
+    void request(String cause,long issued){request(cause,issued,Journal.now());}
+    void request(String cause,long issued,long received){
         stop();
         if(!Journal.enabled())return;
-        kind=cause;attempt++;
-        command=Journal.now();
+        kind=cause;attempt=attempts.incrementAndGet();
+        command=received;
         begin=issued>0&&issued<=command?issued:command;
         Journal.operation("play_request",kind,attempt,new TraceLine().n("dispatch_ms",command-begin));
         h.postDelayed(watchdog,3500);

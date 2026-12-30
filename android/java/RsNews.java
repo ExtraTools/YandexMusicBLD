@@ -89,7 +89,7 @@ final class RsNews {
         final Shader left,fade;
         Banner(Main m,int w,int h,int base,int color,int edge){
             super(m);paper=base;accent=color;pad=dp(edge);
-            ReleaseImages.request(this,false);
+            ReleaseImages.requestNews(this);
             left=new LinearGradient(0,0,dp(w)*.62f,0,0x9918050f,0x00100913,Shader.TileMode.CLAMP);
             fade=new LinearGradient(0,0,0,dp(h),new int[]{0x35000000,0,base&0xffffff,base},
                 new float[]{0,.43f,.65f,1},Shader.TileMode.CLAMP);

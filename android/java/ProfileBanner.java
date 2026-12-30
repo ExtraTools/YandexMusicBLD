@@ -17,6 +17,17 @@ import static app.local.yandexmusicbld.Main.W;
 /** Profile artwork is a single fixed scene. Camera and layout scale with
  * the safe insets while avatar, controls and name stay native and static. */
 final class ProfileBanner extends FrameLayout {
+    private static Bitmap wordmark;
+    private static Bitmap brand(Main m){
+        if(wordmark==null){
+            BitmapFactory.Options options=new BitmapFactory.Options();
+            options.inSampleSize=m.getResources().getDisplayMetrics().density>3f?2:4;
+            options.inScaled=false;
+            wordmark=BitmapFactory.decodeResource(m.getResources(),R.drawable.bld_logo,options);
+            if(wordmark!=null)wordmark.setHasMipMap(true);
+        }
+        return wordmark;
+    }
     private final Paint wash=new Paint(Paint.DITHER_FLAG);
     private final Paint scene=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
     private final Paint contrast=new Paint(Paint.DITHER_FLAG);
@@ -31,7 +42,7 @@ final class ProfileBanner extends FrameLayout {
     private final Runnable frame=this::drawNext;
     private final Main host;
     private final int inset;
-    private boolean scheduled;
+    private boolean scheduled,emptyFrame;
     private long revealed,previous;
     private float phase;
     private PulseChrome artwork;
@@ -49,7 +60,9 @@ final class ProfileBanner extends FrameLayout {
     }
     void loaded(PulseChrome image){
         artwork=image;
-        if(isAttachedToWindow()&&RsStrip.effects())revealed=SystemClock.uptimeMillis();
+        // Let the page transition reveal an already loaded poster. Starting a
+        // second fade from black would hide it for the first few frames.
+        if(emptyFrame&&isAttachedToWindow()&&RsStrip.effects())revealed=SystemClock.uptimeMillis();
         invalidate();wake();
     }
     @Override protected void onAttachedToWindow(){
@@ -79,10 +92,14 @@ final class ProfileBanner extends FrameLayout {
         if(w<=0||h<=0)return;
         // The studio highlights end behind the text, not on top of it.
         int base=INK&0xffffff;
-        wash.setShader(new LinearGradient(0,inset,0,h,
-            new int[]{0x6a000000,0x0b000000,0x00000000,base|0x18000000,
+        // Give the two tallest rays room to fade into the black header.
+        // Use the same gradient for the first frame and the live surface.
+        float edge=Math.max(0,target.top);
+        float feather=Math.min(.09f,dp(12)/Math.max(1f,h-edge));
+        wash.setShader(new LinearGradient(0,edge,0,h,
+            new int[]{0xff000000,0x48000000,0x0b000000,0x00000000,base|0x18000000,
                 base|(light?0xd9000000:0x24000000),base|(light?0xf6000000:0x5c000000),INK},
-            new float[]{0,.17f,.38f,.46f,.64f,.85f,1},Shader.TileMode.CLAMP));
+            new float[]{0,feather,.17f,.38f,.46f,.64f,.85f,1},Shader.TileMode.CLAMP));
         Shader text=new RadialGradient(0,0,1,new int[]{INK,base|0xee000000,base|0x18000000,base},
             new float[]{0,.42f,.89f,1},Shader.TileMode.CLAMP);
         Matrix matrix=new Matrix();
@@ -139,7 +156,11 @@ final class ProfileBanner extends FrameLayout {
         wake();
     }
     @Override protected void onDraw(Canvas canvas){
-        if(artwork==null||surface!=null&&canvas.isHardwareAccelerated()&&surface.presented())return;
+        if(artwork==null){
+            artwork=PulseChrome.current();
+            if(artwork==null){emptyFrame=true;return;}
+        }
+        if(surface!=null&&canvas.isHardwareAccelerated()&&surface.presented())return;
         float fade=revealed==0?1:Math.min(1,(SystemClock.uptimeMillis()-revealed)/185f);
         scene.setAlpha(Math.round(255*fade*fade*(3-2*fade)));
         canvas.drawBitmap(artwork.still,null,target,scene);
@@ -182,12 +203,11 @@ final class ProfileBanner extends FrameLayout {
         ((FrameLayout.LayoutParams)tools.getLayoutParams()).topMargin=top;
         tools.setPadding(dp(gutter-10),0,dp(gutter-5),0);
         m.add(tools,m.icon("back","back","Назад",WHITE,21),44,48);
-        m.add(tools,new Art(m,"nav_wave",0xffffeb00,26),26,28);
-        m.spacer(tools,6);
-        TextView edition=m.add(tools,m.one("BLD",20,800,WHITE),0,36,1);
-        edition.setTextSize(TypedValue.COMPLEX_UNIT_DIP,20);
-        edition.setTextScaleX(1.02f);edition.getPaint().setTextSkewX(-.15f);
-        edition.setLetterSpacing(-.04f);edition.setShadowLayer(dp(4),0,dp(1),0x80000000);
+        ImageView edition=m.add(tools,new ImageView(m),90,32);
+        edition.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        edition.setImageBitmap(brand(m));
+        edition.setContentDescription("BLD");
+        m.add(tools,new View(m),0,1,1);
         tool(m,tools,"menu",member?"account":"login",member?"Выйти из аккаунта":"Войти через Яндекс");
 
         String who=get("profileName").trim(),login=get("login").trim();

@@ -34,7 +34,7 @@ final class Playback {
 
 public final class PlayTimingTest {
     private final Handler h=new Handler();
-    private final PlayTiming timing=new PlayTiming(h);
+    private final PlayTiming timing=new PlayTiming(h,new java.util.concurrent.atomic.AtomicInteger());
     private final Deck deck=new Deck();
 
     private PlayTimingTest(){
@@ -250,7 +250,18 @@ public final class PlayTimingTest {
         idle();
     }
 
+    private void recreate(){
+        for(int i=1;i<=2;i++){
+            PlayTiming service=new PlayTiming(h);
+            service.request("auto",h.now,h.now);
+            expect("play_request auto "+i,"dispatch_ms=0");
+            service.stop();
+            expect("play_interrupted auto 0","attempt="+i);
+        }
+        idle();
+    }
     public static void main(String[] args){
+        new PlayTimingTest().recreate();
         new PlayTimingTest().delayedRead();
         new PlayTimingTest().superseded();
         new PlayTimingTest().watchdog();

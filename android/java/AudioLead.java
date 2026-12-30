@@ -19,8 +19,14 @@ final class AudioLead {
     private volatile boolean demanded;
     private volatile boolean cancelled;
     private boolean tried;
+    // A queued lookup or a reconnect may outlive the Wi-Fi network that
+    // scheduled it. Never enlarge a request that started on mobile data.
+    static int allowedBudget(int planned){
+        int network=Net.transport();
+        if(network==2)return planned;
+        return network==1&&!on("wifi")?RangeFile.BLOCK:0;
+    }
     AudioLead(Track track,String quality,int epoch,int budget,int flow){
-        Journal.event("prefix_requested",budget,new TraceLine().n("flow",flow));
         task=new FutureTask<>(()->{
             Net.guard();
             if(on("offline")||!Net.signed()||Transfers.saved(track)||StreamCache.find(track)!=null)return null;
@@ -30,18 +36,20 @@ final class AudioLead {
             long lookup=Journal.elapsed(begin);
             Net.guard();
             if(demanded||cancelled||on("offline")||Transfers.saved(track))return stream;
-            if(on("wifi")&&Net.transport()!=2)return stream;
+            int limit=allowedBudget(budget);
+            if(limit==0)return stream;
+            Journal.event("prefix_requested",limit,new TraceLine().n("flow",flow));
             try{
-                StreamCache data=StreamCache.preview(track,stream,quality,budget);
+                StreamCache data=StreamCache.preview(track,stream,quality,limit);
                 tried=true;
                 if(data!=null){
                     data.flow=flow;
                     staged.set(data);
                     if(cancelled)throw new InterruptedIOException();
                     int bytes=data.warm(()->demanded||cancelled);
-                    if(!cancelled)Journal.event("next_prefix",bytes,Journal.span(begin).n("limit",budget).n("lookup_ms",lookup).n("flow",flow));
+                    if(!cancelled)Journal.event("next_prefix",bytes,Journal.span(begin).n("limit",limit).n("lookup_ms",lookup).n("flow",flow));
                 }else if(!cancelled){
-                    Journal.event("prefix_miss",0,Journal.span(begin).n("limit",budget).n("lookup_ms",lookup).n("flow",flow));
+                    Journal.event("prefix_miss",0,Journal.span(begin).n("limit",limit).n("lookup_ms",lookup).n("flow",flow));
                 }
             }catch(IOException failure){
                 discard();

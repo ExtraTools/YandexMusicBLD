@@ -13,14 +13,16 @@ NAME = "YandexMusicBLD-" + current_version()[0]
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
     "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png",
-    "android/AndroidManifest.xml", "android/bridge.c", "android/pulse.c", "android/res/drawable/alpha.webp",
-    "android/assets/Manrope.ttf", "android/assets/update-wave.png", "android/assets/pulse-chrome.webp", "android/assets/pulse.frag", "android/assets/update-chrome.webp", "android/assets/wave.agsl", "tools/paths.json", "tests/clang",
+    "android/AndroidManifest.xml", "android/bridge.c", "android/pulse.c", "android/res/drawable-nodpi/bld_sun.webp", "android/res/drawable-nodpi/bld_logo.png",
+    "android/res/drawable-nodpi/alpha_bld.webp",
+    "android/assets/Manrope.ttf", "android/assets/update-wave.png", "android/assets/update-silk.png", "android/assets/pulse-chrome.webp", "android/assets/pulse.frag", "android/assets/wave.agsl", "tools/paths.json", "tests/clang",
 ]
 GLOBS = [
+    "android/assets/update/*/*.webp", "android/res/mipmap-*/ic_bld_foreground.png",
     "android/res/anim/*.xml", "android/res/drawable-nodpi/station_light.png",
     "android/java/*.java", "android/assets/*.txt", "android/res/values*/*.xml", "android/res/drawable/*.xml", "android/res/mipmap-anydpi-*/*.xml", "blood/*.blood",
     "tests/compare.html", "tests/*.py", "tests/*.sh", "tests/*.c", "tests/*.java", "tests/java/*.java", "tests/clock/*.java",
-    "tools/*.py", "docs/*.md", "docs/*.svg", "docs/*.example.json",
+    "tools/*.py", "tools/ReleaseSilk.java", "docs/*.md", "docs/*.svg", "docs/*.example.json",
 ]
 
 def archive(out):

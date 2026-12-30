@@ -72,7 +72,8 @@ class Art extends View {
     String version=Updates.version,status="Версия Alpha";
     boolean available;
     void badge(String target,String hint,boolean upgrade){
-        if(target.matches("0\\.[0-9]{1,4}\\.[0-9]{1,4}"))version=target;
+        String number=ReleaseDigits.base(target);
+        version=number.isEmpty()?Updates.version:number;
         status=hint;available=upgrade;check=Updates.lastSpin;
         setContentDescription("BLD Alpha "+version+". "+hint);
     }

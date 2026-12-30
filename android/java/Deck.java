@@ -2,15 +2,21 @@ package app.local.yandexmusicbld;
 
 import android.media.*;
 import android.net.Uri;
+import android.os.CancellationSignal;
 import java.io.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import static app.local.yandexmusicbld.Core.*;
 
 // Source binding and closing may block on a document provider or a socket.
 // A player only joins the main-thread state machine after binding succeeded.
 final class Deck {
     private static final ExecutorService opening=Workers.pool("open",2);
+    // A provider can ignore cancellation or present offline files backed by
+    // cloud storage. Never block network/downloaded tracks behind its IPC.
+    private static final ExecutorService documents=Workers.pool("document",2);
     private static final ExecutorService closing=Workers.pool("close",1);
+    private volatile CancellationSignal documentRequest;
     final Track track;
     final int flow=PlayTiming.flow();
     boolean reusedPrefix;
@@ -20,6 +26,14 @@ final class Deck {
     final Playback service;
     private volatile boolean closed;
     boolean opening(){return !closed&&!ready;}
+    // A completed download may arrive before the lookup, during HTTP
+    // headers, or while opening a cached copy. Only the main looper can
+    // replace a deck, and never after Prepared has published it as ready.
+    private final AtomicBoolean resolving=new AtomicBoolean();
+    boolean redirectToDownload(){
+        return opening()&&("cache".equals(medium)||!localOnly&&!local&&
+            (resolving.compareAndSet(true,false)||"stream".equals(medium)));
+    }
     private final MediaRequest openingRequest=new MediaRequest();
     private FirstWave.Link link;
     private AudioLead lead;
@@ -64,10 +78,11 @@ final class Deck {
     // before bind() has published the player to the main looper.
     private volatile StreamCache openingStream;
     boolean ready,local,buffering,holdPrefetch;
-    int startAt,lastPosition,knownDuration;
+    int startAt,lastPosition,knownDuration,seekRevision;
     boolean retried;
     int routeAttempts;
-    String label="",url="",medium="";
+    String label="",url="";
+    volatile String medium="";
     int channels,bits;
     private AudioHeader metadata;
     private long sizeBytes;
@@ -94,11 +109,15 @@ final class Deck {
                 if(source==null){
                     // Resolve by account and track ID even if the wave supplied a new
                     // Track object and the UI has not indexed the download yet.
+                    resolving.set(true);
                     boolean downloaded=Transfers.saved(track);
                     File file=downloaded?null:StreamCache.find(track);
+                    // A promotion between the two probes can make both miss.
+                    if(!downloaded&&file==null&&on("musicCache"))downloaded=Transfers.saved(track);
                     String cmd=call("source","local",track.local()?1:0,"signed",Net.signed()?1:0,
                         "offline",get("offline"),"saved",downloaded?1:0,"cached",file!=null?1:0);
                     medium=cmd;
+                    if(!"stream".equals(cmd)&&!resolving.compareAndSet(true,false))return;
                     if(localOnly&&"stream".equals(cmd)){lostLocalSource();return;}
                     if(lead!=null&&!"stream".equals(cmd))lead.cancel();
                     Journal.operation("audio_source",cmd,startAt,new TraceLine().n("flow",flow).n("ms",Journal.elapsed(begin)));
@@ -117,6 +136,7 @@ final class Deck {
                             Net.Stream src=lead==null?null:lead.take();
                             boolean reused=src!=null;
                             if(!reused)src=link==null?Net.source(track,quality):link.get();
+                            if(!resolving.compareAndSet(true,false))return;
                             Journal.event("stream_resolved_ms",Journal.elapsed(began),new TraceLine().n("flow",flow).n("lead",reused?1:0));
                             source=src.url;fmt=src.label;
                             if(closed||epoch!=Net.epoch||on("offline"))throw new InterruptedIOException();
@@ -150,16 +170,38 @@ final class Deck {
                 p=new MediaPlayer();p.setAudioAttributes(service.attrs());
                 p.setWakeMode(app,android.os.PowerManager.PARTIAL_WAKE_LOCK);
                 if(source.startsWith("content:")){
-                    try(android.content.res.AssetFileDescriptor fd=app.getContentResolver().openAssetFileDescriptor(Uri.parse(source),"r")){
-                        if(fd==null)throw new IOException();
-                        sizeBytes=fd.getLength();p.setDataSource(fd);
-                    }
+                    CancellationSignal request=new CancellationSignal();
+                    documentRequest=request;
+                    long documentAt=Journal.now();
+                    try{
+                        if(closed)throw new InterruptedIOException();
+                        try(android.content.res.AssetFileDescriptor fd=app.getContentResolver().openAssetFileDescriptor(Uri.parse(source),"r",request)){
+                            if(closed)throw new InterruptedIOException();
+                            if(fd==null)throw new IOException();
+                            sizeBytes=fd.getLength();
+                            Journal.event("document_open_ms",Journal.elapsed(documentAt),new TraceLine().n("flow",flow));
+                            p.setDataSource(fd);
+                        }
+                    }finally{documentRequest=null;}
                 }else if(source.startsWith("file:")){
-                    String path=Uri.parse(source).getPath();
-                    sizeBytes=new File(path).length();
-                    try{metadata=AudioHeader.inspect(new File(path));}catch(IOException ignored){}
+                    File file=new File(Uri.parse(source).getPath());
+                    // A cache hit can be renamed to a permanent download
+                    // before its completion callback reaches the looper.
+                    // Pin the file by descriptor and retry only that move.
+                    RandomAccessFile input;
+                    try{input=new RandomAccessFile(file,"r");}
+                    catch(FileNotFoundException missing){
+                        if(!"cache".equals(medium)||closed||epoch!=Net.epoch||!Transfers.saved(track))throw missing;
+                        file=Transfers.file(track);
+                        source=Uri.fromFile(file).toString();fmt="";medium="offline";
+                        input=new RandomAccessFile(file,"r");
+                    }
+                    try(RandomAccessFile opened=input){
+                        sizeBytes=opened.length();
+                        p.setDataSource(opened.getFD());
+                    }
+                    try{metadata=AudioHeader.inspect(file);}catch(IOException ignored){}
                     if("offline".equals(medium)&&metadata==null)fmt=DownloadStore.label(Net.uid(),track.id);
-                    p.setDataSource(path);
                 }
                 else if(data!=null){sizeBytes=data.getSize();p.setDataSource(data);}
                 else p.setDataSource(Net.url(source).toString());
@@ -187,7 +229,7 @@ final class Deck {
                 if(p!=null)p.release();if(data!=null)data.close();
             }
         };
-        if(track.local())opening.execute(openSource);
+        if(track.local())documents.execute(openSource);
         else opening.execute(()->Net.run(epoch,()->openingRequest.run(openSource)));
     }
     private void reject(String why){Net.ui.post(()->{if(!closed)service.deckError(this,why);});}
@@ -351,7 +393,9 @@ final class Deck {
         if(positionAt<0||now-positionAt>=24){
             try{
                 int ms=media.getCurrentPosition();
-                if(ms>=0){lastPosition=ms;positionAt=now;}
+                // A slow Binder round-trip can exceed the entire sampling
+                // window. Share the result from when it actually arrived.
+                if(ms>=0){lastPosition=ms;positionAt=android.os.SystemClock.uptimeMillis();}
             }catch(IllegalStateException ignored){}
         }
         return lastPosition;
@@ -391,6 +435,10 @@ final class Deck {
         if(bufferAt>0)Journal.event("buffer_interrupted",Journal.elapsed(bufferAt),new TraceLine().n("flow",flow));
         Artwork.audioOpened(this);
         openingRequest.cancel();
+        CancellationSignal request=documentRequest;
+        if(request!=null)closing.execute(()->{
+            try{request.cancel();}catch(RuntimeException ignored){}
+        });
         StreamCache pending=openingStream;
         if(pending!=null)pending.close();
         if(signalRequest!=null)signalRequest.cancel();

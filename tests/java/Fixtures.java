@@ -21,10 +21,13 @@ final class Fixtures {
     static final java.util.concurrent.atomic.AtomicInteger blockedRequests=new java.util.concurrent.atomic.AtomicInteger();
     static volatile boolean measureWave;
     static volatile long savedWave;
+    static volatile String streamQuality;
     static final java.util.concurrent.atomic.AtomicInteger audioOpens=new java.util.concurrent.atomic.AtomicInteger();
     static volatile java.util.concurrent.CountDownLatch coversStarted,coversRelease;
     static volatile java.util.concurrent.CountDownLatch audioStall,disconnected;
     static volatile boolean disconnectOnMain;
+    static volatile String stallTrack="",stallPhase="";
+    static volatile java.util.concurrent.CountDownLatch publishedFile,finishDownload;
     // Only the transport suite enables this gate. Other suites (including
     // the timed run) never stall the source lookup.
     static volatile String blockedStream="";
@@ -337,6 +340,7 @@ final class Fixtures {
             }else for(int i:new int[]{3,2,6,4})rows.put(new JSONObject().put("track",track(i)));
             obj.put("sequence",rows).put("radioSessionId","test-session").put("batchId","test-batch");
         }else if(path.equals("/get-file-info")){
+            streamQuality=android.net.Uri.parse(address).getQueryParameter("quality");
             String gate=blockedStream;
             if(!gate.isEmpty()&&dest.getQuery().contains("trackId="+gate+"&")){
                 blockedStreamReads.incrementAndGet();
@@ -353,7 +357,9 @@ final class Fixtures {
             }
             if(streamError!=0){blockedRequests.incrementAndGet();throw new Net.Status(streamError);}
             if(!dest.getQuery().contains("sign="))throw new IOException();
-            if(!ramFormat.isEmpty()){
+            if(!stallTrack.isEmpty()&&dest.getQuery().contains("trackId="+stallTrack+"&")){
+                obj.put("downloadInfo",new JSONObject().put("codec","flac").put("url","https://audio.invalid/stalled-"+stallPhase));
+            }else if(!ramFormat.isEmpty()){
                 obj.put("downloadInfo",new JSONObject().put("codec","m4a".equals(ramFormat)?"aac-mp4":ramFormat)
                     .put("url","https://audio.invalid/window/test."+ramFormat));
             }else if(dest.getQuery().contains("trackId=44088&")){
@@ -484,7 +490,8 @@ final class Fixtures {
                 }
             };
         }
-        public int getResponseCode(){
+        public int getResponseCode()throws IOException{
+            if(audioStall!=null&&getURL().getPath().equals("/stalled-headers"))stall();
             if(preview&&(!("bytes="+at+"-"+requestedEnd).equals(getRequestProperty("Range"))||
                     !"identity".equals(getRequestProperty("Accept-Encoding"))))
                 throw new AssertionError("incorrect HTTP preview headers");
@@ -497,6 +504,13 @@ final class Fixtures {
             return "ETag".equals(name)?"qa":null;
         }
         public void disconnect(){
+            java.util.concurrent.CountDownLatch sent=publishedFile,release=finishDownload;
+            if(sent!=null&&release!=null&&!range&&getURL().getHost().equals("audio.invalid")){
+                sent.countDown();
+                try{
+                    if(!release.await(45,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("post-rename fixture timeout");
+                }catch(InterruptedException interrupted){throw new AssertionError(interrupted);}
+            }
             java.util.concurrent.CountDownLatch done=disconnected;
             if(done!=null&&getURL().getPath().startsWith("/stalled-")){
                 if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())disconnectOnMain=true;

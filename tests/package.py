@@ -27,10 +27,10 @@ def verify(apk, prior=None):
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='8' versionName='0.1.1cbt6'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='9' versionName='0.1.1cbt7'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.1.1cbt6 (8), BLD application ID, SDK 26/35, ARM64")
+        "0.1.1cbt7 (9), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
         prototype="name='app.local.yandexmusicbld' versionCode='1' versionName='0.1.0'" in old
@@ -39,7 +39,8 @@ def verify(apk, prior=None):
         second="name='app.local.yandexmusicbld' versionCode='4' versionName='0.1.1cbt2'" in old
         third="name='app.local.yandexmusicbld' versionCode='5' versionName='0.1.1cbt3'" in old
         fourth="name='app.local.yandexmusicbld' versionCode='6' versionName='0.1.1cbt4'" in old
-        check(prototype or published or preview or second or third or fourth,
+        firstCbt6="name='app.local.yandexmusicbld' versionCode='8' versionName='0.1.1cbt6'" in old
+        check(prototype or published or preview or second or third or fourth or firstCbt6,
               "previous APK is a compatible BLD 0.1.0 or 0.1.1 preview")
         check(signed(prior)==original,"matches the signing certificate of the previous APK")
         def code(badging):
@@ -57,6 +58,21 @@ def verify(apk, prior=None):
         check(z.testzip() is None and len(z.namelist())==len(set(z.namelist())),"archive structure and CRC")
         check(all(entry.date_time==(1980,1,1,0,0,0) for entry in z.infolist()),"fixed ZIP timestamps for repeatable builds")
         names=z.namelist()
+        chrome={f"assets/update/{material}/{d}.webp" for d in range(10)
+                for material in ("yellow","green","red","green-pulse","red-pulse")}
+        chrome.update({"assets/update/yellow/dot.webp","assets/update/yellow/alpha-star.webp"})
+        check({p for p in names if p.startswith("assets/update/")}==chrome
+              and "assets/update-chrome.webp" not in names,"mobile version artwork and no obsolete atlas")
+        check("assets/update-silk.png" in names and "res/drawable/alpha.webp" not in names,
+              "pre-rendered gold update background and no obsolete launcher")
+        marks=[p for p in names if p.startswith("res/drawable-nodpi") and p.endswith("/alpha_bld.webp")]
+        check(len(marks)==1 and z.read(marks[0])!=z.read("assets/update/yellow/alpha-star.webp"),
+              "separate home and updates alpha-star marks")
+        for image in ("bld_logo.png","bld_sun.webp"):
+            check(sum(p.startswith("res/drawable-nodpi") and p.endswith("/"+image) for p in names)==1,
+                  "BLD Sun 06 "+image)
+        check(sum(p.endswith("/ic_bld_foreground.png") for p in names)==5,
+              "BLD Sun foregrounds for all five Android densities")
         png=[p for p in names if p.startswith("assets/test.") or p.lower().endswith((".key",".jks",".p12",".keystore",".rs",".slint",".m4a",".flac",".mp3"))]
         check(not png,"no signing stores, test media or old client sources")
         dex=z.read("classes.dex")
@@ -77,6 +93,6 @@ def verify(apk, prior=None):
                   not (set(deps)-safe), "AArch64 ELF, dependencies and 16 KiB segments · "+path.name)
     print("SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),apk.name)
 if __name__=="__main__":
-    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.1cbt6-arm64-v8a.apk",
+    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.1cbt7-arm64-v8a.apk",
            Path(sys.argv[2]) if len(sys.argv)>2 else None)
 

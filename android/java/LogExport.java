@@ -30,7 +30,9 @@ final class LogExport extends OutputStream {
     }
     private final Sample change=new Sample("Смена трека"),resume=new Sample("Возобновление"),
         start=new Sample("Запуск трека"),retry=new Sample("Восстановление воспроизведения"),
-        source=new Sample("До выбора источника"),command=new Sample("До команды плееру"),
+        restart=new Sample("С начала трека"),pause=new Sample("Пауза"),
+        source=new Sample("До назначения декодера"),command=new Sample("До команды плееру"),
+        api=new Sample("Ответ API"),opened=new Sample("Открытие файла"),
         buffer=new Sample("Буферизация"),seek=new Sample("Перемотка"),
         screen=new Sample("Открытие экрана"),link=new Sample("Получение ссылки"),
         net=new Sample("Открытие потока"),image=new Sample("Загрузка приоритетной обложки");
@@ -80,10 +82,14 @@ final class LogExport extends OutputStream {
                 if(row.startsWith(" resume ",end)||row.startsWith(" gain ",end))metric=resume;
                 else if(row.startsWith(" select ",end)||row.startsWith(" start ",end))metric=start;
                 else if(row.startsWith(" retry ",end))metric=retry;
+                else if(row.startsWith(" restart ",end))metric=restart;
                 else metric=change;
                 break;
             case "play_failed":failed++;return;
             case "play_source":metric=source;break;
+            case "pause_ms":metric=pause;break;
+            case "document_open_ms":metric=opened;break;
+            case "api_response":api.record(LogEvent.number(row,"ms",-1));return;
             case "play_start_ms":metric=command;break;
             case "buffer_end":buffer.record(LogEvent.number(row,"ms",-1));return;
             case "seek_ms":metric=seek;break;
@@ -106,7 +112,7 @@ final class LogExport extends OutputStream {
     void finish()throws IOException{
         if(!pinned.isEmpty()&&!found)put("# Последний сохранённый сбой\n"+pinned+"\n");
         put("# Сводка · до 200 последних измерений каждого вида\n");
-        for(Sample s:new Sample[]{start,change,resume,retry,source,command,seek,buffer,link,net,image,screen})put(s.describe());
+        for(Sample s:new Sample[]{start,change,resume,pause,restart,retry,source,command,seek,buffer,link,net,api,opened,image,screen})put(s.describe());
         if(failed>0)put("# Ошибок воспроизведения за весь журнал · "+failed+"\n");
         if(rejected>0||used>0)put("# Пропущено повреждённых строк "+(rejected+(used>0?1:0))+"\n");
         out.flush();

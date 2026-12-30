@@ -6,7 +6,6 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.Process;
-import android.os.SystemClock;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.concurrent.ExecutorService;
@@ -21,21 +20,38 @@ final class ProfileAudio extends PulseMotion {
     private Session session;
     private Deck source;
     private long checked,lastRetry;
-    private int retries;
+    private int retries,seekRevision;
     private final ProgressClock clock=new ProgressClock();
 
     void stop(){
+        releaseSession();
+        resetMotion();
+    }
+    private void releaseSession(){
         if(session!=null){session.stop();session=null;}
         source=null;checked=0;retries=0;
     }
     void advance(long now,float dt,SeekStrip strip){
         Deck playing=Playback.audible();
+        // A short seek temporarily silences the same deck. Keep its
+        // decoder and cached bins until the new position is confirmed.
+        if(playing==null&&source!=null&&source.ready&&source.seekAt!=0&&Playback.playing()){
+            apply(0,dt);
+            return;
+        }
         if(playing!=source){
-            stop();
+            releaseSession();
             source=playing;
+            if(playing!=null){seekRevision=playing.seekRevision;resetMotion();}
         }
         int levels=0;
         if(playing!=null){
+            // Repeat-one may finish a seek entirely between display ticks.
+            boolean seek=seekRevision!=playing.seekRevision;
+            if(seek){
+                seekRevision=playing.seekRevision;
+                checked=0;retries=0;resetMotion();
+            }
             int pos=strip==null?-1:strip.playhead(now);
             if(pos<0){
                 if(checked==0||now-checked>245){
@@ -47,14 +63,17 @@ final class ProfileAudio extends PulseMotion {
             // A GPU stall or a slow seek can outlive a decoder burst. Keep
             // the old bucket until the playhead moves, then resume at the
             // current media timestamp, never by starting the song over.
-            if(session==null||session.idleAt>=0&&Math.abs(pos-session.idleAt)>110||
+            if(session!=null)session.move(pos,seek);
+            if(session==null||session.missedSeek()||session.idleAt>=0&&Math.abs(pos-session.idleAt)>110||
                     session.starved&&now-lastRetry>(retries<2?2300:15000)){
-                if(session!=null){session.stop();retries++;}
+                if(session!=null){
+                    session.stop();
+                    if(session.starved&&!seek)retries++;
+                }
                 lastRetry=now;
                 session=new Session(playing,pos);
                 if(session.buffer!=null||session.file!=null)worker.execute(session);
             }
-            session.move(pos);
             levels=session.spectrum.at(pos);
             if(levels!=0)retries=0;
         }
@@ -65,31 +84,39 @@ final class ProfileAudio extends PulseMotion {
         private final StreamCache buffer;
         private final String file;
         private final int epoch,duration;
-        private volatile int requested;
+        private volatile int requested,revision,finished=-1;
         private volatile boolean stopped;
         volatile boolean starved;
         volatile int idleAt=-1;
         Session(Deck source,int pos){
-            buffer=source.cache;epoch=Net.epoch;duration=source.track.ms;
+            buffer=source.cache;epoch=Net.epoch;duration=source.length();
             // Do not reopen arbitrary cloud document providers for visuals.
             // App downloads/cache and local MediaStore music are safe.
             String link=source.local?source.url:"";
             file=link.startsWith("file:")||link.startsWith("content://media/")?link:null;
             requested=pos;
         }
-        void move(int pos){
-            if(Math.abs(pos-requested)<95)return;
-            synchronized(this){requested=pos;notifyAll();}
+        void move(int pos,boolean seek){
+            boolean missing=seek&&!spectrum.contains(pos);
+            if(!missing&&Math.abs(pos-requested)<95)return;
+            synchronized(this){
+                requested=pos;
+                if(missing)revision++;
+                notifyAll();
+            }
         }
+        // A seek can race the final output packet. Record which request
+        // the worker actually decoded instead of relying on its liveness.
+        boolean missedSeek(){return finished>=0&&finished!=revision;}
         synchronized void stop(){stopped=true;notifyAll();}
         private boolean alive(){return !stopped&&epoch==Net.epoch;}
-        private synchronized boolean hasDemand(long decoded)throws InterruptedException{
+        private synchronized boolean hasDemand(long decoded,int seen)throws InterruptedException{
             // Decode in small bursts a fraction of a second ahead. If the
             // screen stops requesting updates, give the codec back to Android.
-            while(alive()&&decoded>requested+780&&decoded<requested+1500){
+            while(alive()&&seen==revision&&decoded>requested+780&&decoded<requested+1500){
                 int before=requested;
                 wait(1900);
-                if(before==requested){idleAt=before;return false;}
+                if(before==requested&&seen==revision){idleAt=before;return false;}
             }
             return alive();
         }
@@ -117,7 +144,7 @@ final class ProfileAudio extends PulseMotion {
             return pos+Math.min(lead,duration-pos-330);
         }
         private void analyse()throws IOException,InterruptedException{
-            int started=requested;
+            int openingRevision=revision,started=requested;
             MediaExtractor reader=new MediaExtractor();
             MediaCodec codec=null;
             try{
@@ -142,23 +169,27 @@ final class ProfileAudio extends PulseMotion {
                 codec=MediaCodec.createDecoderByType(mime);
                 codec.configure(input,null,null,0);
                 if(!alive())return;
-                int origin=requested;
-                if(origin>150)reader.seekTo(catchUp(origin,origin-started)*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                int seen=revision,origin=requested;
+                if(origin>150){
+                    int target=seen==openingRevision?catchUp(origin,origin-started):origin;
+                    reader.seekTo(target*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                }
                 codec.start();
                 MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
                 long decoded=origin,seekAt=origin;
                 boolean end=false,floats=false;
                 int empty=0;
-                while(hasDemand(decoded)){
-                    int at=requested;
+                while(hasDemand(decoded,seen)){
+                    int change=revision,at=requested;
                     // Some extractors report the previous sync point several
                     // packets before the requested time. Decode through that
                     // preroll instead of flushing back to the same point.
-                    if(at<decoded-1500||at>decoded+960&&Math.abs(at-seekAt)>1200){
+                    if(change!=seen||at<decoded-1500||at>decoded+960&&Math.abs(at-seekAt)>1200){
                         long behind=at-decoded;
-                        int target=behind<4200?catchUp(at,behind):at;
+                        int target=change==seen&&behind<4200?catchUp(at,behind):at;
                         reader.seekTo(target*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
                         codec.flush();spectrum.clear();decoded=seekAt=at;end=false;empty=0;
+                        seen=change;
                     }
                     if(!end){
                         int slot=codec.dequeueInputBuffer(3000);
@@ -191,7 +222,8 @@ final class ProfileAudio extends PulseMotion {
                         }
                         codec.releaseOutputBuffer(index,false);
                         if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0){
-                            starved=buffer!=null;
+                            finished=seen;
+                            starved=buffer!=null&&(duration<=0||decoded+200<duration);
                             return;
                         }
                     }else if(++empty>220){idleAt=requested;return;}

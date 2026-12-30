@@ -49,12 +49,12 @@ final class RsReleases {
         int top=m.root.getPaddingTop();
         art.topInset(top);
         art.getLayoutParams().height+=top;
-        boolean available="new".equals(plan[3]);
-        String state=Updates.checking?"Проверяем обновления…":Updates.staging?(Updates.cancellable?"Загрузка · "+Updates.percent+"%":"Проверяем файл…"):
-            Updates.ready()?"Можно установить "+Updates.verifiedVersion:Updates.failed?"Проверка не удалась":
-            available?"Доступно для Android":Updates.checked?"На устройстве · Актуально":"На устройстве";
-        String version=Updates.ready()?Updates.verifiedVersion.split("cbt",2)[0]:plan[1];
-        art.badge(version,state,available||Updates.ready());
+        boolean available="new".equals(plan[3]),ready=Updates.ready();
+        String state=Updates.releaseLabel(available);
+        String version=ready?Updates.verifiedVersion.split("cbt",2)[0]:plan[1];
+        String full=ready?Updates.verifiedVersion:available?version:Updates.version;
+        art.badge(version,state,available||ready);
+        art.setContentDescription("BLD Alpha "+full+". "+state);
         m.alpha=art;
         m.layer(canvas,m.header,F,56,0,0,0);
         ((FrameLayout.LayoutParams)m.header.getLayoutParams()).topMargin=top;
@@ -82,7 +82,7 @@ final class RsReleases {
         return row;
     }
     String dock(String command,String label){
-        if("busy".equals(command))return Updates.checking?"Ищем новую версию…":"Проверяем файл…";
+        if("busy".equals(command))return Updates.checking?"Ищем новую версию…":Updates.transferLabel();
         if("cancelUpdate".equals(command)){
             LinearLayout row=foot(26,2);
             bar=m.add(row,new ProgressBar(m,null,android.R.attr.progressBarStyleHorizontal),0,8,1);
@@ -231,7 +231,9 @@ final class RsReleases {
         lines.setVisibility(top?View.VISIBLE:View.GONE);
         arrow.setRotation(top?0:180);
         row.setSelected(top);
-        row.setContentDescription("Версия "+version+", только Android"+(newer?", доступна":Updates.version.equals(version)?", установлена":""));
+        String details=newer?", доступна сборка "+Updates.next.code:
+            Updates.version.equals(version)?", установлена сборка "+Updates.build():"";
+        row.setContentDescription("Версия "+version+", только Android"+details);
         row.setOnClickListener(v->{
             // A feed can have 100 entries with 25 notes each. Only bind
             // the note views for releases the reader actually expands.

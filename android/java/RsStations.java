@@ -37,7 +37,33 @@ final class RsStations extends HorizontalScrollView {
     private long lastMove;
     private StationLight[] lights;
     private float offset;
-    private int home;
+    private Strip strip;
+    // A circular strip only works when two copies of a card cannot both
+    // appear at the edges. Short responses use a single centred row, with
+    // native scrolling for any overflow. All dimensions here are in pixels.
+    static final class Strip {
+        final int width,home,limit,active,step;
+        final float shift;
+        Strip(int count,int poolSize,int extent,int step,int tolerance){
+            this.step=step;
+            active=Math.min(count,poolSize);
+            if((count-1)*step<extent-tolerance){
+                home=0;limit=count;
+                width=count*step<=extent+tolerance?extent:count*step;
+                shift=(width-extent-(count-1)*step)*.5f;
+            }else{
+                home=200*count;limit=400*count;
+                width=extent+(limit-1)*step;
+                shift=0;
+            }
+        }
+        int first(int scroll){
+            return home==0?0:Math.round(scroll/(float)step-(active-1)*.5f);
+        }
+        float center(int ordinal){return ordinal*step+shift;}
+        float position(int scroll){return (scroll-home*step-shift)/step;}
+        int scroll(float offset){return home*step+Math.round(offset*step+shift);}
+    }
     private Runnable pending,afterScroll;
     private final Runnable settled=()->{
         if(touch)return;
@@ -75,7 +101,7 @@ final class RsStations extends HorizontalScrollView {
     private final class Band extends FrameLayout {
         Band(){super(m);}
         @Override protected void onMeasure(int ws,int hs){
-            int longWidth=rows.isEmpty()?extent:extent+(400*rows.size()-1)*step;
+            int longWidth=rows.isEmpty()?extent:strip.width;
             super.onMeasure(MeasureSpec.makeMeasureSpec(longWidth,MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(slotHeight,MeasureSpec.EXACTLY));
         }
@@ -134,8 +160,13 @@ final class RsStations extends HorizontalScrollView {
         }else if(fallback)offset=1;
         rows=new ArrayList<>(list);fallback=standard;
         marks=standard?Collections.emptyMap():MusicMark.plan(rows);
-        home=200*rows.size();placed=false;
+        // DP rounding can add a few pixels to a row that fits exactly.
+        strip=new Strip(rows.size(),pool.length,extent,step,dp(4));placed=false;
         for(int i=0;i<pool.length;i++){
+            if(i>=strip.active){
+                if(pool[i]!=null)pool[i].setVisibility(INVISIBLE);
+                continue;
+            }
             if(pool[i]==null){
                 pool[i]=new Slot();
                 band.addView(pool[i],new FrameLayout.LayoutParams(slotWidth,slotHeight));
@@ -143,12 +174,12 @@ final class RsStations extends HorizontalScrollView {
         }
         band.requestLayout();requestLayout();
     }
-    float position(){return placed?getScrollX()/(float)step-home:offset;}
+    float position(){return placed?strip.position(getScrollX()):offset;}
     int slots(){return pool.length;}
     @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
         super.onLayout(changed,left,top,right,bottom);
         if(!placed&&!rows.isEmpty()){
-            scrollTo(Math.round((home+offset%rows.size())*step),0);
+            scrollTo(strip.scroll(offset%rows.size()),0);
             placed=true;
         }
         place();
@@ -178,21 +209,22 @@ final class RsStations extends HorizontalScrollView {
     }
     private void place(){
         if(!placed||rows.isEmpty()||getWidth()<=0)return;
-        int first=getScrollX()/step-(pool.length-1)/2;
-        for(int k=0;k<pool.length;k++){
+        int first=strip.first(getScrollX());
+        for(int k=0;k<strip.active;k++){
             int ordinal=first+k;
-            Slot slot=pool[Math.floorMod(ordinal,pool.length)];
-            if(ordinal<0||ordinal>=400*rows.size()){slot.setVisibility(INVISIBLE);continue;}
+            Slot slot=pool[Math.floorMod(ordinal,strip.active)];
+            if(ordinal<0||ordinal>=strip.limit){slot.setVisibility(INVISIBLE);continue;}
             slot.setVisibility(VISIBLE);
             int i=ordinal%rows.size();String[] row=rows.get(i);
             if(row!=slot.item){
                 if(Arrays.equals(row,slot.item))slot.item=row;
                 else slot.fill(row);
             }
-            float d=Math.abs(ordinal*step-getScrollX())/density;
+            float center=strip.center(ordinal);
+            float d=Math.abs(center-getScrollX())/density;
             float proximity=effects?Math.max(0,1-d/148f):1;
             float top=rise(d);
-            slot.setTranslationX((getWidth()-slotWidth)*.5f+ordinal*step);
+            slot.setTranslationX((getWidth()-slotWidth)*.5f+center);
             slot.layoutDepth(proximity,top);
         }
     }

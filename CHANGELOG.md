@@ -1,17 +1,17 @@
 # История версий
 
-[Выпуск CBT6](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt6-build8) · [Изменения этой беты](CBT.md)
+[Выпуск CBT7](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt7-build9) · [Изменения этой беты](CBT.md)
 
-## [0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build8)
+## [0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build9)
 
 <!-- bld:android -->
 - Исправлен вылет при возврате к лайкам
-- Время переключения треков в журнале
-- Живой хром в такт музыке
-- Выбор качества и сброс волны
-- Предзагрузка следующего трека
-- Удаление скачанной музыки
-- Плавные переходы и обложки
+- Плеер заранее загружает следующий трек и сразу ищет скачанную копию
+- Скачанное можно удалить с телефона
+- Журнал показывает время запуска и пауз
+- У «Моей волны» появился сброс настроек
+- В профиле хром реагирует на музыку
+- В обновлениях цветом отмечены изменения номера версии
 
 ## [0.1.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2)
 

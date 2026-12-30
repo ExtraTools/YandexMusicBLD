@@ -58,7 +58,7 @@ def generate(screens, out, draft=False):
         options.append(f'<option value="{name}">{idx:02d}　{title}</option>')
         sections.append(f'<figure id="{name}" role="group" aria-label="{idx}. {title}"><img width="{w}" height="{h}" alt="{title}" src="data:image/png;base64,{data(path)}"><figcaption>{title}</figcaption></figure>')
     if not sections:raise ValueError("No screenshots")
-    result=(PAGE.replace("@version",current_version()[0]).replace("@icon",data(ROOT/"android/res/drawable/alpha.webp"))
+    result=(PAGE.replace("@version",current_version()[0]).replace("@icon",data(ROOT/"android/res/drawable-nodpi/bld_sun.webp"))
         .replace("@font",data(ROOT/"android/assets/Manrope.ttf"))
         .replace("@list","".join(nav)).replace("@options","".join(options))
         .replace("@screens","".join(sections)).replace("@total",str(len(sections))))

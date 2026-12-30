@@ -54,12 +54,28 @@ final class LogEvent {
     }
     // A route name must be a fixed screen key. Never persist URLs, queue
     // names, title strings, search terms or IDs sent as route arguments.
+    static String screenKey(String page){
+        if(page==null)return "other";
+        if(page.startsWith("landing/"))return "landing";
+        if(page.startsWith("tag/"))return "tag";
+        return screenName(page).isEmpty()?"other":page;
+    }
     static String screenName(String page){
         switch(page){
             case "home":return "Моя волна";
             case "player":return "Плеер";
             case "likes":case "liked":return "Мне нравится";
             case "collection":return "Коллекция";
+            case "listing":return "Список треков";
+            case "browse":return "Каталог";
+            case "overview":return "Обзор";
+            case "concerts":return "Концерты";
+            case "landing":return "Подборка";
+            case "tag":return "Категория";
+            case "recent":return "Недавно слушали";
+            case "downloads":return "Скачанные";
+            case "blocked":return "Дизлайки";
+            case "navigation":return "Нижняя панель";
             case "profile":return "Профиль";
             case "profileLinks":return "Ссылки";
             case "album":return "Альбом";
@@ -102,6 +118,21 @@ final class LogEvent {
             default:return "Завершение процесса · "+value;
         }
     }
+    // Before exception types were recorded the journal stored categories.
+    private static String legacyFailure(String reason){
+        switch(reason){
+            case "null":return "NullPointerException";
+            case "memory":return "Недостаточно памяти";
+            case "permission":return "Ошибка доступа";
+            case "cast":return "ClassCastException";
+            case "state":return "IllegalStateException";
+            case "argument":return "IllegalArgumentException";
+            case "bounds":return "IndexOutOfBoundsException";
+            case "linkage":return "Ошибка загрузки кода";
+            case "io":return "Ошибка ввода-вывода";
+            default:return "Сбой Java";
+        }
+    }
     static String describe(String row){
         if(!failure(row))return "";
         String[] parts=row.trim().split(" ",4);
@@ -115,10 +146,7 @@ final class LogEvent {
         if(app.isEmpty())app=field(row,"at");
         if(kind.isEmpty()){
             if(parts[1].equals("process_exit_error"))kind=exit(parts[2]);
-            else{
-                String reason=field(root,cause<0?"reason":"cause");
-                kind=reason.isEmpty()?"Сбой Java":"Сбой Java · "+reason;
-            }
+            else kind=legacyFailure(field(root,cause<0?"reason":"cause"));
         }
         String screen=screenName(field(row,"screen")),version=field(row,"version"),build=field(row,"build");
         StringBuilder text=new StringBuilder(FULL.format(Instant.ofEpochMilli(failureTime(row)))).append(" МСК");

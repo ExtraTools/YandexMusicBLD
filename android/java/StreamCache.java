@@ -125,6 +125,7 @@ final class StreamCache extends MediaDataSource {
     private final MediaRequest rangeRequest=new MediaRequest();
     private volatile Net.Status rangeError;
     private volatile int prefixLimit;
+    private static final class PrefixStopped extends InterruptedIOException {}
     Net.Status refusal(){
         Net.Status error=rangeError;
         return error!=null&&error.code!=416?error:null;
@@ -141,6 +142,11 @@ final class StreamCache extends MediaDataSource {
             HttpsURLConnection c=receiving.get();
             if(at!=0&&c!=null){release(c);c=null;}
             if(c==null){
+                if(prefixLimit>0){
+                    int allowed=AudioLead.allowedBudget(prefixLimit);
+                    if(at>=allowed)throw new PrefixStopped();
+                    prefixLimit=allowed;
+                }
                 try{
                     int limit=prefixLimit;
                     long begin=Journal.now();
@@ -205,7 +211,17 @@ final class StreamCache extends MediaDataSource {
     int warm(java.util.function.BooleanSupplier demanded)throws IOException{
         if(prefixLimit<=0)return 0;
         if(closed.get())throw new InterruptedIOException();
-        try{return data.warm(prefixLimit,demanded);}
+        try{
+            // Recheck at the boundary, not on every 8 KiB read. A short
+            // response may already have resumed with a smaller upper bound.
+            return data.warm(prefixLimit,()->demanded.getAsBoolean()||
+                wireBytes==RangeFile.BLOCK&&AudioLead.allowedBudget(prefixLimit)<=RangeFile.BLOCK);
+        }catch(PrefixStopped stopped){
+            // A disconnect in the second block leaves the first verified
+            // block available to the decoder, even with no disk cache.
+            if(wireBytes<RangeFile.BLOCK)throw stopped;
+            return RangeFile.BLOCK;
+        }
         finally{prefixLimit=0;}
     }
     private static StreamCache connect(Track t,Net.Stream src,String q,boolean persist,int prefix)throws IOException{

@@ -61,6 +61,9 @@ final class RsDeck {
         if(mini==null){
             int span=Math.min(m.contentWidth()-32,680);
             mini=m.layer(stack,RsMini.build(m,span,true),span,64,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0);
+            // Children handle buttons and swipes first. Keep uncovered
+            // padding from activating a playlist underneath this overlay.
+            mini.setOnTouchListener((v,event)->true);
             ((FrameLayout.LayoutParams)mini.getLayoutParams()).bottomMargin=dp(12);
             mini.setVisibility(View.GONE);
         }
@@ -83,9 +86,10 @@ final class RsDeck {
         m=host;
         // Put both destinations side by side on short, wide displays.
         // On a phone the two rows share 64 dp above the album art.
-        int w=m.contentWidth();
-        headerHeight=w>=440&&w>m.viewport(true)?48:64;
+        headerHeight=headerHeight(m.contentWidth(),m.viewport(true));
     }
+    static int headerHeight(int width,int height){return width>=440&&width>height?48:64;}
+    static int buttonWidth(int width){return Math.max(33,Math.min(48,(width-122)/4));}
     private static int mix(int a,int b,float f){
         return Color.rgb(Math.round(Color.red(a)*f+Color.red(b)*(1-f)),
             Math.round(Color.green(a)*f+Color.green(b)*(1-f)),
@@ -138,33 +142,43 @@ final class RsDeck {
         LinearLayout row=m.header;
         row.getLayoutParams().height=dp(headerHeight);
         m.inset(row,0,0);
-        int side=Math.max(33,Math.min(48,(m.contentWidth()-122)/4));
+        int side=buttonWidth(m.contentWidth());
         boolean queuePage=m.immersiveQueue();
         m.add(row,m.icon("collapse","back",queuePage?"Свернуть очередь":"Свернуть плеер",WHITE,22),side,48);
         m.add(row,m.icon("share","shareTrack","Поделиться треком",WHITE,20),side,48);
-        boolean inline=headerHeight==48;
+        boolean selfLink=queuePage&&"open\tqueue".equals(m.ask("event","openSource"));
+        headerLabels(m,row,m.contentWidth(),side,headerHeight==48,title,selfLink,null);
+        m.add(row,m.icon("devices","devices","Устройства",WHITE,21),side,48);
+        m.add(row,m.icon("queue",queuePage?"back":"queue",queuePage?"Свернуть очередь":"Очередь",queuePage?ACCENT:WHITE,22),side,48);
+    }
+    // Player, queue and lyrics share the same slots. Expanding a lyric
+    // must not move either the toolbar buttons or the source caption.
+    static void headerLabels(Main m,LinearLayout row,int width,int side,boolean inline,
+                             String title,boolean selfLink,Lyrics lyrics){
         LinearLayout label=m.add(row,inline?m.row():m.col(),0,F,1);
         label.setGravity(Gravity.CENTER);
-        int room=m.contentWidth()-side*4;
+        int room=width-side*4;
         if(inline)m.inset(label,Math.max(0,(room-412)/2),0);
-        TextView name=m.add(label,m.one(title,14,550,0xe6ffffff),inline?0:F,inline?F:32,inline?1:0);
+        TextView name=m.add(label,m.one(selfLink?"Очередь":title,14,550,0xe6ffffff),inline?0:F,inline?F:32,inline?1:0);
         name.setGravity(Gravity.CENTER);
         if(inline)m.inset(name,6,0);
-        m.hit(name,"openSource","Открыть источник · "+title);
+        if(!selfLink){
+            m.hit(name,"openSource","Открыть источник · "+title);
+            if(lyrics!=null)name.setOnClickListener(v->{lyrics.dismiss();m.act("openSource");});
+        }
         if(inline)m.add(label,new View(m),1,18).setBackgroundColor(0x38ffffff);
         LinearLayout signal=m.add(label,m.row(),inline?0:F,inline?F:32,inline?1:0);
         signal.setGravity(Gravity.CENTER);
         int span=inline?(Math.min(412,room)-1)/2-12:room;
-        if(span>=128&&m.contentWidth()>=342){
+        if(span>=128&&width>=342){
             m.add(signal,new SignalMark(m,ACCENT),13,13);m.spacer(signal,5);span-=18;
         }
         TextView detail=m.add(signal,m.one(SignalCapsule.caption(current()),13,720,ACCENT),W,22);
         detail.setMaxWidth(dp(Math.max(66,span)));
-        detail.setAutoSizeTextTypeUniformWithConfiguration(10,m.contentWidth()<342?12:13,1,TypedValue.COMPLEX_UNIT_DIP);
+        detail.setAutoSizeTextTypeUniformWithConfiguration(10,width<342?12:13,1,TypedValue.COMPLEX_UNIT_DIP);
         detail.setGravity(Gravity.CENTER);
-        SignalCapsule.bind(m,signal,detail,current());
-        m.add(row,m.icon("devices","devices","Устройства",WHITE,21),side,48);
-        m.add(row,m.icon("queue",queuePage?"back":"queue",queuePage?"Свернуть очередь":"Очередь",queuePage?ACCENT:WHITE,22),side,48);
+        if(lyrics==null)SignalCapsule.bind(m,signal,detail,current());
+        else lyrics.bindSignal(signal,detail);
     }
     void queue(String title,String next){
         int w=Math.min(m.contentWidth(),680),side=w<305?12:16;
@@ -290,7 +304,7 @@ final class RsDeck {
     }
     // Keep the full accessible target. On a press dim the contents where
     // they are, without painting a long capsule behind a short credit.
-    private static final class Credit extends LinearLayout {
+    static final class Credit extends LinearLayout {
         Credit(Main context){super(context);setGravity(Gravity.CENTER_VERTICAL);}
         @Override public void setPressed(boolean down){
             boolean changed=down!=isPressed();
@@ -465,21 +479,25 @@ final class RsDeck {
     }
     void station(String heading,String name){
         FrameLayout shelf=m.add(m.body,new FrameLayout(m),F,96);
-        LinearLayout button=m.layer(shelf,m.row(),width-2*edge,72,0,left+edge,0);
-        m.inset(button,12,0);
+        int span=width-2*edge;
+        LinearLayout button=m.layer(shelf,m.row(),span,72,0,left+edge,0);
+        // Keep both the station mark and track art on narrow phones.
+        boolean compact=span<240&&Artwork.visible();
+        int badge=compact?30:44;
+        m.inset(button,compact?8:12,0);
         GradientDrawable panel=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
             new int[]{0x24ffee6c,0x13ffffff,0x13ffffff});
         panel.setCornerRadius(dp(20));panel.setStroke(Math.max(1,dp(.65f)),0x12ffffff);
         button.setBackground(panel);
-        Art icon=m.add(button,new Art(m,"burst",ON_ACCENT,27),44,44);
-        icon.setBackground(rounded(ACCENT,dp(22)));
-        m.spacer(button,12);LinearLayout text=m.add(button,m.col(),0,W,1);
+        Art icon=m.add(button,new Art(m,"burst",ON_ACCENT,compact?20:27),badge,badge);
+        icon.setBackground(rounded(ACCENT,dp(badge/2)));
+        m.spacer(button,compact?6:12);LinearLayout text=m.add(button,m.col(),0,W,1);
         TextView caption=m.add(text,m.one(heading,13,600,0xbfffffff),F,20);
         caption.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,TypedValue.COMPLEX_UNIT_DIP);
-        m.add(text,m.one(name,18,800,WHITE),F,26);
+        m.add(text,m.one(name,compact?16:18,800,WHITE),F,26);
         if(Artwork.visible()&&showing!=null){
-            int size=width-2*edge<302?40:48;
-            m.spacer(button,8);
+            int size=compact?32:span<302?40:48;
+            m.spacer(button,compact?6:8);
             stationCover=m.add(button,new CoverView(m).detail(),size,size);
             stationCover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             // Share the already visible cover and its late decode. Only the

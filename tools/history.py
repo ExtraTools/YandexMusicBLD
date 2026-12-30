@@ -8,15 +8,17 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 GH = 'https://github.com/ExtraTools/YandexMusicBLD/releases/tag/'
 ANDROID = '{http://schemas.android.com/apk/res/android}'
-VERSION = re.compile(r'^## \[(0\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3}))\]\(([^)]+)\)$')
-TAG = re.compile(r'v(0\.\d+\.\d+)-build([1-9]\d{0,8})')
+PART = r'(?:0|[1-9][0-9]{0,3})'
+NUMBER = rf'{PART}\.{PART}\.{PART}'
+VERSION = re.compile(rf'^## \[({NUMBER})\]\(([^)]+)\)$')
+TAG = re.compile(rf'v({NUMBER})-build([1-9][0-9]{{0,8}})')
 
 def records(text):
     rows = []
     for line in text.splitlines():
         if line.startswith('## '):
             match = VERSION.fullmatch(line)
-            if not match:
+            if not match or match.group(1) == '0.0.0':
                 raise ValueError(f'Bad version heading: {line}')
             version, url = match.groups()
             tag = TAG.fullmatch(url.removeprefix(GH)) if url.startswith(GH) else None
@@ -44,7 +46,7 @@ def write(path):
     installed, build = current_version()
     # A closed test uses the release's notes, but shows its actual installed
     # name in the timeline. Public GitHub tags keep their numeric format.
-    if (re.sub(r'cbt[1-9]\d?$', '', installed), build) != data[0][:2]:
+    if (re.sub(r'cbt[1-9][0-9]?$', '', installed), build) != data[0][:2]:
         raise ValueError('Newest release must match AndroidManifest.xml')
     data[0] = (installed, build, data[0][2])
     path.write_text(''.join(f'{v}\t{code}\t{" • ".join(notes)}\n' for v,code,notes in data),encoding='utf-8')

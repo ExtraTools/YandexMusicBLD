@@ -45,7 +45,7 @@ final class Journal {
         });
     }
     static void screen(String page){
-        if(!page.equals(screen))screen=LogEvent.screenName(page).isEmpty()?"other":page;
+        if(!screen.equals(page))screen=LogEvent.screenKey(page);
     }
     static String currentScreen(){return screen;}
     static String latest(){return latest;}
@@ -202,7 +202,7 @@ final class Journal {
     }
     private static boolean measurement(String tag){
         switch(tag){
-            case "play_source":case "play_start_ms":
+            case "play_source":case "play_start_ms":case "pause_ms":case "document_open_ms":
             case "play_move_ms":case "stream_resolved_ms":case "stream_open_ms":case "stream_range_ms":
             case "art_ready_ms":case "screen_ready_ms":case "frames_slow":case "seek_ms":case "buffer_end":
             case "audio_ready":case "download_bytes":case "api_success_ms":case "next_prefix":case "prefix_reused":

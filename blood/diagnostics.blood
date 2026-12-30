@@ -60,6 +60,19 @@ fn logName(key:str) -> str {
         "home" | "wave" => "Моя волна",
         "likes" | "liked" => "Мне нравится",
         "collection" => "Коллекция",
+        "listing" => "Список треков",
+        "browse" => "Каталог",
+        "overview" => "Обзор",
+        "concerts" => "Концерты",
+        "landing" => "Подборка",
+        "tag" => "Категория",
+        "recent" => "Недавно слушали",
+        "downloads" => "Скачанные",
+        "blocked" => "Дизлайки",
+        "navigation" => "Нижняя панель",
+        "profileLinks" => "Ссылки",
+        "other" => "Другой экран",
+        "restart" => "С начала трека",
         "journal" => "Журнал событий",
         "profile" => "Профиль",
         "updates" => "Обновления",
@@ -133,7 +146,9 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "play_request" => "Плеер · $name",
         "play_failed" => "Не удалось запустить трек",
         "stall_interrupted" => "Ожидание звука прервано · $value мс",
-        "play_source" => "Источник выбран · $value мс",
+        "play_source" => "Декодер назначен · $value мс",
+        "pause_ms" => "Пауза · $value мс",
+        "pause_error" => "Не удалось поставить на паузу",
         "play_start_ms" => "Команда плееру · $value мс",
         "play_move_ms" => "$name · $value мс",
         "play_slow" => "Задержка · $name · $value мс",
@@ -147,12 +162,14 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "frames_slow" => "$name · Кадр до $value мс",
         "art_ready_ms" => "Обложка · $value мс",
         "stream_resolved_ms" => "Ссылка · $value мс",
+        "document_open_ms" => "Открытие файла · $value мс",
         "stream_open_ms" => "Поток · $value мс",
         "stream_direct" => "Поток через системный плеер",
         "stream_range_ms" => "Продолжение потока · $value мс",
         "stream_first_bytes" => "Первые данные · $value Б",
         "stream_slow" => "Ожидание данных · $value мс",
         "stream_stats" => "Поток · Получено $value Б",
+        "stream_to_local" => "Офлайн · Переход на файл",
         "prefix_requested" => "Предзагрузка · Запрос $value Б",
         "next_prefix" => "Предзагрузка · $value мс",
         "prefix_reused" => "Использована предзагрузка",
@@ -225,6 +242,8 @@ test "journal screen and localized events preserve errors without raw arguments"
     let labels=dispatch("op\tlogLabels\n18:34:12 api_error tracks 403\n18:34:51 paused 1\n18:35:12 timer_minutes -1\n")
     assert labels.contains("18:34:12   Сеть · Треки · HTTP 403") && labels.contains("Плеер · Пауза")
     assert labels.contains("До конца трека")
+    let times=dispatch("op\tlogLabels\n18:34:12 pause_ms 6\n18:34:15 play_move_ms restart 76\n18:36:20 screen_ready_ms landing 30\n")
+    assert times.contains("Пауза · 6 мс") && times.contains("С начала трека · 76 мс") && times.contains("Подборка · 30 мс")
     assert dispatch("op\tui\npage\tjournal\ntheme\tdark\n").contains("rsJournal")
     assert dispatch("op\tui\npage\tjournal\ntheme\tblood\n").contains("rsJournal")
 }
