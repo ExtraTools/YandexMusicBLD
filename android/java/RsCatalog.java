@@ -135,14 +135,23 @@ final class RsCatalog {
         Section(String name){title=name;}
     }
     static void empty(Main host,LinearLayout parent,boolean search,String text){
-        LinearLayout block=host.add(parent,host.col(),F,196);
+        LinearLayout block=host.add(parent,host.col(),F,W);
+        block.setMinimumHeight(dp(196));
         block.setGravity(Gravity.CENTER_HORIZONTAL);host.inset(block,24,0);
         host.spacer(block,32);
         Art icon=host.add(block,new Art(host,search?"search":"collection",DIM,30),68,68);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         icon.setBackground(rounded(PANEL,dp(34)));host.spacer(block,16);
-        TextView label=host.add(block,host.txt(text,16,400,DIM),F,74);
+        TextView label=host.add(block,host.txt("",16,400,DIM),F,W);
+        label.setMinHeight(dp(74));
         label.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);
-        label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setMaxLines(3);
+        if(search){
+            // The editable field already contains the full query. Avoid
+            // repeating a long paste before announcing that nothing matched.
+            label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            if(label.getPaint().measureText(text)>3f*dp(host.contentWidth()-48))text="Ничего не найдено";
+        }
+        label.setText(text);
     }
     void rows(LinearLayout parent,List<Entry> items){
         for(Entry item:items)m.add(parent,new Cell(false,56),F,cellHeight(false,56)).bind(item);

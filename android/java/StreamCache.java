@@ -158,6 +158,9 @@ final class StreamCache extends MediaDataSource {
                         new TraceLine().n("at",at).n("limit",limit).n("flow",flow));
                 }
                 catch(Net.Status e){rangeError=e;throw e;}
+                // Preserve timeouts opening a resumed range for the same
+                // prefix handoff as a timeout while reading the body.
+                catch(java.net.SocketTimeoutException e){throw e;}
                 catch(Exception e){throw new IOException(e);}
             }
             if(closed.get()){release(c);throw new InterruptedIOException();}

@@ -53,20 +53,25 @@ final class Artwork {
             if(detail||"avatar:".equals(track.source))return 2;
             return 1;
         }
+        private boolean attached(ImageView v){
+            if(v==null||!key.equals(v.getTag()))return false;
+            if(v.isAttachedToWindow())return true;
+            // Only the detached view owns its retry. The static helper
+            // keeps the completed job, bytes and other targets out of it.
+            if(v instanceof CoverView)((CoverView)v).retryOnAttach(binding(v,key,source,token,track,edge));
+            return false;
+        }
         boolean live(){
             if(abandoned||epoch!=token||!allowed(track))return false;
             if(notification!=null&&current()!=notified){notification=null;notified=null;}
-            targets.removeIf(w->{
-                ImageView v=w.get();
-                return v==null||!key.equals(v.getTag())||!v.isAttachedToWindow();
-            });
+            targets.removeIf(w->!attached(w.get()));
             return notification!=null||!targets.isEmpty();
         }
         void deliver(Bitmap bitmap){
             if(notification!=null)notification.accept(bitmap);
             for(java.lang.ref.WeakReference<ImageView> ref:targets){
                 ImageView v=ref.get();
-                if(v==null||!key.equals(v.getTag())||!v.isAttachedToWindow())continue;
+                if(!attached(v))continue;
                 if(v instanceof CoverView)((CoverView)v).loaded(bitmap);
                 else v.setImageBitmap(bitmap);
             }
@@ -74,7 +79,7 @@ final class Artwork {
         void unavailable(){
             for(java.lang.ref.WeakReference<ImageView> ref:targets){
                 ImageView v=ref.get();
-                if(v!=null&&v.isAttachedToWindow()&&key.equals(v.getTag()))fallback(v,track);
+                if(attached(v))fallback(v,track);
             }
         }
     }
@@ -125,8 +130,10 @@ final class Artwork {
     private static boolean noPicture(Track track,String source){
         return track.local()?localWithoutArt.get(source)!=null:track.cover.isEmpty();
     }
-    private static boolean retryLater(String key){
-        Long until=absent.get(key);
+    private static boolean retryLater(Track track,String source,String key){
+        // All resolutions of a local track read the same document. A missing
+        // provider must not be reopened on every recycled row while offline.
+        Long until=absent.get(track.local()?source:key);
         return until!=null&&until>android.os.SystemClock.elapsedRealtime();
     }
     private static volatile int epoch;
@@ -310,17 +317,20 @@ final class Artwork {
         }
         // A known miss can paint in this traversal. Preserve a thumbnail
         // or a station's own motif when only its larger rendition failed.
-        if(missing||retryLater(key)){
+        if(missing||retryLater(t,source,key)){
             if(v instanceof CoverView)((CoverView)v).cancelRequest();
             fallback(v,t);return;
         }
         // The layout pass can rebind a row many times before it is drawn.
         // Skip all obsolete bindings before touching storage or the network.
-        Runnable bind=()->{
+        Runnable bind=binding(v,key,source,token,t,edge);
+        if(v instanceof CoverView)((CoverView)v).schedule(bind);else v.postOnAnimation(bind);
+    }
+    private static Runnable binding(ImageView v,String key,String source,int token,Track t,int edge){
+        return ()->{
             if(token!=epoch||!key.equals(v.getTag())||!v.isAttachedToWindow())return;
             subscribe(key,source,token,t,edge,v,null);
         };
-        if(v instanceof CoverView)((CoverView)v).schedule(bind);else v.postOnAnimation(bind);
     }
     static void obtain(Track t,int size,java.util.function.Consumer<Bitmap> subscriber){
         int token=epoch,edge=bucket(size);
@@ -331,7 +341,7 @@ final class Artwork {
         if(!allowed(t))return;
         Bitmap cached=images.get(key);
         if(cached!=null){if(target!=null)target.setImageBitmap(cached);else listener.accept(cached);return;}
-        if(noPicture(t,source)||retryLater(key)){fallback(target,t);return;}
+        if(noPicture(t,source)||retryLater(t,source,key)){fallback(target,t);return;}
         Job job=jobs.computeIfAbsent(key,k->new Job(k,source,t,edge,token));
         if(target!=null){
             for(java.lang.ref.WeakReference<ImageView> ref:job.targets)if(ref.get()==target)return;
@@ -423,7 +433,8 @@ final class Artwork {
                 jobs.remove(job.key,job);
                 if(job.token==epoch){
                     if(done==null){
-                        if(!job.abandoned&&!on("offline"))absent.put(job.key,android.os.SystemClock.elapsedRealtime()+15000);
+                        if(!job.abandoned&&(job.track.local()||!on("offline"))&&!noPicture(job.track,job.source))
+                            absent.put(job.track.local()?job.source:job.key,android.os.SystemClock.elapsedRealtime()+15000);
                         if(job.live())job.unavailable();
                     }else{
                         images.put(job.key,done);

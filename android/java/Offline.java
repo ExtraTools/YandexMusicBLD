@@ -123,7 +123,14 @@ final class Offline {
                     next.put(delta.getKey(),delta.getValue());
                 }
                 additions.clear();
-                if(!latest.sameLibrary(next)){latest=next;update();}
+                if(!latest.sameLibrary(next)){
+                    Snapshot previous=latest;
+                    latest=next;
+                    // A partial bulk erase can remove a queued download
+                    // even though another file could not be deleted.
+                    if(!previous.saved.isEmpty())Playback.reconcileDownloads(previous.saved.keySet());
+                    update();
+                }
                 else if(!latest.sameStreams(next)||latest.art!=next.art){latest=next;updateSizes();}
             });
         });
@@ -189,12 +196,16 @@ final class Offline {
     // The disk operation has succeeded. Publish the exact change before
     // starting the reconciliation scan, so ticks disappear immediately.
     static void removed(String owner,String id){
-        if(!owner.equals(Net.uid())||!owner.equals(latest.owner))return;
-        if(id.isEmpty()){
-            latest.saved.clear();latest.audio=0;
-        }else{
-            Long bytes=latest.saved.remove(id);
-            if(bytes!=null)latest.audio-=bytes;
+        if(!owner.equals(Net.uid()))return;
+        // Playback may have opened a file before the first index scan for
+        // this account. Still notify it and reconcile the current account.
+        if(owner.equals(latest.owner)){
+            if(id.isEmpty()){
+                latest.saved.clear();latest.audio=0;
+            }else{
+                Long bytes=latest.saved.remove(id);
+                if(bytes!=null)latest.audio-=bytes;
+            }
         }
         refresh();
         Playback.removedDownload(id);update();

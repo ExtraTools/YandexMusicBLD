@@ -1,8 +1,8 @@
-# Яндекс Музыка BLD · CBT9
+# Яндекс Музыка BLD · CBT10
 
-[Изменения и APK](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt9-build11) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases) · [Лицензия](LICENSE)
+[Изменения и APK](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10-build12) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases) · [Лицензия](LICENSE)
 
-Исходный код 0.1.1cbt9 для Android 8 и новее, ARM64. Код сборки 11. Это архивная предварительная версия. Исправления в последующих выпусках можно посмотреть в [истории версий](https://github.com/ExtraTools/YandexMusicBLD/blob/main/CHANGELOG.md).
+Исходный код 0.1.1cbt10 для Android 8 и новее, ARM64. Код сборки 12. Это архивная предварительная версия. Исправления в последующих выпусках можно посмотреть в [истории версий](https://github.com/ExtraTools/YandexMusicBLD/blob/main/CHANGELOG.md).
 
 ## Сборка
 
@@ -15,3 +15,7 @@ bash build.sh phone
 ```
 
 Для локальной проверки без доступа приложения к сети используйте `bash build.sh qa`. Этот вариант предназначен для эмулятора x86_64 и требует FFmpeg. Параметры сетевого клиента ему не нужны.
+
+## Диагностика
+
+Отправку запускает сам пользователь. В открытом дереве адрес сервера и сертификат оставлены пустыми. Без них доступно сохранение TXT. Для подключения собственного сервера см. [настройку приёмника](server/README.md). Путь к файлу с публичным сертификатом задаётся переменной окружения `BLD_DIAGNOSTICS_PAIR_FILE`. Храните этот файл отдельно от исходного дерева.

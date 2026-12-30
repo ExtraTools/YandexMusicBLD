@@ -26,6 +26,28 @@ final class RsMini {
         bg.setCornerRadius(dp(20));bg.setStroke(Math.max(1,dp(1)),player?0x1affffff:LINE);
         return bg;
     }
+    // Only the dock has a single narrow line. Keep the complete explanation
+    // on the player screen and in the touch target's accessible description.
+    private static void fitError(TextView detail,String reason,int width){
+        Paint paint=detail.getPaint();
+        int room=dp(width)-1;
+        if(paint.measureText(reason)<=room)return;
+        String brief;
+        if(reason.startsWith("Нет подключения"))brief="Нет связи";
+        else if(reason.startsWith("Сервис долго"))brief="Нет ответа";
+        else if(reason.startsWith("Сессия истекла"))brief="Войди снова";
+        else if(reason.startsWith("Слишком много запросов"))brief="Попробуй позже";
+        else if(reason.startsWith("Включён офлайн"))brief="Офлайн";
+        else if(reason.startsWith("Звук занят"))brief="Звук занят";
+        else if(reason.startsWith("Нет доступа к аудиовыходу"))brief="Проверь выход звука";
+        else if(reason.startsWith("Не удалось воспроизвести"))brief="Ошибка трека";
+        else{
+            int dot=reason.indexOf(". ");
+            brief=dot>0?reason.substring(0,dot):"Ошибка плеера";
+        }
+        if(paint.measureText(brief)>room)brief=paint.measureText("Ошибка")<=room?"Ошибка":"Сбой";
+        detail.setText(brief);
+    }
     static FrameLayout build(Main m,int width,boolean player){
         return build(m,width,player,null);
     }
@@ -110,11 +132,15 @@ final class RsMini {
         m.layer(slide,m.one(t.title,16,700,ink),text,name,0,start,
             byline.isEmpty()&&!saved?(64-name)/2:bottom-name+1);
         if(saved)m.layer(slide,new Art(m,"check",mark,15),15,15,0,start,bottom+(artist-15)/2);
-        m.layer(slide,m.one(byline,14,500,failed?DANGER:(ink&0xffffff)|0xc2000000),
-            Math.max(1,text-(saved?18:0)),artist,0,start+(saved?18:0),bottom);
-        if(!player)m.hit(tap,"player","Открыть плеер. "+t.title+", "+t.artist);
+        int secondary=failed?(player?ERROR_ON_DARK:DANGER):(ink&0xffffff)|0xc2000000;
+        int lineWidth=Math.max(1,text-(saved?18:0));
+        TextView detail=m.layer(slide,m.one(byline,14,500,secondary),
+            lineWidth,artist,0,start+(saved?18:0),bottom);
+        if(failed)fitError(detail,byline,lineWidth);
+        String description=byline.isEmpty()?t.title:t.title+", "+byline;
+        if(!player)m.hit(tap,"player","Открыть плеер. "+description);
         else{
-            tap.setContentDescription("Вернуться к плееру. "+t.title);
+            tap.setContentDescription("Вернуться к плееру. "+description);
             tap.setOnClickListener(v->{if(reveal!=null)reveal.run();else if(m.scroll!=null)m.scroll.smoothScrollTo(0,0);});
         }
         if(m.changingSong)RsMotion.reveal(slide,dp(8),0);

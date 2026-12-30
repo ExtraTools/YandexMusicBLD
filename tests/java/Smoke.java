@@ -66,10 +66,15 @@ public final class Smoke extends Instrumentation {
         note(horizontal?"controls-landscape":"controls-portrait");
     }
     private void shot(String label){
-        await("layout-"+label,()->main.active&&!main.root.isLayoutRequested()&&main.root.getHeight()>50&&main.body.getWidth()>1);
         AtomicReference<Bitmap> frame=new AtomicReference<>();
-        ui(()->{
+        // Check and draw in the same main-loop turn. An IME resize or a search
+        // response can replace a measured list between two separate callbacks.
+        await("layout-"+label,()->{
             View root=main.root;
+            if(!main.active||!root.isAttachedToWindow()||root.isLayoutRequested()
+                ||root.getHeight()<=50||root.getWidth()<=1||main.body.getWidth()<=1)return false;
+            if(label.equals("cloud-search")&&(main.list==null||main.list.isLayoutRequested()
+                ||main.list.getHeight()<=1||main.list.getChildCount()==0))return false;
             Bitmap bitmap=Bitmap.createBitmap(root.getWidth(),root.getHeight(),Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);root.draw(canvas);
             if(main.lyricsPanel!=null&&main.lyricsPanel.isShowing()){
@@ -92,6 +97,7 @@ public final class Smoke extends Instrumentation {
                 canvas.translate(pt[0]-base[0],pt[1]-base[1]);popup.draw(canvas);
             }
             frame.set(bitmap);
+            return true;
         });
         try(FileOutputStream stream=main.openFileOutput("qa-"+label+".png",0)){
             frame.get().compress(Bitmap.CompressFormat.PNG,90,stream);
@@ -136,7 +142,16 @@ public final class Smoke extends Instrumentation {
         });
         await("art-offline-after-trim",()->painted(copy.get(),240));
         expect(Fixtures.artReads.get()==1,"offline art issued a request");
+        String uri="content://app.local.yandexmusicbld.qa/absent-art";
+        Track unavailable=Track.document(uri,"Нет файла","BLD","AAC",30000,1200);
+        ui(()->Artwork.show(row.get(),unavailable,135));
+        await("art-local-miss",()->row.get().getDrawable() instanceof Sleeve);
         ui(()->{
+            Artwork.show(player.get(),unavailable,680);
+            expect(player.get().getDrawable() instanceof Sleeve,"retried absent document at detail size");
+            Track replacement=Track.document(uri,"Файл обновлён","BLD","AAC",30000,1600);
+            Artwork.show(player.get(),replacement,680);
+            expect(player.get().getDrawable()==null,"negative cache leaked to replacement file");
             put("offline","0");put("covers",previous);
             for(CoverView v:new CoverView[]{row.get(),copy.get(),player.get()})((ViewGroup)v.getParent()).removeView(v);
         });
@@ -201,6 +216,9 @@ public final class Smoke extends Instrumentation {
         note("fling-stop-no-activation");
     }
     private void codecs(String prefix){
+        // A previous instrumentation run can leave private mode enabled.
+        // Exercise both history policies explicitly, independent of suite order.
+        ui(()->{put("private","1");put("repeat","off");put("shuffle","0");});
         for(String ext:new String[]{"mp3","m4a","flac"}){
             Track test=new Track(prefix+ext,ext,"Тест кодека",prefix+ext,"",ext,45000);
             ui(()->select(Collections.singletonList(test),0,false));
@@ -208,7 +226,11 @@ public final class Smoke extends Instrumentation {
             ui(()->Playback.self.pause());
             await("stop-"+ext,()->!Playback.playing());
         }
-        ui(()->{history.clear();queue.clear();index=-1;main.stopService(new Intent(main,Playback.class));});
+        ui(()->{
+            expect(history.isEmpty(),"private listening must not enter history");
+            put("private","0");queue.clear();index=-1;main.stopService(new Intent(main,Playback.class));
+        });
+        note("private-history-empty");
         await("service-release",()->Playback.self==null);
     }
     private void controllers(){
@@ -586,7 +608,35 @@ public final class Smoke extends Instrumentation {
         }catch(IOException e){throw new AssertionError(e);}
         frame.recycle();note("adaptive-launcher");
     }
-    private void appearance(){
+    private void preparedVersionCheck()throws IOException {
+        File file=new File(app.getCacheDir(),"verified.apk");
+        expect(!Updates.ready()&&Updates.next==null&&get("verifiedDigest").isEmpty()&&file.createNewFile(),
+            "need an empty test package cache");
+        try{
+            int installed=Updates.build();
+            String name=Updates.name(),base=ReleaseDigits.base(name);
+            for(String value:new String[]{"0.1.0",base+"cbt9",name}){
+                if(value.endsWith("cbt9")&&!name.equals(base))continue;
+                prefs.edit().putString("verifiedDigest",String.format(Locale.ROOT,"%064d",0))
+                    .putString("verifiedCode",String.valueOf(installed+1)).putString("verifiedVersion",value).apply();
+                Updates.restorePrepared();
+                if(value.equals(name)){
+                    expect(Updates.ready()&&name.equals(Updates.verifiedVersion)&&
+                        Arrays.equals(Updates.titleTiles(base,true),Updates.titleTiles(base,false)),
+                        "a newer build of the same version keeps its chrome");
+                    put("verifiedCode",String.valueOf(installed));
+                    Updates.restorePrepared();
+                }
+                expect(!Updates.ready()&&get("verifiedCode").isEmpty()&&get("verifiedVersion").isEmpty()&&
+                    get("verifiedDigest").isEmpty(),"old or already installed version cannot be restored");
+            }
+        }finally{
+            Updates.resetPrepared();
+            expect(file.delete(),"remove fixture APK");
+        }
+        note("cached-version-order");
+    }
+    private void appearance()throws IOException{
         launchIcon();
         if(Build.VERSION.SDK_INT>=33){
             ui(()->expect(WaveSurface.testGpu(main),"RS wave shader rejected"));
@@ -613,6 +663,10 @@ public final class Smoke extends Instrumentation {
             await("challenge-cancelled",()->main.signIn==null&&request!=Net.epoch&&!Net.signed());
             Fixtures.holdLogin=false;
             ui(()->{main.act("profile");expect(main.page.equals("profile"),"profile");});
+            await("profile-poster",()->PulseChrome.current()!=null);
+            // The cold path reveals a newly decoded still over 185 ms.
+            long shown=SystemClock.uptimeMillis();
+            await("profile-revealed",()->SystemClock.uptimeMillis()-shown>=185);
             shot("profile");
             ui(()->main.act("settings"));
             shot("settings");
@@ -632,6 +686,7 @@ public final class Smoke extends Instrumentation {
                 Updates.entries.stream().anyMatch(r->r.version.equals("0.1.0")&&r.code==2)&&
                 includes(main.body,"Исправлен вылет при возврате к лайкам")&&!includes(main.body,"тема Blood")&&Updates.next==null,"bundled release"));
             note("offline-version-history");
+            preparedVersionCheck();
             shot("updates-dark");
             ui(()->{described(main.body,"Версия "+Updates.name()).performClick();});
             await("rs-update-fold",()->!main.body.isLayoutRequested()&&described(main.body,"Версия "+Updates.name())!=null);
@@ -881,8 +936,14 @@ public final class Smoke extends Instrumentation {
             panel[0].ready(null);
             expect(contains(popup,"Не удалось получить список устройств. Повторить"),"retry not offered");
             panel[0].ready(new Devices.State());
-            expect(described(popup,"Этот телефон. Текущее устройство").isSelected(),"local selection");
-            main.options.dismiss();panel[0].ready(main.devices.parse(body));
+            View phone=described(popup,"Этот телефон. Текущее устройство");
+            expect(phone.isSelected(),"local selection");
+            if(Build.VERSION.SDK_INT<28){
+                expect(Devices.route(null)&&!Devices.override(),"system audio routing on Android 8");
+                expect(phone.performClick(),"explain system output on Android 8");
+                note("oreo-system-audio");
+            }else main.options.dismiss();
+            panel[0].ready(main.devices.parse(body));
         });
         await("device-dismiss",()->main.options==null);
         note("device-stale-reply");
@@ -1103,6 +1164,8 @@ public final class Smoke extends Instrumentation {
             field.setText("Несуществующее");
         });
         await("device-empty",()->main.visible.isEmpty()&&contains(main.list,"Ничего не найдено"));
+        ui(()->expect(includes(main.body,"Найдено 0")&&includes(main.body,"Всего 3 трека · 12 МБ"),
+            "zero search results must not claim all storage"));
         shot("device-zero");
         ui(()->{
             described(main.body,"Очистить поиск").performClick();
@@ -1110,6 +1173,8 @@ public final class Smoke extends Instrumentation {
             input.get().setText("ночь дорога");main.rsSaved.hide();
         });
         await("device-combined",()->main.visible.size()==1&&main.visible.get(0).artist.equals("Белая ночь"));
+        ui(()->expect(includes(main.body,"Найдено 1")&&includes(main.body,"Всего 3 трека · 12 МБ"),
+            "filtered count and device size must be distinct"));
         shot("device-result");
         Application app=main.getApplication();Observer observer=new Observer();
         app.registerActivityLifecycleCallbacks(observer);
@@ -1144,7 +1209,10 @@ public final class Smoke extends Instrumentation {
             expect(main.received.isEmpty(),"external host rejected");
         });
         note("shared-and-legacy-links");
-        ui(()->{put("private","0");put("family","0");put("musicCache","1");put("preload","0");put("eco","0");put("wifi","0");main.login();});
+        // This scenario switches FLAC -> BALANCE -> FLAC. The preceding
+        // suite may have kept a different preference in the same QA APK.
+        ui(()->{put("private","0");put("family","0");put("musicCache","1");put("preload","0");
+            put("quality","lossless");put("eco","0");put("wifi","0");main.login();});
         await("test-login",()->Net.signed()&&Net.uid().equals(Fixtures.user));
         expect(!get("access").contains("local-qa-session")&&Net.access().equals("local-qa-session"),"Keystore");
         note("keystore");
@@ -1167,7 +1235,7 @@ public final class Smoke extends Instrumentation {
         if(uiAudit){new UiCosts(this,main,this::note).run();return;}
         if(hardware){new HardwareFrames(this,main,this::note).run();return;}
         if(screenOffCheck){new ScreenOffChecks(this,main,this::note).run();return;}
-        if(waveControls){waveActions();waveQualityDuringPlay();return;}
+        if(waveControls){waveActions();queuedWavePolicy();waveQualityDuringPlay();return;}
         if(pulseCheck){if(pulseStream)streamSpectrum();else pulseAudio();return;}
         if(removeCheck){removeDownloads();return;}
         if(smartCheck){
@@ -1299,7 +1367,9 @@ public final class Smoke extends Instrumentation {
             expect(header!=null&&header.isClickable()&&quality instanceof Art&&quality!=header&&
                 quality.performClick()&&main.fan!=null,"quality tool missing");
         });
-        await("fan-open",()->main.fan!=null&&main.fan.getWidth()>0&&main.fan.getChildAt(1).isSelected());
+        await("fan-open",()->main.fan!=null&&main.fan.getWidth()>0);
+        ui(()->expect(main.fan.getChildAt(1).isSelected()&&"lossless".equals(get("quality")),
+            "saved FLAC preference is not selected"));
         ui(()->main.onBackPressed());
         await("fan-back",()->main.fan==null&&main.page.equals("player")&&"lossless".equals(get("quality")));
         ui(()->{
@@ -1537,7 +1607,7 @@ public final class Smoke extends Instrumentation {
         expect(!Playback.playing(),"session restore should not autoplay");
         expect(identity.equals(Net.deviceId()),"installation ID must survive a library save");
     }
-    private static View find(View v,String label){
+    static View find(View v,String label){
         if(v instanceof android.widget.TextView&&label.contentEquals(((android.widget.TextView)v).getText()))return v;
         if(v instanceof ViewGroup){
             ViewGroup group=(ViewGroup)v;
@@ -2004,6 +2074,69 @@ public final class Smoke extends Instrumentation {
         });
         expect(heard,"the profile did not react to a playing track");
     }
+    // Block both FIFO workers so a network change happens deterministically
+    // after dispatch and before either the station or URL lookup can run.
+    private static final class StationGate implements AutoCloseable {
+        private final CountDownLatch release=new CountDownLatch(1);
+        StationGate()throws InterruptedException{
+            CountDownLatch entered=new CountDownLatch(2);
+            for(int i=0;i<2;i++)Net.station(Net.epoch,new MediaRequest(),()->{
+                entered.countDown();
+                try{release.await(45,TimeUnit.SECONDS);}
+                catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+            });
+            try{expect(entered.await(20,TimeUnit.SECONDS),"station workers not available");}
+            catch(Throwable failure){close();throw failure;}
+        }
+        public void close(){release.countDown();}
+    }
+    private void queuedWavePolicy()throws Exception{
+        await("wave-policy-stopped",()->Playback.self==null);
+        int batches=callsTo("/rotor/session/new"),links=callsTo("/get-file-info");
+        long seed=630000000L+SystemClock.elapsedRealtime()%50000000L;
+        AtomicReference<FirstWave.Link> preview=new AtomicReference<>();
+        try{
+            Fixtures.savedWave=seed;Fixtures.network=2;
+            ui(()->{
+                FirstWave.invalidate();queue.clear();index=-1;
+                put("wifi","1");put("private","0");put("preload","1");
+                put("eco","0");put("offline","0");put("musicCache","0");
+            });
+            try(StationGate gate=new StationGate()){
+                ui(()->{
+                    FirstWave.invalidate();
+                    FirstWave.request(main,"",false);
+                    Track probe=new Track(Long.toString(seed+20),"Превью","Тест","remote:","","",45000);
+                    preview.set(new FirstWave.Link(probe,get("quality"),true));
+                    Fixtures.network=1;
+                });
+            }
+            // Both workers have finished all previously queued tasks by
+            // the time the second gate is entered. Drain posted callbacks.
+            try(StationGate drained=new StationGate()){
+                ui(()->expect(current()==null&&FirstWave.preview()==null,"unexpected mobile preview"));
+                expect(callsTo("/rotor/session/new")==batches&&callsTo("/get-file-info")==links,
+                    "queued preview bypassed Wi-Fi only");
+                Fixtures.network=2;
+                ui(()->{
+                    FirstWave.invalidate();FirstWave.request(main,"",false);
+                    Fixtures.network=1;
+                    FirstWave.request(main,"",true);
+                });
+            }
+            await("queued-preview-promoted-on-mobile",()->current()!=null&&current().id.equals(Long.toString(seed))&&
+                Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            expect(callsTo("/rotor/session/new")==batches+1&&callsTo("/get-file-info")==links+1,
+                "explicit Play was dropped or issued twice");
+        }finally{
+            Fixtures.network=2;Fixtures.savedWave=0;
+            ui(()->{
+                if(preview.get()!=null)preview.get().cancel();
+                put("preload","0");put("wifi","0");put("musicCache","1");
+                FirstWave.invalidate();main.stopService(new Intent(main,Playback.class));
+            });
+        }
+    }
     private void waveQualityDuringPlay(){
         await("wave-controls-stopped",()->Playback.self==null);
         int batches=callsTo("/rotor/session/new"),links=callsTo("/get-file-info");
@@ -2340,15 +2473,20 @@ public final class Smoke extends Instrumentation {
                         expect(deck(front)==stream&&!stream.local,"completed download interrupted an active stream");
                         if(paused)Playback.self.pause();
                         cursor.set(Playback.elapsed());
-                        put("offline","1");Playback.self.option("offline");
+                        if(paused){
+                            put("offline","1");Playback.self.option("offline");
+                        }else{
+                            expect(stream.cache!=null&&stream.url.startsWith("https://"),"stream recovery prerequisite");
+                            Playback.self.decoderError(stream,1,-1004);
+                        }
                         expect(deck(front)!=stream&&stream.media==null&&stream.cache==null,"offline retained network source");
                     });
-                    await(kind+"-offline-uses-completed-file",()->current()==remote&&deck(front)!=null&&
+                    await(kind+(paused?"-offline":"-io-retry")+"-uses-completed-file",()->current()==remote&&deck(front)!=null&&
                         deck(front).local&&"offline".equals(deck(front).medium)&&!Playback.waiting()&&
                         Playback.playing()!=paused&&Playback.elapsed()>=Math.max(0,cursor.get()-1200));
                     expect(callsTo("/get-file-info")==initial+1,"offline began another URL request");
                     if(!paused){
-                        ui(()->Core.enqueue(local,false));
+                        ui(()->{put("offline","1");Playback.self.option("offline");Core.enqueue(local,false);});
                         await(kind+"-next-local-ready",()->deck(next)!=null&&deck(next).ready&&deck(next).local);
                         ui(()->{
                             Deck prepared=deck(next);
@@ -2446,6 +2584,12 @@ public final class Smoke extends Instrumentation {
             });
             await("cached-mp3-primed",()->deck(next)!=null&&deck(next).ready&&"cache".equals(deck(next).medium)
                 &&deck(next).label.startsWith("MP3"));
+            ui(()->{
+                Deck prepared=deck(next);
+                Playback.removedDownload("");
+                expect(prepared==deck(next)&&prepared.ready,"clearing downloads dropped cached decoder");
+            });
+            note("clear-keeps-primed-cache");
             File flac=savedTrack(upgraded);owned.add(flac);
             long size=flac.length();
             ui(()->{
@@ -2455,6 +2599,20 @@ public final class Smoke extends Instrumentation {
             });
             await("downloaded-flac-primed",()->deck(next)!=null&&deck(next).ready&&"offline".equals(deck(next).medium)
                 &&deck(next).label.startsWith("FLAC"));
+            // Delete only this test's saved copy. The same song still has a
+            // valid MP3 in the playback cache and must not go to the network.
+            expect(flac.delete(),"remove prepared FLAC fixture");
+            ui(()->{
+                Deck active=deck(front),prepared=deck(next);
+                Offline.removed(Net.uid(),upgraded.id);
+                expect(active==deck(front)&&Playback.playing()&&prepared!=deck(next),"deleted FLAC still queued");
+            });
+            await("removed-flac-back-to-cache",()->deck(next)!=null&&deck(next).ready&&
+                "cache".equals(deck(next).medium)&&deck(next).label.startsWith("MP3"));
+            expect(savedTrack(upgraded).equals(flac),"restored FLAC fixture path");
+            ui(()->Offline.completed(Net.uid(),upgraded.id,size));
+            await("restored-flac-primed",()->deck(next)!=null&&deck(next).ready&&
+                "offline".equals(deck(next).medium)&&deck(next).label.startsWith("FLAC"));
             ui(()->{
                 Deck prepared=deck(next);
                 Playback.self.step("next");
@@ -2566,6 +2724,63 @@ public final class Smoke extends Instrumentation {
         note("completed-file-preempts-stalled-network-and-survives-offline");
         cacheHandoff(seed+1,front);
     }
+    private void homeTitleSkips(Track previous,Track other){
+        AtomicReference<TrackName> retained=new AtomicReference<>();
+        AtomicReference<Float> original=new AtomicReference<>();
+        await("home-skip-title-ready",()->find(main.root,previous.title) instanceof TrackName&&
+            find(main.root,previous.title).getWidth()>0);
+        ui(()->{
+            TrackName title=(TrackName)find(main.root,previous.title);
+            retained.set(title);original.set(title.getTextSize());
+            // Fit the unmarked title exactly, then reserve space for Explicit.
+            // Generate the same words for both songs at this device's density.
+            int space=title.getWidth()-2*(Art.dp(16)+Art.dp(5))-Art.dp(1);
+            String words="i";
+            while(words.length()<256&&title.getPaint().measureText(words)<=space)words+="i";
+            Core.enqueue(new Track(other.id,words,"Другой","remote:","","",45000,"","","","",-1,1),false);
+            Core.enqueue(new Track(previous.id,words,previous.artist,"remote:","","",45000),false);
+            Playback.self.step("next");
+        });
+        await("home-explicit-title",()->current().id.equals(other.id)&&!Playback.waiting()&&
+            described(main.root,"Открыть плеер. "+current().title)!=null);
+        ui(()->{
+            TrackName title=retained.get();
+            expect(find(main.root,current().title)==title&&title.getTextSize()<original.get()&&
+                title.getPaddingRight()>0&&title.getContentDescription().toString().contains("Explicit"),
+                "reused title did not fit the warning");
+            View quality=described(main.root,"Качество звука · ");
+            if(quality!=null)expect(quality.performClick()&&main.capsule!=null,"stale quality action");
+            Playback.self.step("next");
+        });
+        await("home-unmarked-title",()->current().id.equals(previous.id)&&!Playback.waiting()&&
+            described(main.root,current().title+", Explicit")==null);
+        ui(()->{
+            TrackName title=retained.get();
+            expect(find(main.root,current().title)==title&&title.getTextSize()==original.get()&&
+                title.getPaddingRight()==0&&current().title.contentEquals(title.getContentDescription())&&main.capsule==null,
+                "reused title kept previous size, warning or quality");
+        });
+    }
+    private void doubleNextWhileWaiting(String tag,int before){
+        AtomicReference<String> recent=new AtomicReference<>();
+        ui(()->{
+            expect(queue.size()==before,"delayed batch not appended");
+            Playback.self.step("next");
+            expect(Playback.waiting(),"wait for delayed batch");
+            Playback.self.step("next");
+            Journal.recent(recent::set);
+        });
+        Fixtures.continuationGate.countDown();
+        await(tag+"-log",()->recent.get()!=null);
+        // The journal is newest first. Stop at our first tap, excluding
+        // any earlier requests regardless of the previous test run.
+        int requests=0,steps=0;
+        for(String row:recent.get().split("\n")){
+            if(row.contains(" play_request next "))requests++;
+            if(row.contains(" queue_step next ")&&++steps==2)break;
+        }
+        expect(steps==2&&requests==1,"duplicate Next reset timing: "+tag);
+    }
     private void transportChecks()throws Exception{
         java.lang.reflect.Field link=FirstWave.class.getDeclaredField("reservation");
         link.setAccessible(true);
@@ -2578,7 +2793,7 @@ public final class Smoke extends Instrumentation {
         cacheSwap(new Track(String.valueOf(seed+9),"Тест","Кэш","remote:","","",45000));
         cancelBody(new Track(String.valueOf(seed+10),"Тест","Сеть","remote:","","",45000));
         ui(()->{
-            put("preload","1");put("autonext","1");put("repeat","0");put("speed","100");
+            put("diagnostics","1");put("preload","0");put("autonext","1");put("repeat","0");put("speed","100");
             put("quality","lossless");put("shuffle","0");put("fade","0");
             put("eco","0");put("private","1");put("musicCache","1");put("offline","0");
             boolean cold=Playback.self==null;
@@ -2598,15 +2813,42 @@ public final class Smoke extends Instrumentation {
                 expect(brand.get()!=null,"missing wordmark");
             });
             Fixtures.blockedStream=songs.get(1).id;
-            ui(()->Playback.seek(32000));
-            await("next-loading",()->Fixtures.blockedStreamReads.get()==1&&deck(next)!=null);
+            ui(()->{
+                Playback.seek(32000);
+                put("preload","1");
+                Playback.self.option("preload");
+            });
+            await("next-loading",()->Fixtures.blockedStreamReads.get()==1&&deck(next)!=null&&
+                "stream".equals(deck(next).medium));
+            ui(()->{
+                Deck pending=deck(next);
+                expect("stream".equals(pending.medium),"missing pending stream");
+                Playback.removedDownload("");
+                expect(deck(next)==pending&&pending.opening(),"clearing downloads restarted URL lookup");
+            });
+            note("clear-keeps-pending-url");
+            AtomicReference<String> resumeLog=new AtomicReference<>();
+            AtomicInteger resumedFlow=new AtomicInteger();
             ui(()->{
                 Deck before=deck(next);
                 Playback.self.step("next");
                 expect(current()==songs.get(1)&&deck(front)==before&&Playback.waiting(),"reuse loading decoder");
+                Playback.self.pause();
+                Playback.self.resume();
+                expect(Playback.playing()&&Playback.waiting()&&deck(front)==before,"reopened pending decoder on resume");
+                resumedFlow.set(before.flow);
+                Journal.recent(resumeLog::set);
             });
             Fixtures.blockedStream="";
             await("pending-handoff",()->current()==songs.get(1)&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            expect(Fixtures.blockedStreamReads.get()==1,"repeated URL lookup after clearing downloads");
+            await("pending-resume-log",()->resumeLog.get()!=null);
+            int attached=0;
+            for(String row:resumeLog.get().split("\n")){
+                if(row.contains(" play_request resume "))break;
+                if(row.contains(" play_source resume ")&&row.contains(" flow="+resumedFlow.get()+" ")&&row.contains(" warm=0 "))attached++;
+            }
+            expect(attached==1,"missing cold resume assignment");
             await("title-after-skip",()->described(main.root,"Открыть плеер. Трек 1")!=null);
             ui(()->{
                 expect(main.strip==timeline.get()&&brand.get().isAttachedToWindow(),"skip replaced the home page");
@@ -2660,14 +2902,21 @@ public final class Smoke extends Instrumentation {
             Fixtures.continuationGate=new CountDownLatch(1);
             ui(()->Core.select(Collections.singletonList(songs.get(7)),0,true,26000));
             await("batch-in-flight",()->callsTo(page)==2&&current()==songs.get(7));
-            ui(()->{
-                expect(queue.size()==1,"delayed batch not appended");
-                Playback.self.step("next");
-                expect(Playback.waiting(),"wait for delayed batch");
-            });
-            Fixtures.continuationGate.countDown();
+            doubleNextWhileWaiting("wave-next",1);
             await("reuse-in-flight-batch",()->queue.size()==5&&index==1&&Playback.playing()&&!Playback.waiting());
             expect(callsTo(page)==2,"no duplicate batch on manual skip");
+            Fixtures.continuationGate=new CountDownLatch(1);
+            Track hidden=new Track(String.valueOf(seed+48),"Скрытый","Тест","remote:","","",45000,"","","","",-1,1);
+            ui(()->{
+                put("family","1");put("preload","0");Playback.self.option("preload");
+                Core.select(Arrays.asList(songs.get(7),hidden),0,true);
+            });
+            await("filtered-wave-ready",()->current()==songs.get(7)&&deck(front)!=null&&deck(front).track==current()
+                &&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            doubleNextWhileWaiting("filtered-wave-next",2);
+            await("filtered-wave-continued",()->index>=2&&Playback.playing()&&!Playback.waiting());
+            expect(callsTo(page)==3,"duplicate batch after filtered tail");
+            ui(()->put("family","0"));
             List<Track> burst=new ArrayList<>();
             for(int i=0;i<8;i++)burst.add(new Track(String.valueOf(seed+50+i),"Новый "+i,"Тест","remote:","","",45000));
             int started=Fixtures.blockedStreamReads.get();
@@ -2683,6 +2932,7 @@ public final class Smoke extends Instrumentation {
             await("rapid-selection-final-track",()->current()==burst.get(7)&&Playback.playing()&&
                 !Playback.waiting()&&Playback.elapsed()>0&&deck(front).track==current());
             expect(Fixtures.blockedStreamReads.get()==started+1,"restarted the final selection");
+            homeTitleSkips(burst.get(7),burst.get(6));
             ui(()->{Playback.self.pause();put("musicCache","0");});
             for(String format:new String[]{"flac","mp3","m4a"}){
                 Fixtures.ramFormat=format;
@@ -3178,7 +3428,7 @@ public final class Smoke extends Instrumentation {
             }
         });
         note("journal-controls-fit");
-        if(main.getString(R.string.diagnostics_host).isEmpty()){
+        if(main.getString(R.string.diagnostics_host).isEmpty()&&main.getString(R.string.diagnostics_pair).isEmpty()){
             ui(()->{
                 ReportPanel panel=main.root.findViewWithTag("rs-journal-send");
                 expect(panel!=null&&panel.dialog()==null,"upload prompt without tap");
@@ -3190,6 +3440,38 @@ public final class Smoke extends Instrumentation {
                 sheet.cancel();
             });
             note("journal-unconfigured-no-upload");
+        }else{
+            ReportUpload.Endpoint target=ReportUpload.Endpoint.parse(
+                main.getString(R.string.diagnostics_host),main.getString(R.string.diagnostics_pair));
+            expect(target!=null,"invalid diagnostics receiver");
+            ui(()->{
+                expect(main.checkSelfPermission("android.permission.INTERNET")!=0,"networked QA variant");
+                ReportPanel panel=main.root.findViewWithTag("rs-journal-send");
+                expect(panel!=null&&panel.dialog()==null,"upload prompt without tap");
+                described(panel,"Отправить журнал").performClick();
+            });
+            await("journal-consent",()->{
+                ReportPanel panel=main.root.findViewWithTag("rs-journal-send");
+                Dialog sheet=panel.dialog();
+                if(sheet==null||!sheet.isShowing())return false;
+                android.widget.TextView message=sheet.findViewById(android.R.id.message);
+                if(message==null||message.getWidth()==0)return false;
+                String notice=message.getText().toString();
+                expect(notice.contains(target.recipient())&&notice.contains("весь журнал")&&notice.contains("100 МБ")&&
+                    notice.contains("IP-адрес")&&!notice.contains("BLD1:"),"receiver and privacy notice");
+                return true;
+            });
+            ui(()->{
+                ReportPanel panel=main.root.findViewWithTag("rs-journal-send");
+                Dialog sheet=panel.dialog();
+                android.widget.TextView accept=sheet.findViewById(android.R.id.button1);
+                android.widget.TextView cancel=sheet.findViewById(android.R.id.button2);
+                expect("Отправить".contentEquals(accept.getText())&&"Отмена".contentEquals(cancel.getText()),
+                    "manual consent buttons");
+                cancel.performClick();
+                expect(!sheet.isShowing()&&described(panel,"Отправить журнал")!=null,"cancel must not upload");
+            });
+            note("journal-configured-manual-consent");
         }
         ui(()->described(main.root,"Проблемы").performClick());
         await("logs-localized-filter",()->{
@@ -3218,7 +3500,16 @@ public final class Smoke extends Instrumentation {
         });
         shot("journal-crash");
         ui(()->{described(main.root,"Очистить").performClick();
-            expect(described(main.root,"Удалить")!=null,"missing clearing confirmation");
+            View erase=described(main.root,"Удалить");
+            expect(erase!=null,"missing clearing confirmation");
+            ViewGroup actions=(ViewGroup)erase.getParent().getParent();
+            android.widget.TextView prompt=(android.widget.TextView)actions.getChildAt(0);
+            // 320 dp wide phone, enlarged text. Exercise the parent's height constraint too.
+            prompt.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,22);
+            actions.measure(View.MeasureSpec.makeMeasureSpec(Art.dp(288),View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            expect(prompt.getLineCount()>1&&prompt.getMeasuredHeight()>=prompt.getLayout().getHeight()
+                +prompt.getCompoundPaddingTop()+prompt.getCompoundPaddingBottom(),"journal confirmation clipped");
             described(main.root,"Отмена").performClick();
             expect(described(main.root,"Сохранить TXT")!=null,"cancel clearing journal");});
         ui(()->{main.act("toggle:diagnostics");expect(!on("diagnostics"),"logging disabled");
@@ -3500,6 +3791,12 @@ public final class Smoke extends Instrumentation {
             "390 842 updates upgrade upgrade-progress upgrade-one upgrade-two upgrade-major upgrade-ten updates-light updates-oled profile profile-light profile-oled about-light",
             "320 680 updates upgrade-ten profile-light about","720 340 updates upgrade-major updates-light profile-light",
             "800 480 updates upgrade-two profile-oled"};
+        if(controlsArt){
+            String scenes=" player-fan player-fan-auto player-fan-balance player-fan-low player-scroll player-credit"+
+                " wave-custom wave-default wave-likes likes-offset album-single profile-light profile-oled updates-light files-error-light";
+            cases=new String[]{"320 680"+scenes,"390 842"+scenes+" player-error-light",
+                "720 340"+scenes,"800 480"+scenes};
+        }
         for(String viewport:cases){
             String[] words=viewport.split(" ");int width=Integer.parseInt(words[0]),height=Integer.parseInt(words[1]);
             for(int i=2;i<words.length;i++){
@@ -3508,7 +3805,7 @@ public final class Smoke extends Instrumentation {
                 ui(()->frame.set(probe.frame(name,width,height)));
                 Bitmap bitmap=frame.get();
                 try(FileOutputStream file=main.openFileOutput("qa-"+key+".png",0)){
-                    if(releaseArt&&(name.startsWith("profile")||name.startsWith("updates"))){
+                    if((controlsArt||releaseArt)&&(name.startsWith("profile")||name.startsWith("updates"))){
                         int expected=name.endsWith("-light")?Color.WHITE:name.endsWith("-oled")?Color.BLACK:0xff141419;
                         int outer=bitmap.getPixel(width/2,4);
                         expect(Math.abs(Color.red(expected)-Color.red(outer))<=4&&
@@ -3601,7 +3898,7 @@ public final class Smoke extends Instrumentation {
         note("station-icons-and-fallbacks");
     }
     private int matrixWidth,matrixHeight;
-    private boolean releaseArt;
+    private boolean releaseArt,controlsArt;
     private String runId="";
     private boolean largeSearch;
     private void largeLibrary(){
@@ -3826,7 +4123,8 @@ public final class Smoke extends Instrumentation {
         if("tablet".equals(mode)){matrixWidth=800;matrixHeight=480;}
         if("phone".equals(mode)){matrixWidth=390;matrixHeight=842;}
         releaseArt="release-art".equals(mode);
-        parity=releaseArt||"parity".equals(mode)||matrixWidth!=0;focus="focus".equals(mode);deviceCheck="device".equals(mode);
+        controlsArt="controls-art".equals(mode);
+        parity=releaseArt||controlsArt||"parity".equals(mode)||matrixWidth!=0;focus="focus".equals(mode);deviceCheck="device".equals(mode);
         libraryCheck="library".equals(mode);
         newsCheck="news".equals(mode);catalogCheck="catalog".equals(mode);actionCheck="actions".equals(mode);
         quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=likesReturn||waveControls||pulseCheck||removeCheck||smartCheck||largeSearch||uiAudit||hardware||screenOffCheck||transportCheck||motionCheck||longWave||measure||uiCheck||waveCheck||actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
@@ -3884,6 +4182,11 @@ public final class Smoke extends Instrumentation {
             shot("home");
             covers();
             ui(()->{main.act("profile");main.act("updates");expect(main.page.equals("updates"),"routing");});
+            await("release-cover-ready",()->main.alpha!=null&&main.alpha.loaded());
+            ui(()->{
+                main.alpha.images(ReleaseImages.UNAVAILABLE);
+                expect(main.alpha.loaded(),"late worker failure replaced decoded version");
+            });
             shot("updates");
             ui(()->{main.onBackPressed();main.act("settings");main.act("opt");expect(main.page.equals("opt"),"settings");});
             shot("opt");

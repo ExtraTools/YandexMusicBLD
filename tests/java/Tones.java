@@ -88,6 +88,7 @@ public final class Tones extends ContentProvider {
         }
         if(!"r".equals(mode))throw new FileNotFoundException();
         String codec=uri.getLastPathSegment();
+        if("absent-art".equals(codec))throw new FileNotFoundException("Missing local document");
         if("mp3".equals(codec)||"m4a".equals(codec)||"flac".equals(codec)){
             String name="test."+codec;
             File file=new File(getContext().getFilesDir(),name);

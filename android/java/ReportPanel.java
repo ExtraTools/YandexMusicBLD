@@ -27,7 +27,6 @@ final class ReportPanel extends LinearLayout {
     private static String result="";
     private static int percent;
     private final Main host;
-    private final String server;
     private final TextView button,details;
     private boolean sizing;
     private Dialog sheet;
@@ -36,7 +35,6 @@ final class ReportPanel extends LinearLayout {
     ReportPanel(Main host){
         super(host);
         this.host=host;
-        server=host.getString(R.string.diagnostics_host);
         setOrientation(VERTICAL);
         button=host.add(this,host.one("",16,760,PAPER),F,52);
         button.setGravity(Gravity.CENTER);
@@ -87,7 +85,9 @@ final class ReportPanel extends LinearLayout {
     private void select(){
         if(!current()||sizing||sheet!=null&&sheet.isShowing())return;
         if(running!=null){cancel();return;}
-        if(!ReportUpload.validHost(server)){
+        ReportUpload.Endpoint server=ReportUpload.Endpoint.parse(host.getString(R.string.diagnostics_host),
+            host.getString(R.string.diagnostics_pair));
+        if(server==null){
             sheet=new RsPrompt(host).setTitle("Отправка журнала")
                 .setMessage("Сервер пока не подключён. Можно сохранить журнал в TXT и передать его лично.")
                 .setPositiveButton("Сохранить TXT",(d,i)->host.act("export"))
@@ -103,9 +103,9 @@ final class ReportPanel extends LinearLayout {
             String volume=size<1_000_000L?Math.max(1,(size+999)/1000)+" КБ":host.mb(size);
             int account=Net.epoch;
             sheet=new RsPrompt(host).setTitle("Отправить журнал?")
-                .setMessage("Получатель · "+server+"\nДо сжатия · около "+volume+
-                    "\n\nУйдёт весь журнал, включая прошлые сеансы. В нём есть время, действия, версия приложения, задержки и ошибки. "+
-                    "Фильтры экрана не применяются. Лимит отправки — 100 МБ.\n\nДля отправки отдельного фрагмента сохрани TXT.")
+                .setMessage("Получатель · "+server.recipient()+"\nДо сжатия · около "+volume+"\nЛимит отправки · 100 МБ"+
+                    "\n\nОтправится весь журнал, включая прошлые сеансы. В нём есть время, действия, версия приложения, "+
+                    "задержки и ошибки. Сервер увидит IP-адрес.\n\nЧтобы передать только часть событий, сохрани TXT и выбери фрагмент.")
                 .setPositiveButton("Отправить",(d,i)->{
                     if(!current()||running!=null||account!=Net.epoch)return;
                     if(on("offline")){host.toast("Включён офлайн-режим");return;}
@@ -120,7 +120,7 @@ final class ReportPanel extends LinearLayout {
     static void forget(){
         result="";forgetResult=true;cancel();redraw();
     }
-    private static void start(String server,int account){
+    private static void start(ReportUpload.Endpoint server,int account){
         ReportUpload job=new ReportUpload(server,Updates.name(),app.getCacheDir(),
             url->(HttpsURLConnection)url.openConnection(),()->account!=Net.epoch||on("offline"));
         running=job;stopping=forgetResult=false;percent=-1;result="";redraw();
@@ -136,7 +136,9 @@ final class ReportPanel extends LinearLayout {
     private static String failure(ReportUpload job){
         if(stopping)return job.prepared?"Отправка остановлена. Подтверждения сервера нет.":"Подготовка отменена";
         if(job.timedOut)return "Сервер долго не отвечает. Проверь подключение.";
-        if(job.tooLarge||job.status==413)return "Файл больше 100 МБ. Сохрани TXT и отправь нужный фрагмент.";
+        if(job.certificateError)return "Не удалось проверить сертификат сервера. Журнал остался на устройстве.";
+        if(job.tooLarge)return "Файл больше 100 МБ. Сохрани TXT и отправь нужный фрагмент.";
+        if(job.status==413)return "Журнал превышает лимит сервера. Сохрани TXT и отправь нужный фрагмент.";
         if(job.status==429||job.status==503||job.status==507)return "Сервер занят. Попробуй позже.";
         if(!job.prepared)return "Не удалось подготовить журнал. Проверь свободное место.";
         return "Сервер не подтвердил отправку. Журнал остался на устройстве.";

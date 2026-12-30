@@ -192,11 +192,21 @@ final class ReportUploadTest {
             for(int i=0;i<390;i++)out.write(payload);
         });
         check(exceedsWire.upload.tooLarge&&exceedsWire.opens==0,"oversize wire body posted");
-        // The size limit must also cover data that compresses extremely well.
+        // A full UTC journal can grow on export. Check the separate UTF-8
+        // limit to the byte, with a gzip small enough to stay under the wire cap.
+        ReportUpload.Body exactText=(out,cancelled)->{
+            byte[] chunk=new byte[64*1024];
+            for(int left=116_000_000;left>0;left-=chunk.length)
+                out.write(chunk,0,Math.min(left,chunk.length));
+        };
+        Exchange exact=new Exchange();
+        check(exact.upload.send(exactText,exact::progress),"exact text limit rejected");
+        check(exact.sent==exact.fixedLength()&&exact.sent<ReportUpload.WIRE_BYTES,"unexpected gzip size");
+        clean();
         Exchange oversized=new Exchange();
         oversized.reject((out,cancelled)->{
-            byte[] chunk=new byte[1024*1024];
-            for(int i=0;i<110;i++)out.write(chunk);
+            exactText.writeTo(out,cancelled);
+            out.write(0);
         });
         check(oversized.upload.tooLarge&&oversized.opens==0,"oversized report submitted");
     }

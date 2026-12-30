@@ -29,6 +29,15 @@ c=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
 "$c/$triple-linux-android26-clang" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,-soname,libgate.so -I"$o" android/bridge.c android/pulse.c -L"$lib" -lbld -o "$lib/libgate.so"
 "$c/llvm-readelf" -h "$lib/libbld.so"|grep -i "$(if [[ $abi == arm64-v8a ]];then echo AArch64;else echo X86-64;fi)" || { file "$lib/libbld.so"; exit 1; }
 "$bt/aapt2" compile --dir android/res -o "$o/res.zip"
+receiver=()
+if [[ -n ${BLD_DIAGNOSTICS_PAIR_FILE:-} ]]; then
+    # Keep the operator's endpoint outside source archives. Never carry a
+    # previous build's endpoint into an unconfigured APK.
+    mkdir -p "$o/receiver/values"
+    python3 tools/diagnostics_pair.py "$BLD_DIAGNOSTICS_PAIR_FILE" "$o/receiver/values/diagnostics.xml"
+    "$bt/aapt2" compile "$o/receiver/values/diagnostics.xml" -o "$o/receiver.zip"
+    receiver=(-R "$o/receiver.zip")
+fi
 manifest=android/AndroidManifest.xml
 # Always link a fresh asset tree. Incremental builds must not retain retired
 # artwork or include fixtures previously generated for another mode.
@@ -52,7 +61,7 @@ if [[ $mode == qa || $mode == qa-arm64 ]]; then
 fi
 cp -R android/assets/. "$assets"
 python3 tools/history.py "$assets/release-notes.txt"
-"$bt/aapt2" link -I "$sdk" --manifest "$manifest" --java "$o/gen" -A "$assets" -o "$o/base.apk" "$o/res.zip"
+"$bt/aapt2" link -I "$sdk" --manifest "$manifest" --java "$o/gen" -A "$assets" -o "$o/base.apk" "$o/res.zip" "${receiver[@]}"
 find "$o/classes" -name '*.class' -delete
 sources=(android/java/*.java)
 if [[ $mode == qa || $mode == qa-arm64 ]]; then

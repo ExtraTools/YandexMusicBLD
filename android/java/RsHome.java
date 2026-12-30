@@ -21,6 +21,7 @@ final class RsHome {
     private FrameLayout face,album,titleBox,signalSlot,signalTap;
     private TextView signalValue;
     private TrackName trackName;
+    private float titleSize;
     private Art heart;
     private FrameLayout profile;
     private View updateDot;
@@ -121,7 +122,7 @@ final class RsHome {
         if(album!=null)bindCover();
         titleBox.setContentDescription("Открыть плеер. "+song.title);
         trackName.animate().cancel();trackName.setTranslationX(0);trackName.setAlpha(1f);
-        trackName.song(song,song.title);
+        bindTitle();
         new RsStrip(m,titleBox,trackName,song);
         if(m.changingSong)RsMotion.reveal(trackName,dp(7),0);
         refreshHeart();
@@ -140,6 +141,19 @@ final class RsHome {
         m.artwork(cover,song,Math.min(450,dp(size*1.35f)));
         cover.setBackground(rounded(0x2611101a,dp(Math.min(22,size/4))));cover.setClipToOutline(true);
         songGesture(album,"Открыть плеер. "+song.title);
+    }
+    private void bindTitle(){
+        // A retained title can gain or lose badges even when the words match.
+        // Start from the original font size, including the system font scale.
+        trackName.song(song,song.title);
+        if(trackName.getTextSize()!=titleSize)trackName.setTextSize(TypedValue.COMPLEX_UNIT_PX,titleSize);
+        float space=trackName.getLayoutParams().width-trackName.getPaddingLeft()-trackName.getPaddingRight()-dp(1);
+        float measured=trackName.getPaint().measureText(song.title);
+        if(measured>space&&space>0){
+            float fit=titleSize*space/measured;
+            // Avoid shrinking long titles that would still be truncated.
+            if(fit>=Math.max(dp(13),titleSize*.74f))trackName.setTextSize(TypedValue.COMPLEX_UNIT_PX,fit);
+        }
     }
     private void bindArtist(){
         face.removeAllViews();
@@ -268,6 +282,9 @@ final class RsHome {
             boolean waiting=online&&FirstWave.loading();
             TextView word=m.layer(surface,m.txt(caption,15,600,WHITE),F,48,Gravity.CENTER,0,0);
             m.inset(word,16,0);word.setGravity(Gravity.CENTER);word.setMaxLines(2);
+            // Both the reason and the retry action must fit in the fixed wave slot.
+            if(!waiting)word.setAutoSizeTextTypeUniformWithConfiguration(dp(11),
+                Math.max(dp(12),Math.round(word.getTextSize())),Math.max(1,dp(.5f)),TypedValue.COMPLEX_UNIT_PX);
             if(!waiting)m.hit(surface,online?"radio":!library.isEmpty()?"mix":"import",caption);
             return;
         }
@@ -284,17 +301,10 @@ final class RsHome {
         }
         int margin=started?8:56;
         TrackName text=trackName=m.layer(surface,new TrackName(m,17,800,WHITE,true),Math.max(1,width-2*margin),F,0,margin,0);
-        text.artworkBadge(!started).song(song,song.title);
+        text.artworkBadge(!started);
         if(started){
-            // Fit a short title between the saved and explicit badges.
-            // Avoid shrinking long titles that would still be truncated.
-            float space=dp(width-2*margin)-text.getPaddingLeft()-text.getPaddingRight()-dp(1);
-            float measured=text.getPaint().measureText(song.title);
-            if(measured>space&&space>0){
-                float fit=text.getTextSize()*space/measured;
-                float floor=Math.max(dp(13),text.getTextSize()*.74f);
-                if(fit>=floor)text.setTextSize(TypedValue.COMPLEX_UNIT_PX,fit);
-            }
+            titleSize=text.getTextSize();
+            bindTitle();
             m.hit(surface,"player","Открыть плеер. "+song.title);
             if(m.changingSong)RsMotion.reveal(text,dp(7),0);
             new RsStrip(m,surface,text,song);
@@ -304,6 +314,7 @@ final class RsHome {
             heart=m.layer(stage,m.heart(true),56,56,0,left+col-edge-56,track);
             heart.setBackground(panel(0xce24202b,28,0x18ffffff));heart.setClipToOutline(true);
         }else{
+            text.song(song,song.title);
             View area=m.layer(surface,new View(m),Math.max(1,width-56),56,0,0,0);
             if(preview){
                 area.setContentDescription("Открыть плеер. "+song.title);

@@ -231,14 +231,25 @@ final class Updates {
         if(!prior.equals(now))prefs.edit().putString("releaseBase",now)
             .putString("releaseAccent",Integer.toString(installedAccent)).apply();
     }
+    private static boolean acceptsVersion(String installed,String candidate){
+        return installed!=null&&candidate!=null&&"yes".equals(call("acceptVersion","version",installed,"file",candidate));
+    }
     static void restorePrepared(){
         // A failed library restore can skip acceptHistory() entirely.
         version=name();
         rememberInstalled();
+        if(installedCode<=0)return;
         int code=number("verifiedCode",0);
-        if(code>0&&code>build()&&new File(app.getCacheDir(),"verified.apk").isFile()){
-            verifiedCode=code;verifiedVersion=get("verifiedVersion");verifiedDigest=get("verifiedDigest");
-        }else if(!get("verifiedDigest").isEmpty())resetPrepared();
+        // An external install can advance the version past a cached APK
+        // even when that APK still has a higher Android build number.
+        if(code>installedCode){
+            String candidate=get("verifiedVersion");
+            if(acceptsVersion(installedName,candidate)&&new File(app.getCacheDir(),"verified.apk").isFile()){
+                verifiedCode=code;verifiedVersion=candidate;verifiedDigest=get("verifiedDigest");
+                return;
+            }
+        }
+        if(!get("verifiedDigest").isEmpty())resetPrepared();
     }
     // A scheduled job may start without an Activity or a library.
     static void restore(){
@@ -441,7 +452,7 @@ final class Updates {
                     ||(archive.applicationInfo.flags&(ApplicationInfo.FLAG_DEBUGGABLE|ApplicationInfo.FLAG_TEST_ONLY))!=0
                     ||(release!=null&&(codeOf(archive)!=release.code||!release.version.equals(archive.versionName))))throw new SecurityException();
                 String version=archive.versionName;
-                if(version==null||!"yes".equals(call("acceptVersion","version",installed.versionName,"file",version)))throw new SecurityException();
+                if(!acceptsVersion(installed.versionName,version))throw new SecurityException();
                 MessageDigest hash=MessageDigest.getInstance("SHA-256");
                 try(InputStream in=new FileInputStream(ready)){
                     byte[] data=new byte[65536];int n;while((n=in.read(data))!=-1){guard();hash.update(data,0,n);}

@@ -58,7 +58,7 @@ final class PlayTiming implements Runnable {
         attach(d);
     }
     void attach(Deck d){
-        if(pending())attach(d,Journal.now(),false);
+        if(pending()&&deck!=d)attach(d,Journal.now(),false);
     }
     private void attach(Deck d,long at,boolean atStart){
         deck=d;warm=d.ready;

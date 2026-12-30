@@ -3,6 +3,7 @@ package app.local.yandexmusicbld;
 import android.app.*;
 import android.content.*;
 import android.media.*;
+import android.os.Build;
 import java.net.*;
 import java.io.*;
 import java.util.*;
@@ -141,12 +142,19 @@ final class Devices {
     }
     static boolean route(MediaPlayer player){
         int id=preferredId;
+        // AudioRouting existed earlier, but MediaPlayer only implements it
+        // since Android 9. On Oreo leave the system route untouched.
+        if(Build.VERSION.SDK_INT<28){preferredId=0;return id==0;}
         if(id==0)return player.setPreferredDevice(null);
         for(AudioDeviceInfo out:available())if(out.getId()==id)return player.setPreferredDevice(out);
         preferredId=0;return false;
     }
     static boolean override(){return preferredId!=0;}
     void local(){
+        if(Build.VERSION.SDK_INT<28){
+            host.toast("На Android 8 выход звука выбирает система");
+            return;
+        }
         ArrayList<String> labels=new ArrayList<>();ArrayList<Integer> ids=new ArrayList<>();
         labels.add("Автоматически");ids.add(0);
         int selected=0;

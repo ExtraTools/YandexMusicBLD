@@ -215,7 +215,11 @@ final class RsPreferences {
     }
     private void journalFiles(LinearLayout actions,boolean confirm){
         actions.removeAllViews();
-        if(confirm)m.add(actions,m.txt("Удалить все записи с устройства?",15,650,PAPER),F,36);
+        if(confirm){
+            TextView prompt=m.add(actions,m.txt("Удалить все записи с устройства?",15,650,PAPER),F,W);
+            prompt.setMinHeight(dp(36));
+            prompt.setPadding(0,0,0,dp(6));
+        }
         LinearLayout buttons=m.add(actions,m.row(),F,52);
         if(!confirm){
             journalButton(buttons,"Сохранить TXT",true,()->m.act("export"));
@@ -340,6 +344,7 @@ final class RsPreferences {
         View last=row.getChildAt(row.getChildCount()-1);
         if(!(last instanceof SwitchFace))return false;
         boolean enabled=on(key);
+        if(key.equals("motion")&&m.strip!=null)m.strip.animationPolicy();
         switches.put(id,enabled);
         checked(row,enabled);
         TextView state=row.findViewWithTag("switch-value");
@@ -356,7 +361,7 @@ final class RsPreferences {
         private android.animation.ValueAnimator movement;
         SwitchFace(Context c,boolean enabled){this(c,enabled,false);}
         SwitchFace(Context c,boolean enabled,boolean animate){
-            super(c);yes=enabled;active=ACCENT;off=Main.mix(PANEL,PAPER,.22f);
+            super(c);yes=enabled;active=ACCENT;off=Main.mix(PANEL,PAPER,light?.5f:.22f);
             play=animate;fraction=yes!=play?1f:0f;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }

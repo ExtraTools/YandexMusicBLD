@@ -1,0 +1,15 @@
+[Unit]
+Description=Expire old BLD diagnostics
+
+[Service]
+Type=oneshot
+User=bld-diagnostics
+Group=bld-diagnostics
+StateDirectory=bld-diagnostics
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/bld-diagnostics/receive.py --cleanup
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict

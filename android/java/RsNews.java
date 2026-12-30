@@ -160,7 +160,8 @@ final class RsNews {
                 }
             }
             if(archive){
-                TextView remove=m.add(article,m.txt("Скрыть эту новость",14,550,dark?0xffb7b7c1:0xff585860),F,44);
+                TextView remove=m.add(article,m.txt("Скрыть эту новость",14,550,dark?0xffb7b7c1:0xff585860),F,W);
+                remove.setMinHeight(dp(48));
                 remove.setGravity(Gravity.CENTER);remove.setTag("news-hide");
                 press(remove,"Скрыть эту новость",()->m.news.hide(entry));
             }

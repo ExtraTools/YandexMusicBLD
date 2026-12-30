@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the Android transport and production WSGI receiver on loopback only."""
 import gzip
+from contextlib import ExitStack
 from http.client import HTTPSConnection
 import re
 import ssl
@@ -70,6 +71,58 @@ def probe_boundary(port, pem, store):
             http.close()
 
 
+def probe_pair(root, receiver, calls):
+    def openssl(*command):
+        subprocess.run(["openssl", *command], cwd=root, check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=30)
+
+    def issue(name, serial, names, key="pair.key"):
+        openssl("req", "-new", "-x509", "-key", key, "-sha256", "-set_serial", str(serial),
+                "-days", "825", "-subj", "/CN=93.184.216.34", "-addext", "subjectAltName="+names,
+                "-out", name+".pem")
+
+    for key, curve in (("pair.key", "prime256v1"), ("other.key", "secp384r1")):
+        openssl("ecparam", "-name", curve, "-genkey", "-noout", "-out", key)
+    addresses = "IP:93.184.216.34,IP:127.0.0.1"
+    issue("pair", 1, addresses)
+    issue("reissued", 2, addresses)
+    issue("public-only", 3, "IP:93.184.216.34")
+    issue("dns", 4, "DNS:93.184.216.34,IP:127.0.0.1")
+    issue("other-curve", 5, addresses, "other.key")
+    (root / "index").touch()
+    (root / "serial").write_text("07\n")
+    (root / "expired.cnf").write_text(
+        "[ca]\ndefault_ca=test\n[test]\ndatabase=index\nserial=serial\nnew_certs_dir=.\n"
+        "default_md=sha256\npolicy=subject\nx509_extensions=ext\n[subject]\ncommonName=supplied\n"
+        "[ext]\nsubjectAltName="+addresses+"\n")
+    openssl("req", "-new", "-key", "pair.key", "-subj", "/CN=93.184.216.34", "-out", "expired.csr")
+    openssl("ca", "-batch", "-selfsign", "-keyfile", "pair.key", "-config", "expired.cnf",
+            "-startdate", "200101000000Z", "-enddate", "210101000000Z",
+            "-in", "expired.csr", "-out", "expired.pem")
+    for name in ("pair", "public-only", "dns", "other-curve", "expired"):
+        openssl("x509", "-in", name+".pem", "-outform", "DER", "-out", name+".der")
+    der = (root / "pair.der").read_bytes()
+    (root / "trailing.der").write_bytes(der+b"x")
+    (root / "not-self-signed.der").write_bytes(der[:-1]+bytes([der[-1] ^ 1]))
+    start = len(calls)
+    with ExitStack() as stack:
+        ports = []
+        for name in ("pair", "reissued", "public-only"):
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(root / (name+".pem"), root / "pair.key")
+            srv = stack.enter_context(make_server("127.0.0.1", 0, receiver, handler_class=Quiet))
+            srv.socket = context.wrap_socket(srv.socket, server_side=True)
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            stack.callback(thread.join)
+            stack.callback(srv.shutdown)
+            ports.append(str(srv.server_port))
+        subprocess.run(["java", "-Xmx32m", "-cp", root, "app.local.yandexmusicbld.ReportPairTest",
+                        root, *ports], check=True, timeout=60)
+    assert calls[start:] == [(None, None, "0.1.1")], "unexpected request reached HTTP"
+    print("PASS BLD1 IPv4, port 8443, EC certificate, exact DER, validity, SAN, default hostname checks")
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="bld-tls-") as work:
         root = Path(work)
@@ -79,7 +132,7 @@ def run():
                         "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key,
                         "-out", cert], check=True, stderr=subprocess.DEVNULL)
         java = ("ReportUpload", "LogStore", "TraceLine", "LogEvent", "LogExport")
-        subprocess.run(["javac", "--release", "11", "-d", root, "tests/ReportTlsTest.java",
+        subprocess.run(["javac", "--release", "11", "-d", root, "tests/ReportTlsTest.java", "tests/ReportPairTest.java",
                         *[f"android/java/{name}.java" for name in java]], cwd=ROOT, check=True)
         store = root / "inbox"
         receiver = create_app(store, reserve_bytes=0)
@@ -109,6 +162,7 @@ def run():
                 print("PASS HTTPS, 1800 rows, exact TXT match, redaction, single POST, no credentials")
                 probe_boundary(httpd.server_port, cert, store)
                 assert len(list(store.glob("*.txt.gz"))) == 2 and len(calls) == 3
+                probe_pair(root, observe, calls)
             finally:
                 httpd.shutdown()
                 server.join()

@@ -219,6 +219,38 @@ public final class LogTest {
         }
         test(log.clear(),"snapshot cleanup");
     }
+    static void tornSnapshot(File dir)throws Exception{
+        String old=movement(100)+"\n",later=movement(101)+"\n";
+        String torn="1700000000101 audio_ready stream 123456 ms=99 flow=2 queue_ms=0 source_ms=22 bind_ms=34";
+        for(int count:new int[]{1,2}){
+            // After restart the user may export before recording resumes.
+            // Recovery then replaces the torn tail with fewer or more bytes.
+            LogStore log=new LogStore(dir);
+            Files.writeString(log.part(0).toPath(),old+torn);
+            try(LogStore.Snapshot view=log.snapshot()){
+                test(log.size()==old.length()+torn.length(),"snapshot must not repair the file");
+                for(int i=0;i<count;i++)log.append(later);
+                ByteArrayOutputStream data=new ByteArrayOutputStream();
+                view.writeReport(data,()->false);
+                String report=data.toString("UTF-8");
+                test(report.contains(old)&&!report.contains(later),"snapshot changed after tail recovery");
+            }
+            test(export(log).equals(old+later.repeat(count)),"live log after recovery");
+            test(log.clear(),"recovered snapshot cleanup");
+        }
+        String partial="x".repeat(LogStore.MAX_ROW-1),full=partial+"\n";
+        for(String saved:new String[]{"",partial,full,full+partial}){
+            LogStore log=new LogStore(dir,2*LogStore.MAX_ROW-1);
+            Files.writeString(log.part(0).toPath(),saved);
+            try(LogStore.Snapshot view=log.snapshot()){
+                log.append(full); // Rotates if the first complete row survived.
+                ByteArrayOutputStream data=new ByteArrayOutputStream();
+                view.export(data);
+                test(data.toString("US-ASCII").equals(saved.startsWith(full)?full:""),"snapshot row boundary");
+            }
+            test(log.clear(),"boundary cleanup");
+        }
+    }
     static void streaming(File dir)throws Exception{
         LogStore log=new LogStore(dir);
         log.pin("1700000000000 crash 4 type=NullPointerException\n");
@@ -336,7 +368,7 @@ public final class LogTest {
         File dir=Files.createTempDirectory("bld-logs").toFile();
         try{
             privacy();tokens();rotation(dir);fullReport(dir);large(dir);concurrent(dir);failure(dir);
-            nestedFailure();legacy(dir);metrics();snapshot(dir);streaming(dir);
+            nestedFailure();legacy(dir);metrics();snapshot(dir);tornSnapshot(dir);streaming(dir);
             System.out.println("PASS: redaction, 2,000 rotation writes, 100 MB cap, recovery, 400 concurrent writes, MSK, timing summaries, nested and legacy crashes, isolated export, cancellable streaming, clear");
         }finally{
             new LogStore(dir).clear();

@@ -7,9 +7,9 @@ import android.util.*;
 import static app.local.yandexmusicbld.Core.*;
 
 class Art extends View {
-    static final int WHITE=0xffffffff;
+    static final int WHITE=0xffffffff,ERROR_ON_DARK=0xffff8e95;
     static int PAPER=0xfffafafa,DIM=0xffb4b4bf,MARK=0xffffeb00,PANEL=0xff17171b,INK=0xff000000,SELECTED=0xff302d19;
-    static int ACCENT=0xffffeb00,ON_ACCENT=0xff141419,MINI=0xff232328,RAISED=0xff303037,DANGER=0xffff8e95;
+    static int ACCENT=0xffffeb00,ON_ACCENT=0xff141419,MINI=0xff232328,RAISED=0xff303037,DANGER=ERROR_ON_DARK;
     static int SHEET=0xff1e1e23,LINE=0x14ffffff,STRONG=0xffe6e6e6;
     static boolean light;
     // Both night palettes use black behind lists. Raised artwork has a

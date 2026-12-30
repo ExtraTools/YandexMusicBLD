@@ -11,7 +11,7 @@ import android.widget.ImageView;
  * an old song into a new binding, or runs an animator while scrolling. */
 class CoverView extends ImageView {
     private final Path mask=new Path();
-    private boolean detail;
+    private boolean detail,restore;
     private Runnable request;
     private final Runnable bind=()->{
         Runnable work=request;request=null;
@@ -19,11 +19,16 @@ class CoverView extends ImageView {
     };
     void schedule(Runnable work){
         if(request==null&&isAttachedToWindow())postOnAnimation(bind);
-        request=work;
+        request=work;restore=false;
+    }
+    // A ListView can detach a fixed header until the user scrolls back
+    // to it. Its adapter does not bind that same view a second time.
+    void retryOnAttach(Runnable work){
+        if(request==null){request=work;restore=true;}
     }
     void pendingImage(){setImageDrawable(null);}
     void cancelRequest(){
-        if(request!=null){removeCallbacks(bind);request=null;}
+        if(request!=null){removeCallbacks(bind);request=null;restore=false;}
     }
     private Bitmap thumbnail;
     private ValueAnimator reveal;
@@ -62,7 +67,10 @@ class CoverView extends ImageView {
     }
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();
-        if(request!=null)postOnAnimation(bind);
+        // A result completed while detached can come straight from RAM
+        // before this frame is drawn. Fresh row binds remain coalesced.
+        if(restore){restore=false;bind.run();}
+        else if(request!=null)postOnAnimation(bind);
     }
     @Override protected void onDetachedFromWindow(){
         // The home carousel and its covers can be reattached in the same

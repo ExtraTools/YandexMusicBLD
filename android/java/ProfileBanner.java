@@ -60,6 +60,8 @@ final class ProfileBanner extends FrameLayout {
     private final Paint contrast=new Paint(Paint.DITHER_FLAG);
     private final PulseSurface surface;
     private final RectF target=new RectF();
+    private static final int COLUMNS=96;
+    private float[] posterMesh;
     private final ProfileAudio spectrum=new ProfileAudio();
     private final Rect visible=new Rect();
     private final FramePacer pacer=new FramePacer(on("limit")?Math.max(15,Math.min(30,number("fps",30))):30);
@@ -117,6 +119,7 @@ final class ProfileBanner extends FrameLayout {
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
         super.onSizeChanged(w,h,oldW,oldH);
         if(w<=0||h<=0)return;
+        posterMesh=projectPoster(posterMesh,target.width(),target.top,target.bottom);
         // The studio highlights end behind the text, not on top of it.
         int base=INK&0xffffff;
         // A shared transparent poster and the live surface meet exactly
@@ -134,6 +137,28 @@ final class ProfileBanner extends FrameLayout {
         matrix.setScale(w*.59f,(h-inset)*.39f);
         matrix.postTranslate(w*.36f,h-dp(h-inset<dp(180)?40:52));
         text.setLocalMatrix(matrix);contrast.setShader(text);
+    }
+    // pulse.frag maps the wide surface back into the 16:9 source. Invert
+    // its tail/(1+k*tail) for the poster so the crown stays stationary
+    // when the first GL frame fades in. Only the distant left jet grows.
+    private static float[] projectPoster(float[] mesh,float width,float top,float bottom){
+        final float aspect=1.777778f,pivot=.87f;
+        float height=bottom-top;
+        // Subtracting the fractional top inset can lose a fraction of a
+        // pixel even for a native 16:9 target. Keep its direct bitmap path.
+        if(height+.001f>=width*9/16f)return null;
+        int stride=2*(COLUMNS+1);
+        if(mesh==null)mesh=new float[2*stride];
+        float k=1/(aspect-pivot)-1/(width/height-pivot);
+        for(int i=0;i<=COLUMNS;i++){
+            float distance=(COLUMNS-i)*aspect/COLUMNS;
+            float tail=distance-pivot;
+            if(tail>0)distance=pivot+tail/(1-tail*k);
+            int j=i*2;
+            mesh[j]=mesh[j+stride]=i==0?0:width-distance*height;
+            mesh[j+1]=top;mesh[j+stride+1]=bottom;
+        }
+        return mesh;
     }
     private static boolean allowEffects(){
         return on("motion")&&RsStrip.animationsAllowed();
@@ -191,7 +216,8 @@ final class ProfileBanner extends FrameLayout {
         if(surface!=null&&canvas.isHardwareAccelerated()&&surface.presented())return;
         float fade=revealed==0?1:Math.min(1,(SystemClock.uptimeMillis()-revealed)/185f);
         scene.setAlpha(Math.round(255*fade*fade*(3-2*fade)));
-        canvas.drawBitmap(artwork.still,null,target,scene);
+        if(posterMesh==null)canvas.drawBitmap(artwork.still,null,target,scene);
+        else canvas.drawBitmapMesh(artwork.still,COLUMNS,1,posterMesh,0,null,0,scene);
         if(fade<1)postInvalidateOnAnimation();
     }
     @Override protected void dispatchDraw(Canvas canvas){

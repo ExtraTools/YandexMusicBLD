@@ -631,11 +631,23 @@ final class MotionChecks {
         ui(()->{
             View face=m.body.findViewWithTag("jump:toggle:motion");
             require(face!=null&&face.isSelected(),"motion toggle missing");
+            SeekStrip rail=m.strip;
+            require(rail!=null&&rail.isAttachedToWindow(),"missing persistent mini player");
+            rail.set(2000,45000,100);
+            boolean moves=RsStrip.animationsAllowed();
+            require((rail.playhead(SystemClock.uptimeMillis())>=0)==moves,"wrong initial strip policy");
             face.performClick();
             require(!on("motion")&&!face.isSelected()&&face.isAttachedToWindow(),"motion switch replaced the screen");
+            require(m.strip==rail&&rail.playhead(SystemClock.uptimeMillis())<0,"hidden strip timer after motion off");
+            rail.set(2300,45000,100);
+            require(rail.playhead(SystemClock.uptimeMillis())<0,"progress restarted motion while disabled");
             face.performClick();
             require(on("motion")&&face.isSelected()&&face.isAttachedToWindow(),"rapid switch did not reverse");
+            rail.set(2600,45000,100);
+            require((rail.playhead(SystemClock.uptimeMillis())>=0)==moves,"strip did not resume on new sample");
+            rail.set(0,0);
         });
+        result.accept("strip-motion-toggle-without-rebinding");
         ui(()->m.go("playback"));settled("playback");
         ui(()->{
             View row=m.body.findViewWithTag("jump:toggle:resume");
@@ -799,7 +811,7 @@ final class MotionChecks {
         CountDownLatch release=Fixtures.coversRelease=new CountDownLatch(1);
         long seed=System.currentTimeMillis();
         AtomicReference<FrameLayout> frame=new AtomicReference<>();
-        CoverView[] images=new CoverView[3];
+        CoverView[] images=new CoverView[4];
         CoverView[] waiting=new CoverView[40];
         try{
             ui(()->{
@@ -808,7 +820,13 @@ final class MotionChecks {
                 for(int i=0;i<2;i++){
                     images[i]=m.layer(box,new CoverView(m),38,38,0,0,0);
                     String url="https://art.invalid/slow-art/"+seed+"/"+i;
-                    Artwork.show(images[i],new Track(""+(seed+i),"A","B","remote:",url,"",0),135);
+                    Track slow=new Track(""+(seed+i),"A","B","remote:",url,"",0);
+                    Artwork.show(images[i],slow,135);
+                    if(i==0){
+                        // A fixed header and a visible row share the source.
+                        images[3]=m.layer(box,new CoverView(m),38,38,0,0,0);
+                        Artwork.show(images[3],slow,135);
+                    }
                 }
             });
             until("two slow thumbnails",()->started.getCount()==0);
@@ -828,10 +846,18 @@ final class MotionChecks {
                     require(waiting[i].getDrawable()==null,"queued thumbnail took the reserved worker");
                     if(i+1<waiting.length)frame.get().removeView(waiting[i]);
                 }
+                frame.get().removeView(images[0]);
             });
             release.countDown();
-            until("thumbnails still delivered",()->bitmap(images[0],240)&&bitmap(images[1],240)
+            until("thumbnails still delivered",()->bitmap(images[3],240)&&bitmap(images[1],240)
                 &&bitmap(waiting[waiting.length-1],240));
+            ui(()->{
+                int reads=Fixtures.artReads.get();
+                require(images[0].getDrawable()==null,"detached image updated off screen");
+                frame.get().addView(images[0]);
+                require(bitmap(images[0],240)&&Fixtures.artReads.get()==reads,
+                    "reattached header missed cached image on its first frame");
+            });
         }finally{
             release.countDown();Fixtures.coversRelease=null;Fixtures.coversStarted=null;
             ui(()->{
@@ -840,6 +866,7 @@ final class MotionChecks {
             });
         }
         result.accept("detail-bypassed-two-slow-thumbnails");
+        result.accept("cover-completed-while-header-detached");
     }
     void likesReturn(){
         require(m.checkSelfPermission("android.permission.INTERNET")!=0&&Fixtures.user.equals(Net.uid()),"fixture only");

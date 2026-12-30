@@ -217,6 +217,108 @@ final class RangeTest {
         }
         System.out.println("PASS: RAM and disk prefetch stop every 8 KiB, preserve partial blocks across index seeks and never duplicate bytes");
     }
+    private static final class Stalled implements RangeFile.Source {
+        final byte[] audio;
+        final int[] cuts;
+        final List<Long> starts=new ArrayList<>();
+        int bytes,closes;
+        boolean stalled;
+        IOException error=new java.net.SocketTimeoutException();
+        Stalled(int size,int... cuts){
+            audio=new byte[size];new Random(17).nextBytes(audio);this.cuts=cuts;
+        }
+        public InputStream open(long start){
+            int cut=starts.size()<cuts.length?cuts[starts.size()]:-1;
+            starts.add(start);
+            return new FilterInputStream(new ByteArrayInputStream(audio,(int)start,audio.length-(int)start)){
+                public int read(byte[] b,int at,int len)throws IOException{
+                    if(bytes==cut){stalled=true;throw error;}
+                    int got=super.read(b,at,cut<0?len:Math.min(len,cut-bytes));
+                    if(got>0)bytes+=got;
+                    return got;
+                }
+                public void close(){closes++;}
+            };
+        }
+    }
+    private static void timeoutHandoff(Path dir)throws Exception{
+        int page=RangeFile.PREFIX,block=RangeFile.BLOCK;
+        File part=dir.resolve("timeout.part").toFile(),dest=dir.resolve("timeout.audio").toFile();
+        for(boolean disk:new boolean[]{false,true}){
+            // The final page is shorter than 8 KiB. A partial read must
+            // resume at its exact byte offset before handing off that page.
+            int size=block+page+391;
+            for(int cut:new int[]{0,page,page+809,block,block+page,size-1}){
+                Stalled wire=new Stalled(size,cut);
+                byte[] copy=new byte[size];
+                try(RangeFile reader=disk?new RangeFile(part,dest,size,wire):new RangeFile(size,wire)){
+                    int ready=Math.min(size,((cut+page-1)/page)*page);
+                    try{
+                        int n=reader.warm(2*block,()->wire.stalled);
+                        expect(n>0&&n==ready);
+                    }catch(java.net.SocketTimeoutException timeout){expect(cut==0&&timeout==wire.error);}
+                    expect(wire.bytes==ready&&wire.closes==wire.starts.size());
+                    expect(wire.starts.size()==(cut==ready?1:2));
+                    expect(reader.peek(ready,copy,0,1)==-1&&reader.published()==(disk&&ready==size));
+                    for(int i=0;i<size;)i+=reader.readAt(i,copy,i,Math.min(4096,size-i));
+                    List<Long> expected=new ArrayList<>(Arrays.asList(0L,(long)cut));
+                    if(cut!=ready&&ready<size)expected.add((long)ready);
+                    expect(wire.starts.equals(expected)&&wire.bytes==size&&Arrays.equals(copy,wire.audio));
+                }
+                if(disk)expect(Arrays.equals(Files.readAllBytes(dest.toPath()),wire.audio)&&dest.delete());
+            }
+            // The exact-offset retry can itself stall. Only the unfinished
+            // page may be repeated, even near the end of the second block.
+            for(int at:new int[]{0,page,block,block+page,2*block-page}){
+                int total=2*block+391;
+                Stalled wire=new Stalled(total,at+809,at+page-1);
+                byte[] copy=new byte[total];
+                try(RangeFile reader=disk?new RangeFile(part,dest,total,wire):new RangeFile(total,wire)){
+                    try{
+                        int n=reader.warm(2*block,()->wire.stalled);
+                        expect(n>0&&n==at);
+                    }catch(java.net.SocketTimeoutException timeout){expect(at==0&&timeout==wire.error);}
+                    expect(reader.peek(at,copy,0,1)==-1&&wire.closes==2);
+                    for(int i=0;i<total;)i+=reader.readAt(i,copy,i,Math.min(4096,total-i));
+                    expect(wire.starts.equals(Arrays.asList(0L,at+809L,(long)at)));
+                    expect(wire.bytes==total+page-1&&Arrays.equals(copy,wire.audio));
+                }
+                if(disk)expect(Arrays.equals(Files.readAllBytes(dest.toPath()),wire.audio)&&dest.delete());
+            }
+            // A timeout without demand still retries. Other failures must
+            // propagate after the ordinary retry, even if playback is waiting.
+            Stalled quiet=new Stalled(size,page);
+            try(RangeFile reader=disk?new RangeFile(part,dest,size,quiet):new RangeFile(size,quiet)){
+                expect(reader.warm(block,()->false)==block&&quiet.starts.equals(Arrays.asList(0L,(long)page)));
+            }
+            Stalled playing=new Stalled(size,-1,page); // Timeout only on the decoder's request.
+            try(RangeFile reader=disk?new RangeFile(part,dest,size,playing):new RangeFile(size,playing)){
+                expect(reader.warm(block,()->true)==page);
+                byte[] sample=new byte[1];
+                expect(reader.readAt(page,sample,0,1)==1&&sample[0]==playing.audio[page]);
+                expect(playing.starts.equals(Arrays.asList(0L,(long)page,(long)page)));
+            }
+            Stalled cancelled=new Stalled(size,page);
+            try(RangeFile reader=disk?new RangeFile(part,dest,size,cancelled):new RangeFile(size,cancelled)){
+                try{
+                    reader.warm(block,()->{
+                        if(cancelled.stalled)reader.cancel();
+                        return cancelled.stalled;
+                    });
+                    throw new AssertionError("handed off after cancellation");
+                }catch(InterruptedIOException expected){expect(cancelled.closes==1&&!reader.published());}
+            }
+            Stalled refused=new Stalled(size,page);
+            refused.error=new IOException("refused");
+            RangeFile.Source fail=at->{if(at>0)throw refused.error;return refused.open(at);};
+            try(RangeFile reader=disk?new RangeFile(part,dest,size,fail):new RangeFile(size,fail)){
+                try{reader.warm(block,()->refused.stalled);throw new AssertionError("ignored refusal");}
+                catch(IOException expected){expect(expected==refused.error);}
+            }
+            expect(!part.exists()&&!dest.exists());
+        }
+        System.out.println("PASS: claimed timed-out prefixes retain complete pages and retry partial pages at the first unread byte");
+    }
     public static void main(String[] args)throws Exception{
         lookAhead();
         byte[] reference=new byte[RangeFile.BLOCK*11+529];
@@ -227,6 +329,7 @@ final class RangeTest {
         follower(reference,dir,false);
         System.out.println("PASS: analyser follows a pending disk or memory page without taking over playback");
         handoff(dir);
+        timeoutHandoff(dir);
         File target=dir.resolve("full").toFile(),working=dir.resolve("temp").toFile();
         AtomicInteger opens=new AtomicInteger();
         RangeFile.Source valid=pos->{

@@ -139,6 +139,7 @@ public final class Main extends Activity {
         if(b==null)receive(getIntent());
         if(on("checks")&&getSystemService(android.app.job.JobScheduler.class).getPendingJob(Updates.JOB)==null)Updates.schedule();
         if(b!=null)ScreenMemory.restore(this,b,getLastNonConfigurationInstance());
+        if("updates".equals(page))ReleaseImages.warm();
         initialPlayer=b==null&&"player".equals(getIntent().getAction());
         Art.theme();FrameLayout stage=transitions.attach(this);
         stage.addOnLayoutChangeListener((view,l,t,r,bottom,pl,pt,pr,pb)->{
@@ -331,6 +332,7 @@ public final class Main extends Activity {
         if(page.equals("likes"))rsLibrary.playback();
         if(rsSaved.enabled())rsSaved.playback();
         if(waveSurface!=null)waveSurface.transport();
+        if(wheel.carousel!=null)wheel.carousel.playback();
         if(entityHero!=null)entityHero.refresh();
         for(RsRowLead row:attachedRows)row.transport();
         h.removeCallbacks(tick);tick.run();
@@ -1111,6 +1113,9 @@ public final class Main extends Activity {
 
     void draw(){
         if(!active)return;
+        // Back, keyboard and accessibility actions can arrive without
+        // ACTION_DOWN. Decode alongside the outgoing page handoff.
+        if("updates".equals(page)&&!page.equals(previous))ReleaseImages.warm();
         if(fan!=null)fan.dismiss(false);
         signalRevision=Playback.signalRevision;refreshSignal=null;
         if(capsule!=null)capsule.refresh();
@@ -1246,7 +1251,10 @@ public final class Main extends Activity {
             if(!warming){warming=true;h.postDelayed(warmStation,120);}
         }else if(warming){warming=false;h.removeCallbacks(warmStation);}
     }
-    void note(String s){TextView v=add(body,txt(s,14,540,DIM),F,W);inset(v,21,10);v.setLineSpacing(dp(2),1);}
+    void note(String s){
+        TextView v=add(body,txt(s,14,540,page.equals("player")?WHITE:DIM),F,W);
+        inset(v,21,10);v.setLineSpacing(dp(2),1);
+    }
     void render(String[] f){
         if(prefPanel!=null){
             if(!f[0].equals("item")&&!f[0].equals("cacheLimit")&&!f[0].equals("tabChoice")&&!f[0].equals("fadeChoices"))prefPanel.reset();

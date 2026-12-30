@@ -216,10 +216,14 @@ final class SearchPanel {
         }
         LinearLayout wrap=host.add(tail,host.row(),F,W);host.inset(wrap,16,10);
         if(parts[0].equals("text")){
-            TextView word=host.add(wrap,host.txt(parts[1],14,640,DIM),F,48);
+            TextView word=host.add(wrap,host.txt(parts[1],14,640,DIM),F,W);
+            word.setMinHeight(dp(48));
+            word.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             word.setGravity(Gravity.CENTER);return;
         }
-        TextView more=host.add(wrap,host.button("",parts[1]),F,48);
+        TextView more=host.add(wrap,host.button("",parts[1]),F,W);
+        more.setSingleLine(false);more.setEllipsize(null);
+        more.setMinHeight(dp(48));host.inset(more,10,8);
         more.setTextColor(PAPER);more.setBackground(rounded(PANEL,dp(24)));
         more.setOnClickListener(v->{
             switch(parts[0]){

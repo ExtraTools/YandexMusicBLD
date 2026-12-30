@@ -65,9 +65,25 @@ final class RsStations extends HorizontalScrollView {
         int scroll(float offset){return home*step+Math.round(offset*step+shift);}
     }
     private Runnable pending,afterScroll;
+    private boolean cacheDuringPlayback;
+    // The cards over the animated field are usually static. Reuse just the
+    // visible strip (never the long virtual band). Avoid re-rasterizing a
+    // layer during drags and release it on pause or when the window hides.
+    void playback(){
+        WaveSurface wave=m.waveSurface;
+        cacheDuringPlayback=effects&&isHardwareAccelerated()&&isShown()&&m.active&&
+            getWindowVisibility()==VISIBLE&&wave!=null&&wave.drivesProgress()&&
+            getWidth()>0&&getHeight()>0&&(long)getWidth()*getHeight()<=1_048_576L&&!on("eco")&&
+            !m.getSystemService(android.app.ActivityManager.class).isLowRamDevice();
+        boolean enable=cacheDuringPlayback&&!moving();
+        int type=enable?LAYER_TYPE_HARDWARE:LAYER_TYPE_NONE;
+        if(getLayerType()!=type)setLayerType(type,null);
+        if(cacheDuringPlayback&&!enable)waitForRest();
+    }
     private final Runnable settled=()->{
         if(touch)return;
         lastMove=0;
+        if(cacheDuringPlayback)playback();
         if(pending!=null){Runnable job=pending;pending=null;job.run();}
         if(afterScroll!=null){Runnable job=afterScroll;afterScroll=null;job.run();}
     };
@@ -183,6 +199,15 @@ final class RsStations extends HorizontalScrollView {
             placed=true;
         }
         place();
+        if(changed)playback();
+    }
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        playback();
+    }
+    @Override public void onVisibilityAggregated(boolean visible){
+        super.onVisibilityAggregated(visible);
+        playback();
     }
     @Override protected void onScrollChanged(int x,int y,int oldX,int oldY){
         super.onScrollChanged(x,y,oldX,oldY);
@@ -190,7 +215,8 @@ final class RsStations extends HorizontalScrollView {
             if(x!=oldX)lastMove=SystemClock.uptimeMillis();
             place();
         }
-        if(pending!=null||afterScroll!=null)waitForRest();
+        if(cacheDuringPlayback&&x!=oldX&&getLayerType()!=LAYER_TYPE_NONE)setLayerType(LAYER_TYPE_NONE,null);
+        if(pending!=null||afterScroll!=null||cacheDuringPlayback)waitForRest();
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         if(waiting)return false;
@@ -199,11 +225,13 @@ final class RsStations extends HorizontalScrollView {
         boolean handled=super.dispatchTouchEvent(event);
         if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){
             touch=false;
-            if(pending!=null||afterScroll!=null)waitForRest();
+            if(pending!=null||afterScroll!=null||cacheDuringPlayback)waitForRest();
         }
         return handled;
     }
     @Override protected void onDetachedFromWindow(){
+        cacheDuringPlayback=false;
+        if(getLayerType()!=LAYER_TYPE_NONE)setLayerType(LAYER_TYPE_NONE,null);
         removeCallbacks(settled);pending=afterScroll=null;touch=false;lastMove=0;
         animate().cancel();setAlpha(1f);super.onDetachedFromWindow();
     }

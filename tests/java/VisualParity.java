@@ -174,10 +174,36 @@ final class VisualParity implements ReleaseImages.Target {
                 return result;
             }finally{put("station",seed);put("origin",source);put("wave",wave);}
         }
+        if(label.equals("player-error-light")||label.equals("files-error-light")){
+            String before=Playback.error;
+            try{
+                Playback.error=Net.explain(new java.net.UnknownHostException());
+                boolean deck=label.startsWith("player");
+                Bitmap frame=render(deck?"player-light":"files-light",w,h);
+                if(!Art.light)throw new AssertionError("expected light theme");
+                if(deck){
+                    if(m.body.getChildCount()==0||!(m.body.getChildAt(0) instanceof TextView)||
+                        ((TextView)m.body.getChildAt(0)).getCurrentTextColor()!=Color.WHITE)
+                        throw new AssertionError("player error on a dark backdrop");
+                }
+                View control=Smoke.described(deck?RsMini.build(m,w,true):m.root,
+                    deck?"Вернуться к плееру. ":"Открыть плеер. ");
+                if(control==null||!control.getContentDescription().toString().contains(Playback.error))
+                    throw new AssertionError("missing accessible playback error");
+                if(!deck){
+                    TextView detail=(TextView)Smoke.find(control,"Нет связи");
+                    if(detail==null)detail=(TextView)Smoke.find(control,Playback.error);
+                    if(detail==null||detail.getLayout()==null||detail.getLayout().getEllipsisCount(0)!=0)
+                        throw new AssertionError("network error truncated in mini player");
+                }
+                return frame;
+            }finally{Playback.error=before;}
+        }
         if(label.startsWith("player-fan")){
             String before=get("quality"),motion=get("transitions");
             try{
-                put("quality",label.endsWith("-auto")?"high":label.endsWith("-low")?"low":"lossless");
+                put("quality",label.endsWith("-auto")?"high":label.endsWith("-balance")?"normal":
+                    label.endsWith("-low")?"low":"lossless");
                 put("transitions","0");
                 return render("player-fan",w,h);
             }finally{
@@ -465,8 +491,11 @@ final class VisualParity implements ReleaseImages.Target {
             for(int i=0;i<5;i++)g.items.add(new Browse.Entry("album",songs.get(i).id,"",titles[i],artists[i]));
             page.groups.add(g);data.pages.put("search",page);m.landing.restore(data);return;
         }
-        m.query="Зеркала";m.searchPanel.pages=1;m.searchPanel.next=1;
-        if(name.equals("search-blank"))return;
+        // Search merges recent plays with the supplied results. "Зеркала"
+        // can already be in the fixture history, even after a library reset.
+        boolean blank=name.equals("search-blank");
+        m.query=blank?"Лунный маяк":"Зеркала";m.searchPanel.pages=1;m.searchPanel.next=1;
+        if(blank)return;
         m.matches.addAll(songs.subList(0,2));
         StringBuilder rows=new StringBuilder("@section\tИсполнители\n");
         for(int i=0;i<4;i++)rows.append("artist\t").append(songs.get(i).id).append("\t\t").append(artists[i]).append("\t\n");
@@ -602,7 +631,7 @@ final class VisualParity implements ReleaseImages.Target {
         finally{Updates.checked=checked;}
         if("journal".equals(page)){
             m.prefPanel.bindLog(2400000,m.issuesOnly?
-                "16:03:18   Загрузки · Нет подключения к сети\n16:02:24   Коллекция · Не удалось обновить список. Повторите попытку, когда появится соединение.":
+                journalLabels("16:03:18 api_error tracks 429\n16:02:24 frames_slow player 131\n"):
                 "16:03:17   Плеер · Пауза\n16:03:12   Медиатека · Обновлён список\n16:03:10   Обложки · Загрузка из кэша");
         }
         if("home".equals(page)&&m.wheel.carousel!=null&&!label.equals("wave-wait"))m.wheel.carousel.bind(stations,false);
@@ -610,6 +639,24 @@ final class VisualParity implements ReleaseImages.Target {
         if(label.startsWith("settings-")&&!light&&m.body.getChildCount()==0)throw new AssertionError("empty settings section: "+label);
         if(inline){m.words.sync();measure();if(!m.words.onCover())throw new AssertionError("lyrics not shown");}
         if(m.search!=null){m.search.requestFocus();m.search.setCursorVisible(false);measure();}
+        if(label.equals("search-blank")){
+            View empty=Smoke.find(m.list,"По запросу «"+m.query+"» ничего не нашлось");
+            if(!m.visible.isEmpty()||empty==null||empty.getHeight()==0||!m.query.contentEquals(m.search.getText()))
+                throw new AssertionError("missing empty search result");
+        }
+        if(label.equals("logs-issue")){
+            TextView rows=m.body.findViewWithTag("rs-journal-preview");
+            View filter=Smoke.described(m.body,"Проблемы");
+            if(filter==null||!filter.isSelected()||rows==null||!rows.getText().toString().contains("HTTP 429")
+                    ||!rows.getText().toString().contains("131 мс"))throw new AssertionError("missing journal issues");
+            // ScrollView clamps to the measured end, including wrapped rows.
+            m.scroll.scrollTo(0,m.body.getHeight());
+            Rect data=new Rect(),window=new Rect();
+            rows.getDrawingRect(data);m.scroll.offsetDescendantRectToMyCoords(rows,data);
+            m.scroll.getDrawingRect(window);
+            if(m.scroll.canScrollVertically(-1))window.top+=dp(19);
+            if(data.isEmpty()||!window.contains(data))throw new AssertionError("journal rows clipped: "+data+" in "+window);
+        }
         if(page.equals("home")||page.equals("updates")||page.equals("listing")){
             View last=m.chrome.getChildAt(m.chrome.getChildCount()-1);
             int bottom=m.chrome.getHeight()-m.chrome.getPaddingBottom();

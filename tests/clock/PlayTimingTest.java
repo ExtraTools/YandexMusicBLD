@@ -221,6 +221,33 @@ public final class PlayTimingTest {
         timing.stop();
         idle();
     }
+    private void resumeDuringLookup(){
+        deck.ready=false;
+        timing.request("resume",h.now);
+        timing.attach(deck);
+        expect("play_request resume 1");
+        expect("play_source resume 0","warm=0","flow="+deck.flow);
+        h.tick(600);
+        timing.attach(deck); // Repeated Play while the same lookup is pending.
+        deck.ready=true;
+        timing.started(deck,0);
+        deck.pos=32;
+        h.tick(32);
+        expect("play_start_ms resume 600","warm=0","flow="+deck.flow);
+        expect("play_move_ms resume 632","warm=0","attempt=1");
+        quiet(); // 632 ms is slow only for an already prepared decoder.
+        timing.stop();
+        deck.ready=false;
+        timing.request("gain",h.now);
+        timing.attach(deck);
+        h.tick(3500);
+        expect("play_request gain 2");
+        expect("play_source gain 0","warm=0");
+        expect("play_stalled gain 3500","attempt=2","flow="+deck.flow,"ready=0","warm=0");
+        timing.stop();
+        expect("play_interrupted gain 3500","attempt=2","flow="+deck.flow);
+        idle();
+    }
     private void resumeAndSeek(){
         timing.request("resume",h.now-372);
         timing.started(deck,34000);
@@ -320,6 +347,7 @@ public final class PlayTimingTest {
         new PlayTimingTest().cancellation();
         new PlayTimingTest().disableDuringStart();
         new PlayTimingTest().resumedDecoder();
+        new PlayTimingTest().resumeDuringLookup();
         new PlayTimingTest().resumeAndSeek();
         new PlayTimingTest().stalls();
         new PlayTimingTest().retry();

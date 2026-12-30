@@ -100,11 +100,18 @@ final class RsSaved {
     void playback(){
         if(shown!=current()||playing!=Playback.playing())paint();
     }
+    private String summaryText(){
+        if(busy())return "";
+        // The size and copy count belong to the entire device snapshot.
+        String all=totals.label(unfiltered.size());
+        if(m.listQueries.getOrDefault("saved","").trim().isEmpty())return all;
+        return "Найдено "+m.visible.size()+(summary.getMaxLines()==2?"\n":" · ")+"Всего "+all;
+    }
     private void paint(){
         if(play==null)return;
         shown=current();playing=Playback.playing();
         boolean any=!m.visible.isEmpty();
-        if(summary!=null&&totals!=null)summary.setText(busy()?"":totals.label(m.visible.size()));
+        if(summary!=null&&totals!=null)summary.setText(summaryText());
         String[] action=m.listAction();
         if(!action[0].equals(paintedIcon)){
             play.removeAllViews();
@@ -171,7 +178,10 @@ final class RsSaved {
         });
         if(!compact||wide){
             if(wide)m.spacer(row,6);else m.spacer(box,5);
-            summary=m.add(wide?row:box,m.one("",14,530,DIM),wide?reserve-12:F,wide?48:24);
+            summary=m.add(wide?row:box,m.txt("",14,530,DIM),wide?reserve-12:F,wide?48:24);
+            summary.setMaxLines(wide?2:1);
+            summary.setEllipsize(TextUtils.TruncateAt.END);
+            summary.setAutoSizeTextTypeUniformWithConfiguration(dp(11),Math.max(dp(12),Math.round(summary.getTextSize())),1,android.util.TypedValue.COMPLEX_UNIT_PX);
             summary.setGravity(Gravity.CENTER);
             if(wide)m.spacer(row,6);
         }

@@ -31,7 +31,8 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     private final boolean moving;
     private final int delay;
     private int scroll,top;
-    private long readyAt;
+    private long readyAt,requested;
+    private boolean painted;
     private ReleaseImages image;
     // A check can change the version and require new digit tiles. Retain
     // the existing backdrop underneath them until the worker responds.
@@ -55,15 +56,19 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     }
     @Override void badge(String target,String hint,boolean upgrade){
         super.badge(target,hint,upgrade);
-        glyphs=null;
+        glyphs=null;readyAt=0;painted=false;
         tiles=Updates.titleTiles(version,upgrade);
-        if(tiles.length>0)ReleaseImages.request(this,ReleaseDigits.bits(tiles));
+        requested=ReleaseDigits.bits(tiles);
+        if(requested!=0)ReleaseImages.request(this,requested);
         else invalidate();
     }
     boolean loaded(){return glyphs!=null;}
     @Override public void images(ReleaseImages value){
-        image=value;
+        // A delayed callback after a trim can report a failed decode.
+        // The current badge already has a complete, matching set of tiles.
+        if(loaded())return;
         if(value.digits!=null&&tiles.length>0){
+            for(int id:tiles)if(value.digits[id]==null)return;
             // BLD Studio keeps each glyph's original transparent margins,
             // including the baseline of the full-height dot.
             // The new 3:2 mark already includes 33 px of transparent
@@ -73,12 +78,12 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
             Bitmap[] ordered=new Bitmap[tiles.length];
             for(int i=0;i<tiles.length;i++){
                 ordered[i]=value.digits[tiles[i]];
-                if(ordered[i]==null)return;
                 units+=ordered[i].getWidth();
             }
             glyphs=ordered;
         }
-        if(isLaidOut()&&isShown()&&moving)readyAt=SystemClock.uptimeMillis();
+        image=value;
+        if(painted&&isShown()&&moving)readyAt=SystemClock.uptimeMillis();
         invalidate();
     }
     private static float unit(float x){return Math.max(0,Math.min(x,1));}
@@ -147,6 +152,13 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     @Override protected void onDraw(Canvas c){
         int w=getWidth(),expanded=getHeight()-top;
         if(w<1||expanded<1)return;
+        // A decoded header can be ready before its callback runs on the
+        // main looper. Show that first frame at full opacity, once.
+        if(!painted&&!loaded()&&requested!=0){
+            ReleaseImages ready=ReleaseImages.cached(requested);
+            if(ready!=null)images(ready);
+        }
+        painted=true;
         long now=SystemClock.uptimeMillis();
         boolean animate=moving&&hasWindowFocus()&&isShown()&&getWindowVisibility()==VISIBLE&&ValueAnimator.areAnimatorsEnabled();
         float collapse=unit((float)scroll/Math.max(1,expanded-dp(56)));

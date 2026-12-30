@@ -1,0 +1,28 @@
+[Unit]
+Description=BLD diagnostics receiver
+After=network.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=45
+User=bld-diagnostics
+Group=bld-diagnostics
+WorkingDirectory=/opt/bld-diagnostics
+StateDirectory=bld-diagnostics
+StateDirectoryMode=0700
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/gunicorn --bind 127.0.0.1:8765 --workers 2 --worker-class sync --timeout 90 --error-logfile /dev/null receive:create_app()
+Restart=on-failure
+RestartSec=5
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

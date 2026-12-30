@@ -15,7 +15,7 @@ final class FirstWave {
     private final long revision=playRevision,created=SystemClock.elapsedRealtime();
     private final int epoch=Net.epoch;
     private final String seed,key;
-    private WeakReference<Main> requester;
+    private volatile WeakReference<Main> requester;
     private boolean restarted,showLoading;
     private long playAt;
     private String title="";
@@ -117,10 +117,17 @@ final class FirstWave {
         }else host.toast("Настраиваем волну…");
     }
     private void fetch(){
-        Journal.operation("api_start","wave",0);
         Net.station(epoch,pending,()->{
             try{
-                Net.guard();Net.Batch ready=Net.batch("wave",seed,"");
+                Net.guard();
+                // The worker can outlive the Wi-Fi network that queued the
+                // preview. A tap can join even while this decision is posted.
+                if(requester==null&&on("wifi")&&Net.transport()!=2){
+                    Net.ui.post(this::skippedPreview);
+                    return;
+                }
+                Journal.operation("api_start","wave",0);
+                Net.Batch ready=Net.batch("wave",seed,"");
                 Journal.operation("api_success_ms","wave",(int)(SystemClock.elapsedRealtime()-created));
                 Net.ui.post(()->complete(ready,ready.tracks.isEmpty()?"Нет треков для волны":""));
             }catch(Exception ex){
@@ -128,6 +135,21 @@ final class FirstWave {
                 Net.ui.post(()->complete(null,Net.explain(ex)));
             }
         });
+    }
+    private void skippedPreview(){
+        if(slot!=this)return;
+        Main host=requester==null?null:requester.get();
+        if(host==null||!host.active||host.isDestroyed()||epoch!=Net.epoch||revision!=playRevision||on("offline")||!Net.signed()){
+            slot=null;quietUntil=0;return;
+        }
+        // The skipped worker can still be unwinding its MediaRequest.
+        // Give the joined tap a fresh owner and preserve its original time.
+        refresh(false);
+    }
+    private void refresh(boolean retried){
+        slot=new FirstWave(seed,keyOf(seed));slot.requester=requester;slot.title=title;slot.restarted=retried;slot.playAt=playAt;
+        slot.fetch();
+        if(requester!=null)Net.ui.postDelayed(slot::showPending,320);
     }
     private boolean valid(){
         return this==slot&&epoch==Net.epoch&&revision==playRevision&&!on("offline")&&key.equals(keyOf(seed));
@@ -140,9 +162,7 @@ final class FirstWave {
             "pressed",requester!=null?1:0,"active",owner!=null&&owner.active&&!owner.isDestroyed()?1:0,
             "restarted",restarted?1:0);
         if("refresh".equals(decision)){
-            slot=new FirstWave(seed,keyOf(seed));slot.requester=requester;slot.title=title;slot.restarted=true;slot.playAt=playAt;
-            slot.fetch();
-            if(requester!=null)Net.ui.postDelayed(slot::showPending,320);
+            refresh(true);
             return;
         }
         if(!"accept".equals(decision)){slot=null;return;}
@@ -229,6 +249,8 @@ final class FirstWave {
             task=new FutureTask<>(()->{
                 Net.guard();
                 if(track.local()||Transfers.saved(track)||StreamCache.find(track)!=null)return null;
+                // get() can still resolve once on explicit playback.
+                if(speculative&&on("wifi")&&Net.transport()!=2)return null;
                 return Net.source(track,quality);
             });
             Net.station(epoch,request,task);

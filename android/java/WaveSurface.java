@@ -60,7 +60,7 @@ final class WaveSurface extends View {
     private boolean tried;
     private interface Renderer {
         void colors(float[] rgb);
-        void paint(Canvas canvas,Paint pen,int width,int height,float t);
+        void paint(Canvas canvas,Paint pen,int width,int height,int viewport,float t);
     }
     private static int fps(){return on("limit")?Math.max(15,Math.min(240,number("fps",30))):30;}
     // Keep the compiled field and clock across likes, metadata and skips.
@@ -136,28 +136,31 @@ final class WaveSurface extends View {
             drawnAt=Float.NaN;
         }
         private int w,h;
-        private void record(Canvas canvas,Paint pen,int width,int height,float t){
+        private void record(Canvas canvas,Paint pen,int width,int height,int bottom,float t){
             if(w!=width||h!=height){wave.setFloatUniform("vScreenSize",width,height);w=width;h=height;}
             wave.setFloatUniform("vTime",t);
             wave.setFloatUniform("vDrift",(float)Math.sin(t*.73f),(float)Math.cos(t*.58f));
-            pen.setShader(wave);canvas.drawRect(0,0,width,height,pen);pen.setShader(null);
+            pen.setShader(wave);canvas.drawRect(0,0,width,bottom,pen);pen.setShader(null);
         }
-        @Override public void paint(Canvas canvas,Paint pen,int width,int height,float t){
+        @Override public void paint(Canvas canvas,Paint pen,int width,int height,int viewport,float t){
             // Only the diffuse field is low-frequency. Bound its fragment
             // count on high-density phones; all UI stays at native resolution.
             float scale=Math.min(240f/Math.min(width,height),552f/Math.max(width,height));
-            if(scale>=.90f){record(canvas,pen,width,height,t);return;}
+            if(scale>=.90f){record(canvas,pen,width,height,viewport,t);return;}
             int rw=Math.max(1,Math.round(width*scale)),rh=Math.max(1,Math.round(height*scale));
+            // Exclude the area hidden below the tabs from the GPU layer.
+            // Keep the full coordinate space and one extra row for filtering.
+            int bottom=Math.min(rh,(int)Math.ceil(viewport*rh/(double)height)+1);
             if(field==null){
                 field=new RenderNode("Wave light");
                 field.setUseCompositingLayer(true,null);
             }
             // A paused or reduced-motion wave can be redrawn by the parent
             // (progress, artwork, insets). Keep its display list intact.
-            if(w!=rw||h!=rh||t!=drawnAt||!field.hasDisplayList()){
-                if(field.getWidth()!=rw||field.getHeight()!=rh)field.setPosition(0,0,rw,rh);
-                RecordingCanvas layer=field.beginRecording(rw,rh);
-                try{record(layer,pen,rw,rh,t);}finally{field.endRecording();}
+            if(w!=rw||h!=rh||field.getHeight()!=bottom||t!=drawnAt||!field.hasDisplayList()){
+                if(field.getWidth()!=rw||field.getHeight()!=bottom)field.setPosition(0,0,rw,bottom);
+                RecordingCanvas layer=field.beginRecording(rw,bottom);
+                try{record(layer,pen,rw,rh,bottom,t);}finally{field.endRecording();}
                 drawnAt=t;
             }
             int save=canvas.save();
@@ -217,7 +220,7 @@ final class WaveSurface extends View {
         boolean gpu=renderer!=null&&c.isHardwareAccelerated();
         if(!gpu||center!=w*.5f)c.drawColor(0xff030105);
         if(gpu){
-            c.save();c.translate(center-w*.5f,0);renderer.paint(c,p,w,h,time);c.restore();
+            c.save();c.translate(center-w*.5f,0);renderer.paint(c,p,w,h,login?h:getHeight(),time);c.restore();
         }else{
             float scale=Math.min(dp(1050),Math.max(dp(440),Math.min(h*1.15f,w*1.8f)));
             float y=h*(login?.39f:.26f);

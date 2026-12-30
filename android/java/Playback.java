@@ -583,12 +583,21 @@ public final class Playback extends Service {
             sleepEnd=false;previewRevision=-1;pause();
         }
     }
+    static void reconcileDownloads(java.util.Set<String> previouslySaved){
+        Deck pending=self==null?null:self.next;
+        if(pending!=null&&previouslySaved.contains(pending.track.id)&&!Offline.saved(pending.track))
+            removedDownload(pending.track.id);
+    }
     static void removedDownload(String id){
         Playback player=self;
         if(player==null||player.released)return;
         Deck pending=player.next;
         if(pending==null||pending.track.local()||!id.isEmpty()&&!pending.track.id.equals(id))return;
-        if(pending.local||pending.opening()&&!pending.prefixOnly()){
+        // "local" also includes the temporary stream cache. Clearing saved
+        // downloads must not discard that decoder or restart a pending URL.
+        // An unresolved disk probe can still have seen the removed file.
+        String source=pending.medium;
+        if("offline".equals(source)||source.isEmpty()&&pending.opening()&&!pending.prefixOnly()){
             player.next=null;pending.close();player.considerNext();
         }
     }
@@ -600,9 +609,11 @@ public final class Playback extends Service {
                 &&!active.track.local()&&active.track.id.equals(id)&&active.redirectToDownload()){
             // A skip may have promoted a pending lookup before the file
             // arrived. Keep the command, pending seek, pause and focus state.
+            Net.Stream fallback=active.directFallback;
             active.close();
             Deck saved=new Deck(player,active.track,active.startAt);
             saved.retried=active.retried;saved.routeAttempts=active.routeAttempts;
+            saved.directFallback=fallback;
             player.front=saved;
             player.timing.attach(saved);
             saved.prime(true);
@@ -804,6 +815,9 @@ public final class Playback extends Service {
             "episode",current().spoken()?1:0,"loopLocal",get("origin").startsWith("local\t")?1:0,"autowave",get("autowave"));
         if(cmd.equals("stop")){finishTrack();return;}
         if(cmd.equals("radio")||cmd.equals("more")){
+            // Another Next joins the same pending page. Preserve the first
+            // command's elapsed time and watchdog until its song starts.
+            if(waitingMore)return;
             timing.request(kind,issued,received);
             report(end?"finish":"dislike".equals(action)?"dislike":"skip");
             if(cmd.equals("radio"))more(true);
@@ -823,6 +837,8 @@ public final class Playback extends Service {
             restartTrack();
             return;
         }
+        // The last playable song may precede a filtered tail of the wave.
+        if(selected<0&&!prev&&waitingMore&&on("wave"))return;
         timing.request(kind,issued,received);
         if(selected<0){
             if(!prev&&on("wave")&&Net.signed()&&!on("offline")){
@@ -1026,6 +1042,11 @@ public final class Playback extends Service {
                 .n("attempt",Math.max(1,replay.routeAttempts)).n("delay_ms",delay).n("position",at));
             return;
         }
+        // A corrupt download can fail asynchronously during prepareAsync.
+        // Only a source error gets the still-unused direct stream attempt.
+        if(deck.directFallback!=null&&what==MediaPlayer.MEDIA_ERROR_UNKNOWN&&extra!=-19&&extra!=-32){
+            deckError(deck,"Не удалось воспроизвести трек");return;
+        }
         if(policy.equals("fail")&&front==deck){
             failed((extra==-19||extra==-32)?"Нет доступа к аудиовыходу. Проверь устройство и нажми «Играть»":"Не удалось воспроизвести трек");
             return;
@@ -1037,12 +1058,15 @@ public final class Playback extends Service {
         if(deck==next){next.close();next=null;failedPrime=true;return;}
         if(deck!=front||released)return;
         if(deck.cache!=null&&deck.cache.refusal()!=null){failed(deck.cache.refusal().hint);return;}
-        if(deck.cache!=null&&deck.url.startsWith("https://")&&!on("offline")&&wants&&deck.track==current()){
+        Net.Stream fallback=deck.directFallback;
+        String retry=fallback!=null?fallback.url:deck.cache!=null?deck.url:"";
+        if(retry.startsWith("https://")&&!on("offline")&&wants&&deck.track==current()
+                &&activeRevision==playRevision&&deck.epoch==Net.epoch){
             // The old decoder can no longer deliver its seek-complete
             // callback. A retry at zero won't issue a new seek.
             int at=deck.position();cancelTransition();deck.close();seeking=false;
-            front=new Deck(this,deck.track,at);front.retried=true;front.label=deck.label;
-            timing.retry(front);front.open(deck.url);
+            front=new Deck(this,deck.track,at);front.retried=true;front.label=fallback!=null?fallback.label:deck.label;
+            timing.retry(front);front.open(retry,fallback!=null);
             if(listen!=null)listen.buffering();state();return;
         }
         failed(reason);
@@ -1062,7 +1086,12 @@ public final class Playback extends Service {
         if(on("family")&&current().explicit){loadTrack(0);return;}
         if(front==null||front.track!=current()){loadTrack(on("resume")?number("elapsed",0):0);return;}
         wants=true;
-        if(!ready()){reopenPending();progressChanged();return;}
+        if(!ready()){
+            // Resume can reuse a lookup that was still blocked at pause.
+            // Bind now, before Prepared makes it look like a warm resume.
+            timing.attach(front);
+            reopenPending();progressChanged();return;
+        }
         if(!focusHeld){
             // After a deliberate pause the service may be detached. Promote
             // it before asking for focus when resuming from lock-screen UI.

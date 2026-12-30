@@ -20,16 +20,20 @@ final class LogStore {
         staging=new File(folder,"failure.new");
     }
     File part(int i){return new File(path,"events-"+i+".log");}
+    private long completeEnd(RandomAccessFile r)throws IOException{
+        long end=Math.min(limit,r.length());
+        long start=Math.max(0,end-MAX_ROW);
+        byte[] data=new byte[(int)(end-start)];
+        r.seek(start);r.readFully(data);
+        int i=data.length;
+        while(i>0&&data[i-1]!='\n')i--;
+        return start+i;
+    }
     private void recover(File f)throws IOException{
         if(!f.isFile()||f.length()==0)return;
         try(RandomAccessFile r=new RandomAccessFile(f,"rw")){
-            long end=Math.min(limit,r.length());
-            long start=Math.max(0,end-MAX_ROW);
-            byte[] data=new byte[(int)(end-start)];
-            r.seek(start);r.readFully(data);
-            int i=data.length;
-            while(i>0&&data[i-1]!='\n')i--;
-            if(start+i<r.length())r.setLength(start+i);
+            long end=completeEnd(r);
+            if(end<r.length())r.setLength(end);
         }
     }
     synchronized void append(String line)throws IOException{
@@ -149,7 +153,13 @@ final class LogStore {
             for(int i=PARTS-1;i>=0;i--){
                 File f=part(i);
                 if(!f.isFile())continue;
-                data.sizes[data.count]=Math.min(f.length(),limit);
+                // Before recovery, a later append could truncate and reuse
+                // the torn tail while the snapshot is still being read.
+                if(i==0&&!checked){
+                    try(RandomAccessFile r=new RandomAccessFile(f,"r")){
+                        data.sizes[data.count]=completeEnd(r);
+                    }
+                }else data.sizes[data.count]=Math.min(f.length(),limit);
                 data.streams[data.count]=new FileInputStream(f);
                 data.count++;
             }

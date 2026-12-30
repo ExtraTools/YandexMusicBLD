@@ -31,7 +31,7 @@ final class Deck {
     // replace a deck, and never after Prepared has published it as ready.
     private final AtomicBoolean resolving=new AtomicBoolean();
     boolean redirectToDownload(){
-        return opening()&&("cache".equals(medium)||!localOnly&&!local&&
+        return opening()&&("cache".equals(medium)||!localOnly&&!local&&!directOnly&&
             (resolving.compareAndSet(true,false)||"stream".equals(medium)));
     }
     private final MediaRequest openingRequest=new MediaRequest();
@@ -80,6 +80,10 @@ final class Deck {
     boolean ready,local,buffering,holdPrefetch;
     int startAt,lastPosition,knownDuration,seekRevision;
     boolean retried;
+    // A stream retry may discover a new download. Keep its original URL
+    // only until that file prepares, so a broken file costs no new lookup.
+    volatile Net.Stream directFallback;
+    private volatile boolean directOnly;
     int routeAttempts;
     String label="",url="";
     volatile String medium="";
@@ -97,6 +101,11 @@ final class Deck {
         link=FirstWave.take(track,quality);
     }
     void open(String retry){
+        open(retry,false);
+    }
+    void open(String retry,boolean directOnly){
+        this.directOnly=directOnly;
+        if(retry!=null&&!directOnly)directFallback=new Net.Stream(retry,label,"");
         openedAt=Journal.now();
         Runnable openSource=()->{
             MediaPlayer p=null;StreamCache data=null;
@@ -161,8 +170,18 @@ final class Deck {
                         default:reject("Трек не скачан. Проверь офлайн-режим");return;
                     }
                 }else{
-                    fmt=label;medium="stream";reusedPrefix=false;
-                    Journal.event("stream_direct",Journal.elapsed(begin),new TraceLine().n("flow",flow).n("retry",1));
+                    // Publish the in-flight stream before the disk probe:
+                    // a completion racing the probe can still redirect it.
+                    medium="stream";reusedPrefix=false;
+                    if(!directOnly&&Transfers.saved(track)){
+                        source=Uri.fromFile(Transfers.file(track)).toString();
+                        medium="offline";fmt="";saved=true;
+                        Journal.operation("audio_source",medium,startAt,new TraceLine().n("flow",flow).n("ms",Journal.elapsed(begin)));
+                    }else{
+                        directFallback=null;
+                        fmt=label;
+                        Journal.event("stream_direct",Journal.elapsed(begin),new TraceLine().n("flow",flow).n("retry",1));
+                    }
                 }
                 if(closed||!track.local()&&(epoch!=Net.epoch||!saved&&on("offline")))throw new InterruptedIOException();
                 sourceMs=Journal.elapsed(begin);
@@ -287,6 +306,7 @@ final class Deck {
     }
     private void prepared(MediaPlayer p){
         if(closed||p!=media)return;
+        directFallback=null;
         ready=true;
         long prepareMs=Journal.elapsed(prepareAt);
         try{knownDuration=p.getDuration();}catch(IllegalStateException ignored){}

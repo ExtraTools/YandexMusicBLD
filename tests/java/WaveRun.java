@@ -67,7 +67,7 @@ final class WaveRun {
             test.runOnMainSync(()->{
                 prefs.edit().putString("quality","lossless").putString("preload",preload?"1":"0").putString("musicCache","1")
                     .putString("transitions","1").putString("motion","1").putString("eco","0").putString("wifi","0")
-                    .putString("shuffle","0").putString("repeat","0").putString("fade","0").putString("covers","1")
+                    .putString("autonext","1").putString("shuffle","0").putString("repeat","0").putString("fade","0").putString("covers","1")
                     .putString("theme","dark").putString("amoled","0").putString("diagnostics","1")
                     .putString("saveLikes","0").putString("family","0").putString("station","").apply();
                 Fixtures.measureWave=true;

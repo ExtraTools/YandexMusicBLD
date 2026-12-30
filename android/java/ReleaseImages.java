@@ -10,6 +10,7 @@ import static app.local.yandexmusicbld.Core.app;
  * thread. No job owns an Activity. A trim invalidates even in-flight work. */
 final class ReleaseImages {
     interface Target {void images(ReleaseImages value);}
+    static final ReleaseImages UNAVAILABLE=new ReleaseImages(null,null,null,0);
     private static final ExecutorService worker=Workers.pool("release-art",1);
     private static volatile ReleaseImages art,news;
     private static volatile int epoch;
@@ -36,9 +37,13 @@ final class ReleaseImages {
         long bits=ReleaseDigits.bits(Updates.titleTiles(ReleaseDigits.base(target),true));
         if(bits!=0)request(WARM,bits);
     }
-    static void request(Target view,long bits){
+    static ReleaseImages cached(long bits){
         ReleaseImages ready=bits==0?news:art;
-        if(ready!=null&&(ready.mask&bits)==bits){view.images(ready);return;}
+        return ready!=null&&(ready.mask&bits)==bits?ready:null;
+    }
+    static void request(Target view,long bits){
+        ReleaseImages ready=cached(bits);
+        if(ready!=null){view.images(ready);return;}
         int generation=epoch;
         boolean warming=view==WARM;
         WeakReference<Target> owner=new WeakReference<>(view);
@@ -54,7 +59,7 @@ final class ReleaseImages {
                 Journal.event("update_art_fallback",1);
                 if(!warming&&bits!=0)Net.ui.post(()->{
                     Target target=owner.get();
-                    if(target!=null)target.images(new ReleaseImages(null,null,null,0));
+                    if(target!=null)target.images(UNAVAILABLE);
                 });
             }
         });

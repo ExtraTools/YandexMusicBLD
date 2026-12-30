@@ -72,6 +72,9 @@ final class RangeFile implements Closeable {
     // Finish a bounded speculative HTTP response. Keep its verified blocks
     // and resume at the next missing byte when a decoder actually asks.
     synchronized void park(){stopStream();position=-1;}
+    private static final class TimeoutHandoff extends InterruptedIOException {}
+    // Set only while warm() owns this monitor. Playback retries stay independent.
+    private BooleanSupplier warming;
     // Called once, before the decoder owns this source. During prefetch
     // check for a handoff after each 8 KiB, including in the second block.
     synchronized int warm(int limit,BooleanSupplier demanded)throws IOException{
@@ -79,6 +82,7 @@ final class RangeFile implements Closeable {
         if(limit!=BLOCK&&limit!=2*BLOCK)throw new IllegalArgumentException("prefix");
         if(head!=null||filled!=0||window!=null&&window.headerMask!=0)throw new IOException("already read");
         int until=(int)Math.min(length,limit),at=0;
+        warming=demanded;
         try{
             do{
                 int n=Math.min(PREFIX,until-at);
@@ -94,14 +98,16 @@ final class RangeFile implements Closeable {
                 }
                 at+=n;
             }while(at<until&&!demanded.getAsBoolean());
-            if(cancelled)throw new InterruptedIOException();
-            if(window==null&&at<length&&at%BLOCK!=0){
-                headPage=at/BLOCK;
-                head=scratch;headBytes=at%BLOCK;
-                if(headPage==0)inspect(head,headBytes);
-            }
-            return at;
-        }finally{park();}
+        }catch(TimeoutHandoff claimed){
+            // Only completed pages count toward the handoff.
+        }finally{warming=null;park();}
+        if(cancelled)throw new InterruptedIOException();
+        if(window==null&&at<length&&at%BLOCK!=0){
+            headPage=at/BLOCK;
+            head=scratch;headBytes=at%BLOCK;
+            if(headPage==0)inspect(head,headBytes);
+        }
+        return at;
     }
     void signalCancel(){cancelled=true;}
     void cancel(){signalCancel();stopStream();}
@@ -304,6 +310,14 @@ final class RangeFile implements Closeable {
                 break;
             }catch(IOException error){
                 stopStream();position=-1;
+                // Play arrived during a stalled preview. Retry a partial
+                // page once at the exact offset. On another timeout hand
+                // off all complete pages and repeat only the unfinished one.
+                if(!cancelled&&warming!=null&&(have==0||attempt>0)
+                        &&error instanceof java.net.SocketTimeoutException&&warming.getAsBoolean()){
+                    if(start==0)throw error;
+                    throw new TimeoutHandoff();
+                }
                 if(attempt>0||cancelled)throw error;
             }
         }
