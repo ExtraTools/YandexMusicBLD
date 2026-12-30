@@ -20,3 +20,6 @@ aa4d51e8a61db093cbfd970d3134c0360d68a2e0cadeafb3b1cf116d7e797542  apk/YandexMusi
 4fedb9859ce28d7a2ab18a2d074bd4920e870fb1ef564c1da03a658d117e1c2e  sources/YandexMusicBLD-0.1.1cbt10-source.zip
 838f8b2a19fb1e0bd272fb77bf85f324e61447f937c359743a1cb0a8444c5933  apk/YandexMusicBLD-0.1.1cbt10p1-arm64-v8a.apk
 34627c1d481cac2f7a9773256626763847d7682a02fa21a39552f1e0fca4fdb5  sources/YandexMusicBLD-0.1.1cbt10p1-source.zip
+3a52fb53fc9084ccd1cda3f27cc2f70ea0bd63d708b60b71edf9627dc67dff17  apk/YandexMusicBLD-0.1.1-arm64-v8a.apk
+d9617e1cbd340161433ebf246865adcbc08d640600fe34122935ac2b17372797  sources/YandexMusicBLD-0.1.1-source.zip
+15bc4fd586bd81586b9dc1175fed840bddeebd08ea787cd1a490dca9371c2752  patches/YandexMusicBLD-13-to-14.ympatch

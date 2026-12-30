@@ -1,12 +1,12 @@
-# Яндекс Музыка BLD · Android
+# Яндекс Музыка BLD 0.1.1 · Android
 
-[Скачать 0.1.0 для ARM64](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.0-build2/YandexMusicBLD-0.1.0-arm64-v8a.apk) · [Что нового](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2) · [Основной проект](https://github.com/ExtraTools/YandexMusicBLD/tree/main)
+[Скачать APK для ARM64](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.1.1-arm64-v8a.apk) · [Исходники](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.1.1-source.zip) · [Что изменилось](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14)
 
-На этой ветке хранятся подписанные APK и архивы исходников. Контрольные суммы обоих файлов есть в [SHA256SUMS](SHA256SUMS). BLD устанавливается рядом с RS и хранит музыку отдельно.
+**Сборка 14 для Android 8 и новее.** Откройте полный APK через «Загрузки» Android и нажмите «Обновить». Для перехода с 0.1.0 или с любой CBT, в том числе с CBT7, не нужно удалять приложение или ставить промежуточные версии.
 
-## Бета-версии 0.1.1
+[Патч с CBT10 P1](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/patches/YandexMusicBLD-13-to-14.ympatch) предназначен только для сборки 13. Для ручной установки используйте полный APK. [Контрольные суммы](SHA256SUMS).
 
-Для тестирования выберите CBT10 P1. Беты устанавливаются поверх более ранних версий BLD. Если на телефоне уже есть новая сборка, не удаляйте её ради старой версии.
+## Архив бета-версий 0.1.1
 
 | Выпуск | Код | Android 8+ · ARM64 | Исходники |
 |---|---:|---|---|
