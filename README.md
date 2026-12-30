@@ -6,10 +6,11 @@
 
 ## Бета-версии 0.1.1
 
-Для тестирования выберите CBT10. Беты устанавливаются поверх более ранних версий BLD. Если на телефоне уже есть новая сборка, не удаляйте её ради старой версии.
+Для тестирования выберите CBT10 P1. Беты устанавливаются поверх более ранних версий BLD. Если на телефоне уже есть новая сборка, не удаляйте её ради старой версии.
 
 | Выпуск | Код | Android 8+ · ARM64 | Исходники |
 |---|---:|---|---|
+| [CBT10 P1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10p1-build13) | 13 | [Скачать APK](https://github.com/ExtraTools/YandexMusicBLD/raw/refs/heads/releases/apk/YandexMusicBLD-0.1.1cbt10p1-arm64-v8a.apk) | [ZIP](https://github.com/ExtraTools/YandexMusicBLD/raw/refs/heads/releases/sources/YandexMusicBLD-0.1.1cbt10p1-source.zip) |
 | [CBT10](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10-build12) | 12 | [Скачать APK](https://github.com/ExtraTools/YandexMusicBLD/raw/refs/heads/releases/apk/YandexMusicBLD-0.1.1cbt10-arm64-v8a.apk) | [ZIP](https://github.com/ExtraTools/YandexMusicBLD/raw/refs/heads/releases/sources/YandexMusicBLD-0.1.1cbt10-source.zip) |
 | [CBT9](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt9-build11) | 11 | [Скачать APK](https://github.com/ExtraTools/YandexMusicBLD/raw/refs/heads/releases/apk/YandexMusicBLD-0.1.1cbt9-arm64-v8a.apk) | [ZIP](https://github.com/ExtraTools/YandexMusicBLD/raw/refs/heads/releases/sources/YandexMusicBLD-0.1.1cbt9-source.zip) |
 | [CBT8](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt8-build10) | 10 | [Скачать APK](https://github.com/ExtraTools/YandexMusicBLD/raw/refs/heads/releases/apk/YandexMusicBLD-0.1.1cbt8-arm64-v8a.apk) | [ZIP](https://github.com/ExtraTools/YandexMusicBLD/raw/refs/heads/releases/sources/YandexMusicBLD-0.1.1cbt8-source.zip) |
