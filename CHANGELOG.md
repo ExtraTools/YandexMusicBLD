@@ -1,8 +1,8 @@
 # История версий
 
-[Выпуск CBT2](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt2-build4) · [Изменения этой беты](CBT.md)
+[Выпуск CBT3](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt3-build5) · [Изменения этой беты](CBT.md)
 
-## [0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build4)
+## [0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build5)
 
 <!-- bld:android -->
 - **Переходы.** При возврате из настроек и плеера сохраняется место прокрутки. Жест сворачивания можно прервать и вернуть плеер на место.

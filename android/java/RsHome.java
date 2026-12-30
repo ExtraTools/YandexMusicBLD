@@ -55,9 +55,18 @@ final class RsHome {
         int from=Math.max(left,58),to=Math.min(left+col,w-(bell?104:58));
         int room=Math.max(1,to-from);
         String station="";
-        if(online&&song!=null&&!preview&&on("wave")){
-            String[] origin=NowPlaying.origin();
-            if("wave".equals(origin[0])&&(started||!"Моя волна".equals(origin[3])))station=origin[3];
+        boolean fromQueue=false,reset=false;
+        if(online&&song!=null&&!preview){
+            String[] source=NowPlaying.origin();
+            fromQueue=!on("wave")||!"wave".equals(source[0]);
+            // A playlist retains its own source. Do not reuse the previous
+            // station's icon or start radio just by opening the Home tab.
+            if(fromQueue)station="Моя волна";
+            else{
+                reset=!stationId.isEmpty()&&!"user:onyourwave".equals(stationId)
+                    ||!"Моя волна".equals(source[3])&&!source[3].isEmpty();
+                if(started||reset)station=source[3].isEmpty()?"Моя волна":source[3];
+            }
         }
         // On a wide screen the station fits over the carousel. Keep the
         // passive wordmark in the left column and reserve both hit areas.
@@ -65,12 +74,12 @@ final class RsHome {
         int rightRoom=w-(bell?104:58)-wheelX-6;
         if(compact&&wheelX>0&&rightRoom>=112&&Integer.parseInt(parts[12])>=48){
             m.layer(stage,new WaveWordmark(m),room,48,0,from,2);
-            stationBadge(station,wheelX+6,rightRoom,2);
-        }else if(compact)stationBadge(station,from,room,2);
+            stationBadge(station,wheelX+6,rightRoom,2,fromQueue,reset);
+        }else if(compact)stationBadge(station,from,room,2,fromQueue,reset);
         else{
             m.layer(stage,new WaveWordmark(m),room,48,0,from,2);
             if(!station.isEmpty()){
-                stationBadge(station,left+12,col-24,52);
+                stationBadge(station,left+12,col-24,52,fromQueue,reset);
                 if(name<100){height-=100-name;name=100;}
             }
         }
@@ -324,23 +333,40 @@ final class RsHome {
     static String signal(Track t){
         return call("signalCaption","format",Playback.formatFor(t));
     }
-    private void stationBadge(String title,int start,int available,int y){
+    private void stationBadge(String title,int start,int available,int y,boolean fromQueue,boolean reset){
         TextView name=m.one(title,14,700,WHITE);
-        int target=(int)Math.ceil(name.getPaint().measureText(title)/m.getResources().getDisplayMetrics().density)+56;
+        int end=reset?44:fromQueue?31:12;
+        int target=(int)Math.ceil(name.getPaint().measureText(title)/m.getResources().getDisplayMetrics().density)+44+end;
         int span=Math.min(available,Math.min(354,Math.max(112,target)));
-        // A status label only. Station selection lives on the rail below.
-        LinearLayout row=m.layer(stage,m.row(),span,35,0,start+(available-span)/2,y+7);
+        LinearLayout row=m.layer(stage,m.row(),span,48,0,start+(available-span)/2,y);
         GradientDrawable glass=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xe52d202f,0xcd140f19,0xd4221626});
         glass.setCornerRadius(dp(18));glass.setStroke(Math.max(1,dp(.8f)),0x38ffffff);
-        row.setBackground(glass);row.setPadding(dp(12),0,dp(12),0);
-        m.add(row,m.wheel.badge(title),23,23);m.spacer(row,7);
+        row.setBackground(new android.graphics.drawable.InsetDrawable(glass,0,dp(6.5f),0,dp(6.5f)));
+        row.setPadding(dp(12),0,0,0);
+        View symbol=reset?m.wheel.badge(title):new Art(m,"nav_wave",ACCENT,21);
+        symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        m.add(row,symbol,23,23);m.spacer(row,7);
         name.setGravity(Gravity.CENTER);
         name.setAutoSizeTextTypeUniformWithConfiguration(12,14,1,TypedValue.COMPLEX_UNIT_DIP);
+        name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         m.add(row,name,0,29,1);
+        if(fromQueue){
+            Art play=m.add(row,new Art(m,"play",ACCENT,13),20,22);m.spacer(row,11);
+            play.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.setContentDescription("Включить Мою волну");
+            row.setOnClickListener(v->m.wave(""));
+            return;
+        }
+        // The text and wordmark stay passive. Only the separate cross
+        // changes the queue, through the same safe path as a station tile.
         row.setContentDescription("Текущая волна · "+title);
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if(reset){
+            Art close=m.add(row,new Art(m,"clear",0xdfffffff,17),end,48);
+            close.setContentDescription("Сбросить и включить Мою волну");
+            close.setOnClickListener(v->m.wave(""));
+        }else m.spacer(row,end);
     }
     private void quality(){
         String fmt=SignalCapsule.caption(song);

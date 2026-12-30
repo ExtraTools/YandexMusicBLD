@@ -153,6 +153,23 @@ final class VisualParity implements ReleaseImages.Target {
         }catch(Exception e){throw new AssertionError(e);}
     }
     Bitmap frame(String label,int w,int h){
+        if(label.equals("wave-likes")||label.equals("wave-custom")||label.equals("wave-default")){
+            String seed=get("station"),source=get("origin"),wave=get("wave");
+            boolean likes=label.equals("wave-likes"),custom=label.equals("wave-custom");
+            try{
+                put("wave",likes?"0":"1");
+                put("station",custom||likes?"activity:trial1":"");
+                put("origin",likes?call("origin","page","likes"):call("origin","radio",1,
+                    "station",get("station"),"heading",custom?"Альтернатива, не как у всех":""));
+                Bitmap result=render("wave",w,h);
+                View start=Smoke.described(m.body,"Включить Мою волну");
+                View reset=Smoke.described(m.body,"Сбросить и включить Мою волну");
+                if(likes!=(start!=null&&start.isClickable())||custom!=(reset!=null&&reset.isClickable())||
+                    custom&&reset.getHeight()<dp(47)||!likes&&Smoke.described(m.body,"Текущая волна · ")==null)
+                    throw new AssertionError("home radio action "+label);
+                return result;
+            }finally{put("station",seed);put("origin",source);put("wave",wave);}
+        }
         if(label.startsWith("player-fan")){
             String before=get("quality"),motion=get("transitions");
             try{

@@ -1094,6 +1094,7 @@ public final class Smoke extends Instrumentation {
         if(uiAudit){new UiCosts(this,main,this::note).run();return;}
         if(hardware){new HardwareFrames(this,main,this::note).run();return;}
         if(screenOffCheck){new ScreenOffChecks(this,main,this::note).run();return;}
+        if(waveControls){waveActions();return;}
         if(pulseCheck){pulseAudio();return;}
         if(removeCheck){removeDownloads();return;}
         if(smartCheck){smartPreload();return;}
@@ -1765,6 +1766,43 @@ public final class Smoke extends Instrumentation {
             note("pcm-"+label+"-read");
         }finally{reader.stop();}
     }
+    private Bitmap pulseFrame(PulseSurface surface,String label)throws Exception{
+        AtomicReference<Bitmap> sample=new AtomicReference<>();
+        ui(()->sample.set(surface.getBitmap(480,270)));
+        Bitmap image=sample.get();
+        expect(image!=null,"missing "+label);
+        try(FileOutputStream file=main.openFileOutput("qa-"+label+".png",0)){
+            image.compress(Bitmap.CompressFormat.PNG,95,file);
+        }
+        note(label);
+        return image;
+    }
+    private void checkSurface()throws Exception{
+        AtomicReference<PulseSurface> current=new AtomicReference<>();
+        ui(()->{
+            ProfileBanner banner=MotionChecks.banner(main.root);
+            if(banner!=null&&banner.getChildCount()>0)current.set((PulseSurface)banner.getChildAt(0));
+        });
+        PulseSurface surface=current.get();
+        expect(surface!=null,"missing GL surface");
+        note("profile-texture-created");
+        await("profile-procedural-frame",()->surface.frames()>=2&&surface.presented());
+        Bitmap first=pulseFrame(surface,"pulse-one");
+        int count=surface.frames();
+        await("more-pulse-frames",()->surface.frames()>=count+6);
+        Bitmap second=pulseFrame(surface,"pulse-two");
+        int lit=0,changed=0,silhouette=0;
+        for(int x=0;x<480;x++)for(int y=0;y<270;y++){
+            int a=first.getPixel(x,y),b=second.getPixel(x,y);
+            int blue=Color.blue(a),later=Color.blue(b);
+            if(blue>85)lit++;
+            if(Math.abs(blue-later)>22)changed++;
+            if((blue>45)!=(later>45))silhouette++;
+        }
+        first.recycle();second.recycle();
+        note("profile-field-lit="+lit+"-changes="+changed+"-crossings="+silhouette);
+        expect(lit>2400&&lit<77500&&changed>600&&silhouette>180,"missing live profile geometry");
+    }
     private void liveProfile(Track song)throws Exception{
         java.lang.reflect.Field input=ProfileBanner.class.getDeclaredField("spectrum");
         java.lang.reflect.Field session=ProfileAudio.class.getDeclaredField("session");
@@ -1795,6 +1833,7 @@ public final class Smoke extends Instrumentation {
         }
         note("profile-activity-responding="+heard);
         if(!heard)note("input-initialized="+(active.get()!=null&&session.get(active.get())!=null));
+        checkSurface();
         shot("pulse-live");
         ui(()->Playback.self.pause());
         await("paused-profile",()->!Playback.playing());
@@ -1805,6 +1844,50 @@ public final class Smoke extends Instrumentation {
             catch(IllegalAccessException e){throw new AssertionError(e);}
         });
         expect(heard,"the profile did not react to a playing track");
+    }
+    private void waveActions()throws Exception{
+        String toWave="Включить Мою волну",clear="Сбросить и включить Мою волну";
+        String prior="activity:trial1";
+        ui(()->{
+            put("transitions","0");put("family","1");put("motion","0");put("preload","0");
+            put("offline","0");put("repeat","one");put("shuffle","0");
+            put("station",prior);put("session","test-session");
+            main.switchTab("home");
+            Core.select(Collections.singletonList(library.lookup("1")),0,false,0,call("origin","page","likes"));
+        });
+        await("likes-into-home",()->Playback.playing()&&current()!=null&&"1".equals(current().id)&&
+             described(main.body,toWave)!=null&&described(main.body,toWave).getWidth()>0);
+        ui(()->{
+            expect(!on("wave")&&"likes".equals(NowPlaying.origin()[0])&&described(main.body,clear)==null,
+                "home stole the liked queue");
+            checkWordmark("likes");
+            View action=described(main.body,toWave);
+            expect(action.performClick()&&action.performClick(),"missing return to wave");
+        });
+        await("likes-to-radio",()->Playback.playing()&&on("wave")&&get("station").isEmpty()&&
+              described(main.body,"Текущая волна · Моя волна")!=null);
+        ui(()->{
+            expect(described(main.body,toWave)==null&&described(main.body,clear)==null,
+                "redundant default wave actions");
+            expect(Collections.frequency(Fixtures.events,"/rotor/session/new")==1,"wave double tap duplicate");
+            put("station",prior);put("session","test-session");
+            Core.select(Collections.singletonList(library.lookup("4")),0,true,0,
+                call("origin","radio",1,"station",prior,"heading","Назад к привычному"));
+        });
+        await("named-radio",()->Playback.playing()&&described(main.body,clear)!=null&&
+            described(main.body,"Текущая волна · Назад к привычному")!=null&&described(main.body,clear).getWidth()>0);
+        ui(()->{
+            expect(!described(main.body,"Текущая волна · ").performClick()&&main.options==null,"station menu");
+            expect(described(main.body,clear).performClick(),"no reset control");
+        });
+        await("reset-to-default",()->Playback.playing()&&on("wave")&&get("station").isEmpty()&&
+            "Моя волна".equals(NowPlaying.origin()[3])&&described(main.body,clear)==null);
+        ui(()->{
+            expect(Collections.frequency(Fixtures.events,"/rotor/session/new")==2,"unique reset request");
+            expect(likes.size()==6&&main.options==null,"reset changed likes or opened a modal");
+            main.stopService(new Intent(main,Playback.class));
+        });
+        note("reset-keeps-likes-and-uses-default-seed");
     }
     private void pulseAudio()throws Exception{
         Track song=new Track("71"+System.currentTimeMillis()%100000000L,"Пульс","Тест","remote:","","",45000);
@@ -3017,7 +3100,7 @@ public final class Smoke extends Instrumentation {
         await("cold-service-stop",()->Playback.self==null);
         ui(()->{queue.clear();index=-1;saveQueue();put("private","0");});
     }
-    private boolean pulseCheck,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, hardware, uiAudit;
+    private boolean waveControls,pulseCheck,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, hardware, uiAudit;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         String mode=b==null?"smoke":b.getString("mode","smoke");
@@ -3027,6 +3110,7 @@ public final class Smoke extends Instrumentation {
         measure="performance".equals(mode);preloadWave="wave-preload".equals(mode);
         longWave=preloadWave||"wave-perf".equals(mode);
         motionCheck="motion".equals(mode);transportCheck="transport".equals(mode);
+        waveControls="wave-controls".equals(mode);
         pulseCheck="pulse-audio".equals(mode);
         removeCheck="remove-downloads".equals(mode);
         smartCheck="smart-preload".equals(mode);
@@ -3042,7 +3126,7 @@ public final class Smoke extends Instrumentation {
         parity="parity".equals(mode)||matrixWidth!=0;focus="focus".equals(mode);deviceCheck="device".equals(mode);
         libraryCheck="library".equals(mode);
         newsCheck="news".equals(mode);catalogCheck="catalog".equals(mode);actionCheck="actions".equals(mode);
-        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=pulseCheck||removeCheck||smartCheck||largeSearch||uiAudit||hardware||screenOffCheck||transportCheck||motionCheck||longWave||measure||uiCheck||waveCheck||actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
+        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=waveControls||pulseCheck||removeCheck||smartCheck||largeSearch||uiAudit||hardware||screenOffCheck||transportCheck||motionCheck||longWave||measure||uiCheck||waveCheck||actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
         start();
     }
     @Override public void onStart(){

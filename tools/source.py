@@ -13,8 +13,8 @@ NAME = "YandexMusicBLD-" + current_version()[0]
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
     "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png",
-    "android/AndroidManifest.xml", "android/bridge.c", "android/res/drawable/alpha.webp",
-    "android/assets/Manrope.ttf", "android/assets/update-wave.png", "android/assets/update-digits.png", "android/assets/wave.agsl", "tools/paths.json", "tests/clang",
+    "android/AndroidManifest.xml", "android/bridge.c", "android/pulse.c", "android/res/drawable/alpha.webp",
+    "android/assets/Manrope.ttf", "android/assets/update-wave.png", "android/assets/pulse-chrome.webp", "android/assets/pulse.frag", "android/assets/update-digits.png", "android/assets/wave.agsl", "tools/paths.json", "tests/clang",
 ]
 GLOBS = [
     "android/res/anim/*.xml", "android/res/drawable-nodpi/station_light.png",

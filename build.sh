@@ -26,11 +26,14 @@ mkdir -p "$lib" "$o"/{classes,gen,dex}
 if [[ $abi == arm64-v8a ]];then (cd blood && blood check && blood test); fi
 (cd blood && blood build --target android-arm64 --emit cdylib --emit-header "$o/bld.h" -o "$lib/libbld.so")
 c=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
-"$c/$triple-linux-android26-clang" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,-soname,libgate.so -I"$o" android/bridge.c -L"$lib" -lbld -o "$lib/libgate.so"
+"$c/$triple-linux-android26-clang" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,-soname,libgate.so -I"$o" android/bridge.c android/pulse.c -L"$lib" -lbld -o "$lib/libgate.so"
 "$c/llvm-readelf" -h "$lib/libbld.so"|grep -i "$(if [[ $abi == arm64-v8a ]];then echo AArch64;else echo X86-64;fi)" || { file "$lib/libbld.so"; exit 1; }
 "$bt/aapt2" compile --dir android/res -o "$o/res.zip"
 manifest=android/AndroidManifest.xml
-assets=$o/main-assets
+# Always link a fresh asset tree. Incremental builds must not retain retired
+# artwork or include fixtures previously generated for another mode.
+assets=$(mktemp -d "$o/link-assets.XXXXXXXX")
+trap 'find "$assets" -depth -delete' EXIT
 extra_sources=()
 if [[ $mode == qa || $mode == qa-arm64 ]]; then
     manifest=$o/manifest/AndroidManifest.xml
@@ -38,18 +41,18 @@ if [[ $mode == qa || $mode == qa-arm64 ]]; then
     sed -e '/android.permission.INTERNET/d' -e 's/<application /<application android:testOnly="true" android:debuggable="true" /' \
         -e 's@</application>@<provider android:name=".Tones" android:authorities="app.local.yandexmusicbld.qa" android:exported="false"/></application><instrumentation android:name=".Smoke" android:targetPackage="app.local.yandexmusicbld"/>@' android/AndroidManifest.xml >"$manifest"
     extra_sources=(tests/java/*.java)
-    assets=$o/test-assets
-    mkdir -p "$assets"
+    fixtures=$o/test-assets
+    mkdir -p "$fixtures"
     for extension in mp3 m4a flac;do
-        if [[ ! -s $assets/test.$extension ]]; then
-            ffmpeg -y -hide_banner -loglevel error -f lavfi -i 'sine=frequency=250:sample_rate=44100:duration=45' -af 'volume=0.005' -ac 2 "$assets/test.$extension"
+        if [[ ! -s $fixtures/test.$extension ]]; then
+            ffmpeg -y -hide_banner -loglevel error -f lavfi -i 'sine=frequency=250:sample_rate=44100:duration=45' -af 'volume=0.005' -ac 2 "$fixtures/test.$extension"
         fi
+        cp "$fixtures/test.$extension" "$assets/"
     done
 fi
-mkdir -p "$assets"
 cp -R android/assets/. "$assets"
 python3 tools/history.py "$assets/release-notes.txt"
-if [[ "$mode" == phone ]];then sed 's/android:versionName="0.1.1"/android:versionName="0.1.1cbt2"/' "$manifest" > "$o/AndroidManifest.xml";manifest="$o/AndroidManifest.xml";fi
+if [[ "$mode" == phone ]];then sed 's/android:versionName="0.1.1"/android:versionName="0.1.1cbt3"/' "$manifest" > "$o/AndroidManifest.xml";manifest="$o/AndroidManifest.xml";fi
 "$bt/aapt2" link -I "$sdk" --manifest "$manifest" --java "$o/gen" -A "$assets" -o "$o/base.apk" "$o/res.zip"
 find "$o/classes" -name '*.class' -delete
 sources=(android/java/*.java)

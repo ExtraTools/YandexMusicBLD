@@ -16,18 +16,19 @@ import static app.local.yandexmusicbld.Main.W;
 
 /** Profile artwork is a single fixed scene. Camera and layout scale with
  * the safe insets while avatar, controls and name stay native and static. */
-final class ProfileBanner extends View {
+final class ProfileBanner extends FrameLayout {
     private final Paint wash=new Paint(Paint.DITHER_FLAG);
     private final Paint scene=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
     private final Paint contrast=new Paint(Paint.DITHER_FLAG);
-    private final PulseMesh geometry=new PulseMesh();
+    private final PulseSurface surface;
+    private final RectF target=new RectF();
     private final ProfileAudio spectrum=new ProfileAudio();
     private final Rect visible=new Rect();
     private final FramePacer pacer=new FramePacer(on("limit")?Math.max(15,Math.min(30,number("fps",30))):30);
     private final ViewTreeObserver.OnScrollChangedListener scroll=()->{
-        if(!this.scheduled&&getLocalVisibleRect(visible))invalidate();
+        if(!this.scheduled&&getLocalVisibleRect(visible))wake();
     };
-    private final Runnable frame=()->{scheduled=false;invalidate();};
+    private final Runnable frame=this::drawNext;
     private final Main host;
     private final int inset;
     private boolean scheduled;
@@ -38,18 +39,23 @@ final class ProfileBanner extends View {
         super(m);host=m;inset=top;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setBackgroundColor(Color.BLACK);
+        setWillNotDraw(false);
+        if(allowEffects()){
+            surface=new PulseSurface(m,this);
+            addView(surface,new LayoutParams(F,F));
+        }else surface=null;
         artwork=PulseChrome.current();
         if(artwork==null)PulseChrome.request(this);
     }
     void loaded(PulseChrome image){
         artwork=image;
         if(isAttachedToWindow()&&RsStrip.effects())revealed=SystemClock.uptimeMillis();
-        invalidate();
+        invalidate();wake();
     }
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();
         if(getDisplay()!=null)pacer.reset(getDisplay().getRefreshRate());
-        getViewTreeObserver().addOnScrollChangedListener(scroll);
+        getViewTreeObserver().addOnScrollChangedListener(scroll);wake();
     }
     @Override protected void onDetachedFromWindow(){
         getViewTreeObserver().removeOnScrollChangedListener(scroll);
@@ -58,14 +64,15 @@ final class ProfileBanner extends View {
     private void stopFrame(){
         if(scheduled)removeCallbacks(frame);
         scheduled=false;previous=0;spectrum.stop();
+        if(surface!=null)surface.suspend();
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
-        if(focused)invalidate();else stopFrame();
+        if(focused)wake();else stopFrame();
     }
     @Override public void onVisibilityAggregated(boolean shown){
         super.onVisibilityAggregated(shown);
-        if(shown)invalidate();else stopFrame();
+        if(shown)wake();else stopFrame();
     }
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
         super.onSizeChanged(w,h,oldW,oldH);
@@ -83,32 +90,63 @@ final class ProfileBanner extends View {
         matrix.postTranslate(w*.36f,h-dp(h-inset<dp(180)?40:52));
         text.setLocalMatrix(matrix);contrast.setShader(text);
     }
-    @Override protected void onDraw(Canvas canvas){
-        boolean animate=on("motion")&&RsStrip.animationsAllowed();
-        boolean visibleNow=host.active&&"profile".equals(host.page)&&hasWindowFocus()&&isShown()
-            &&getWindowVisibility()==VISIBLE&&getLocalVisibleRect(visible);
+    private static boolean allowEffects(){
+        return on("motion")&&RsStrip.animationsAllowed()&&(!on("eco")||on("saveMotion"));
+    }
+    void wake(){
+        if(surface==null||scheduled||!isAttachedToWindow())return;
+        scheduled=true;postOnAnimation(frame);
+    }
+    private void drawNext(){
+        scheduled=false;
+        if(!host.active||!"profile".equals(host.page)||!hasWindowFocus()||!isShown()
+                ||getWindowVisibility()!=VISIBLE||!getLocalVisibleRect(visible)||!allowEffects()
+                ||!surface.available()||artwork==null){stopFrame();return;}
         long now=SystemClock.uptimeMillis();
-        float dt=previous==0?0:Math.min(.08f,(now-previous)*.001f);
-        if(animate&&visibleNow){
-            spectrum.advance(now,dt,host.strip,artwork!=null&&!on("eco"));
-            phase+=dt*(.40f+.53f*spectrum.mid+.24f*spectrum.air);
-        }
+        float dt=previous==0?0:Math.min(.10f,(now-previous)*.001f);
         previous=now;
-        if(artwork!=null){
-            float blend=revealed==0||!animate?1:Math.min(1,(now-revealed)/235f);
-            scene.setAlpha(Math.round(255*blend*blend*(3-2*blend)));
-            geometry.update(getWidth(),getHeight(),inset,phase,
-                spectrum.bass,spectrum.mid,spectrum.air,spectrum.flash);
-            artwork.render(canvas,scene,geometry);
+        surface.resume();
+        spectrum.advance(now,dt,host.strip,!on("eco"));
+        phase+=dt*(.68f+.55f*spectrum.mid+.34f*spectrum.air);
+        surface.submit(artwork.shader,phase,spectrum);
+        scheduled=true;
+        postOnAnimationDelayed(frame,pacer.delayMillis(getDrawingTime()*1_000_000L,System.nanoTime()));
+    }
+    @Override protected void onMeasure(int ws,int hs){
+        super.onMeasure(ws,hs);
+        int width=getMeasuredWidth(),height=getMeasuredHeight();
+        float extent=Math.max(1,Math.min((height-inset)*1.12f,width*9/16f));
+        float y=inset+(height-inset-extent)*.47f;
+        target.set(0,y,width,y+extent);
+        if(surface!=null){
+            // TextureView's own buffer is bounded separately from native text.
+            // Keep the 16:9 composition independent of the handset density.
+            int rw=Math.max(1,Math.min(width,on("eco")?560:960));
+            int rh=Math.max(1,Math.round(rw*extent/Math.max(1,width)));
+            surface.measure(MeasureSpec.makeMeasureSpec(rw,MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(rh,MeasureSpec.EXACTLY));
         }
+    }
+    @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+        if(surface==null)return;
+        int w=surface.getMeasuredWidth(),h=surface.getMeasuredHeight();
+        surface.layout(0,0,w,h);
+        surface.setTranslationY(target.top);
+        surface.setScaleX(target.width()/w);
+        surface.setScaleY(target.height()/h);
+        wake();
+    }
+    @Override protected void onDraw(Canvas canvas){
+        if(artwork==null||surface!=null&&canvas.isHardwareAccelerated()&&surface.presented())return;
+        float fade=revealed==0?1:Math.min(1,(SystemClock.uptimeMillis()-revealed)/185f);
+        scene.setAlpha(Math.round(255*fade*fade*(3-2*fade)));
+        canvas.drawBitmap(artwork.still,null,target,scene);
+        if(fade<1)postInvalidateOnAnimation();
+    }
+    @Override protected void dispatchDraw(Canvas canvas){
+        if(canvas.isHardwareAccelerated())super.dispatchDraw(canvas);
         canvas.drawRect(0,0,getWidth(),getHeight(),wash);
         if(!light)canvas.drawRect(0,0,getWidth(),getHeight(),contrast);
-        if(artwork!=null&&animate&&visibleNow){
-            if(!scheduled){
-                scheduled=true;
-                postOnAnimationDelayed(frame,pacer.delayMillis(getDrawingTime()*1_000_000L,System.nanoTime()));
-            }
-        }else stopFrame();
     }
     private static void tool(Main m,LinearLayout row,String glyph,String action,String caption){
         FrameLayout tap=m.add(row,new FrameLayout(m),48,48);

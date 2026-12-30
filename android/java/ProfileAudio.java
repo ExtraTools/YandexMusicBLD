@@ -45,7 +45,11 @@ final class ProfileAudio {
                 }
                 pos=clock.position(now);
             }
-            if(session==null||session.starved&&retries<2&&now-lastRetry>2300){
+            // A GPU stall or a slow seek can outlive a decoder burst. Keep
+            // the old bucket until the playhead moves, then resume at the
+            // current media timestamp, never by starting the song over.
+            if(session==null||session.idleAt>=0&&Math.abs(pos-session.idleAt)>110||
+                    session.starved&&now-lastRetry>(retries<2?2300:15000)){
                 if(session!=null){session.stop();retries++;}
                 lastRetry=now;
                 session=new Session(playing,pos);
@@ -53,6 +57,7 @@ final class ProfileAudio {
             }
             session.move(pos);
             levels=session.spectrum.at(pos);
+            if(levels!=0)retries=0;
         }
         bass=follow(bass,(levels>>>24)/255f,dt,.092f,.32f);
         mid=follow(mid,((levels>>>16)&255)/255f,dt,.13f,.24f);
@@ -71,6 +76,7 @@ final class ProfileAudio {
         private volatile int requested;
         private volatile boolean stopped;
         volatile boolean starved;
+        volatile int idleAt=-1;
         Session(Deck source,int pos){
             buffer=source.cache;epoch=Net.epoch;
             // Do not reopen arbitrary cloud document providers for visuals.
@@ -88,16 +94,19 @@ final class ProfileAudio {
         private synchronized boolean hasDemand(long decoded)throws InterruptedException{
             // Decode in small bursts a fraction of a second ahead. If the
             // screen stops requesting updates, give the codec back to Android.
-            while(alive()&&decoded>requested+520&&decoded<requested+1100){
+            while(alive()&&decoded>requested+780&&decoded<requested+1500){
                 int before=requested;
-                wait(1000);
-                if(before==requested)return false;
+                wait(1900);
+                if(before==requested){idleAt=before;return false;}
             }
             return alive();
         }
         @Override public void run(){
             if(!alive())return;
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+            // Below playback and the UI, above speculative graphics. Placing
+            // this worker in the background cgroup throttled the analyser
+            // below real time on a busy single core.
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT+4);
             try{
                 analyse();
             }catch(InterruptedException stopped){
@@ -136,14 +145,17 @@ final class ProfileAudio {
                 if(origin>150)reader.seekTo(origin*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
                 codec.start();
                 MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
-                long decoded=origin;
+                long decoded=origin,seekAt=origin;
                 boolean end=false,floats=false;
                 int empty=0;
                 while(hasDemand(decoded)){
                     int at=requested;
-                    if(at<decoded-1050||at>decoded+1450){
+                    // Some extractors report the previous sync point several
+                    // packets before the requested time. Decode through that
+                    // preroll instead of flushing back to the same point.
+                    if(at<decoded-1500||at>decoded+1450&&Math.abs(at-seekAt)>1200){
                         reader.seekTo(at*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
-                        codec.flush();spectrum.clear();decoded=at;end=false;
+                        codec.flush();spectrum.clear();decoded=seekAt=at;end=false;empty=0;
                     }
                     if(!end){
                         int slot=codec.dequeueInputBuffer(3000);
@@ -179,7 +191,7 @@ final class ProfileAudio {
                             starved=buffer!=null;
                             return;
                         }
-                    }else if(++empty>220)return;
+                    }else if(++empty>220){idleAt=requested;return;}
                 }
             }finally{
                 try{if(codec!=null)codec.release();}

@@ -6,15 +6,19 @@ import java.lang.ref.WeakReference;
 import java.util.concurrent.ExecutorService;
 import static app.local.yandexmusicbld.Core.app;
 
-/** The Pulse Chrome material from BLD-Live, shared across rotations. Geometry is updated
- * independently so neither GL contexts nor per-frame bitmaps are needed. */
+/** The initial frame and source are shared across rotations. No shader
+ * reads the poster. It is also used when effects are disabled. */
 final class PulseChrome {
     private static final ExecutorService worker=Workers.pool("profile-art",1);
     private static volatile PulseChrome ready;
     private static volatile int epoch;
-    private final Bitmap chrome;
+    final Bitmap still;
+    final String shader;
     private PulseChrome()throws IOException{
-        chrome=decode("pulse-chrome.webp");
+        still=decode("pulse-chrome.webp");
+        try(InputStream in=app.getAssets().open("pulse.frag")){
+            shader=new String(BoundedBody.read(in,-1,65536,null),java.nio.charset.StandardCharsets.UTF_8);
+        }
     }
     private static Bitmap decode(String path)throws IOException{
         try(InputStream input=app.getAssets().open(path)){
@@ -51,8 +55,5 @@ final class PulseChrome {
                 Journal.event("profile_material_fallback",1);
             }
         });
-    }
-    void render(Canvas c,Paint pen,PulseMesh mesh){
-        c.drawBitmapMesh(chrome,PulseMesh.COLS,PulseMesh.SHELL_ROWS,mesh.shell,0,mesh.gloss,0,pen);
     }
 }
