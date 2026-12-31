@@ -21,14 +21,14 @@ final class ProgressClock {
         if(speed<=0||pixels<=0||frame-at>=HORIZON_MS||position(frame)>=limit)return -1;
         return (int)Math.min(250,Math.max(33,50L*limit/(speed*(long)pixels)));
     }
-    static int sampleAfter(int position,int length,int rate,int width,boolean precise,boolean wave,boolean eco){
+    static int sampleAfter(int position,int length,int rate,int width,boolean precise,boolean animated,boolean eco){
         if(rate<=0||eco)return 980;
         if(precise){
             // Cross the next displayed whole second, allowing for rounding.
             int delta=1000-Math.max(0,position)%1000;
             return Math.max(100,Math.min(990,delta*100/rate+16));
         }
-        if(wave)return 820;
+        if(animated)return 820;
         if(width<=0||length<=0)return 430;
         return (int)Math.max(180,Math.min(980,100L*length/(rate*(long)width)));
     }

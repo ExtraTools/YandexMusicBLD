@@ -92,7 +92,7 @@ final class DownloadStore extends SQLiteOpenHelper {
                 try{mutation.write(db);db.setTransactionSuccessful();}finally{db.endTransaction();}
             }catch(RuntimeException problem){
                 Journal.event("queue_save_error",1);
-                Net.ui.post(()->{if(owner.equals(Net.uid())){Transfers.persistenceError=true;update();}});
+                Net.ui.post(()->{if(owner.equals(Net.uid())){Transfers.persistenceError=true;updateTransfers();}});
             }
         });
     }

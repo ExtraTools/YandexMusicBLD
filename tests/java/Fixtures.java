@@ -2,6 +2,7 @@ package app.local.yandexmusicbld;
 
 import java.net.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
@@ -28,6 +29,20 @@ final class Fixtures {
     static volatile boolean disconnectOnMain;
     static volatile String stallTrack="",stallPhase="";
     static volatile java.util.concurrent.CountDownLatch publishedFile,finishDownload;
+    // Only the live-save song has a strong validator. Observe operations
+    // at entry, including reads on a body opened before the file arrived.
+    static final class LiveSave {
+        final String id;
+        final String url="https://audio.invalid/live-save.flac";
+        final AtomicInteger opens=new AtomicInteger(),reads=new AtomicInteger(),late=new AtomicInteger();
+        volatile StreamCache stream;
+        LiveSave(String id){this.id=id;}
+        void count(AtomicInteger counter){
+            if(stream!=null&&stream.usingDownload())late.incrementAndGet();
+            counter.incrementAndGet();
+        }
+    }
+    static volatile LiveSave liveSave;
     // Only the transport suite enables this gate. Other suites (including
     // the timed run) never stall the source lookup.
     static volatile String blockedStream="";
@@ -360,7 +375,10 @@ final class Fixtures {
             }
             if(streamError!=0){blockedRequests.incrementAndGet();throw new Net.Status(streamError);}
             if(!dest.getQuery().contains("sign="))throw new IOException();
-            if(!stallTrack.isEmpty()&&dest.getQuery().contains("trackId="+stallTrack+"&")){
+            LiveSave live=liveSave;
+            if(live!=null&&live.id.equals(request.getQueryParameter("trackId"))){
+                obj.put("downloadInfo",new JSONObject().put("codec","flac").put("url",live.url));
+            }else if(!stallTrack.isEmpty()&&dest.getQuery().contains("trackId="+stallTrack+"&")){
                 obj.put("downloadInfo",new JSONObject().put("codec","flac").put("url","https://audio.invalid/stalled-"+stallPhase));
             }else if(!ramFormat.isEmpty()){
                 obj.put("downloadInfo",new JSONObject().put("codec","m4a".equals(ramFormat)?"aac-mp4":ramFormat)
@@ -452,7 +470,13 @@ final class Fixtures {
         int end;
         boolean preview;
         long requestedEnd=-1;
-        Data(URL url,byte[] content,long pos){super(url);body=content;at=(int)Math.max(0,pos);range=pos>=0;end=body.length;}
+        final LiveSave saving;
+        Data(URL url,byte[] content,long pos){
+            super(url);body=content;at=(int)Math.max(0,pos);range=pos>=0;end=body.length;
+            LiveSave live=liveSave;
+            saving=live!=null&&live.url.equals(url.toExternalForm())?live:null;
+            if(saving!=null)saving.count(saving.opens);
+        }
         private void stall()throws IOException{
             java.util.concurrent.CountDownLatch begun=audioStall,closed=disconnected;
             if(begun==null||closed==null)throw new IOException("unexpected gate");
@@ -478,6 +502,12 @@ final class Fixtures {
                     }catch(InterruptedException e){throw new InterruptedIOException();}
                 }
             }
+            if(saving!=null)return new ByteArrayInputStream(body,at,end-at){
+                @Override public int read(byte[] b,int off,int len){
+                    saving.count(saving.reads);return super.read(b,off,len);
+                }
+                @Override public int read(){saving.count(saving.reads);return super.read();}
+            };
             if(preview)return new ByteArrayInputStream(body,at,end-at){
                 @Override public int read(byte[] b,int off,int len){
                     int n=super.read(b,off,len);if(n>0)previewBytes.addAndGet(n);return n;
@@ -504,7 +534,8 @@ final class Fixtures {
         public long getContentLengthLong(){return end-at;}
         public String getHeaderField(String name){
             if("Content-Range".equals(name))return "bytes "+at+"-"+(end-1)+"/"+body.length;
-            return "ETag".equals(name)?"qa":null;
+            if("ETag".equals(name))return saving==null?"qa":"\"live-save-flac\"";
+            return null;
         }
         public void disconnect(){
             java.util.concurrent.CountDownLatch sent=publishedFile,release=finishDownload;

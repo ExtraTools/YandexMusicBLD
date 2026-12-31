@@ -17,8 +17,20 @@ final class SearchPanel {
     private int owner=Net.epoch;
     private MediaRequest query;
     private final LibrarySearch local=new LibrarySearch();
+    void trimPages(){host.matches.trimPages();}
+    boolean owns(int epoch){return owner==epoch;}
+    private void checkOwner(){
+        // Filtering runs before attach(). Don't merge a previous account's
+        // remote results into the new library, even for one frame.
+        if(!owns(Net.epoch)){reset();host.matches.clear();}
+    }
+    Set<String> publishPages(ArrayList<Track> target){
+        checkOwner();
+        return host.matches.publish(target);
+    }
     void clearLocal(){local.clear();}
     List<Track> local(String[] terms){
+        checkOwner();
         return local.select(terms,()->{
             if(host.page.equals("search")&&!host.isDestroyed())refresh(false);
         });
@@ -27,7 +39,7 @@ final class SearchPanel {
         if(query!=null){query.cancel();query=null;}
     }
     void stop(){
-        stopQuery();clearLocal();host.lookup++;host.h.removeCallbacks(host.searchRequest);
+        stopQuery();clearLocal();trimPages();host.lookup++;host.h.removeCallbacks(host.searchRequest);
         host.catalog.detachSuggestions();
         loading=false;
     }
@@ -71,7 +83,7 @@ final class SearchPanel {
         return call("searchIntent","q",host.query,"offline",get("offline"),"signed",Net.signed()?1:0);
     }
     void attach(BaseAdapter adapter){
-        if(owner!=Net.epoch)reset();
+        checkOwner();
         // ListView measures fixed header views even when GONE. A normal layout
         // inside the header collapses the entire discovery feed after typing.
         LinearLayout header=host.col();
@@ -94,6 +106,8 @@ final class SearchPanel {
         intro=tail=groups=trackTitle=null;songs=null;painted=footer=null;clear=null;
     }
     void edited(){
+        // Reset the old account before scheduling the new debounce timer.
+        checkOwner();
         stopQuery();host.catalog.stopSuggestions();
         host.matches.clear();next=pages=0;error=expanded=false;host.lookup++;sections="";
         if(host.query.trim().isEmpty()||host.query.length()>500)clearLocal();
@@ -104,6 +118,7 @@ final class SearchPanel {
         refresh(true);
     }
     void request(int n){
+        if(!owns(Net.epoch)){refresh(true);return;}
         String term=host.query.trim();
         stopQuery();
         int request=++host.lookup;
@@ -124,11 +139,8 @@ final class SearchPanel {
                     if(!relevant(request,e,term))return;
                     query=null;loading=false;
                     if(n==0){host.matches.clear();sections=batch.sections;}
-                    HashSet<String> seen=new HashSet<>();
-                    for(Track t:host.matches)seen.add(t.id);
-                    int prev=seen.size();
-                    for(Track t:batch.tracks)if(seen.add(t.id))host.matches.add(t);
-                    next=n+1;pages=prev==seen.size()?next:batch.pages;
+                    boolean added=host.matches.append(batch.tracks);
+                    next=n+1;pages=added?batch.pages:next;
                     refresh(n==0);
                 });
             }catch(Exception ex){
@@ -146,6 +158,7 @@ final class SearchPanel {
     }
     void refresh(boolean reset){
         if(!host.page.equals("search"))return;
+        checkOwner();
         host.filter();hints();
         if(songs!=null)songs.notifyDataSetChanged();
         if(reset&&host.list!=null)host.list.setSelection(0);

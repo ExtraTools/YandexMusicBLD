@@ -22,19 +22,24 @@ final class SignalCapsule extends LinearLayout {
     private boolean opening;
     private String previous="";
     private final boolean inline;
-    static void bind(Main host,View target,TextView value,Track song){
-        bindHome(host,null,target,value,song);
+    static void bind(Main host,View target,TextView value){
+        // The player header survives a queue step. Resolve the current
+        // selection at refresh and tap time. A home tile still owns its song.
+        host.hit(target,"","Качество звука · "+value.getText());
+        host.refreshSignal=()->refreshLabel(target,value,current());
+        target.setOnClickListener(v->toggle(host,current(),null,host.root));
+    }
+    private static void refreshLabel(View target,TextView value,Track song){
+        if(song==null||song!=current())return;
+        String next=caption(song);
+        if(!next.contentEquals(value.getText())){
+            value.setText(next);
+            target.setContentDescription("Качество звука · "+next);
+        }
     }
     static void bindHome(Main host,FrameLayout slot,View target,TextView value,Track song){
         host.hit(target,"","Качество звука · "+value.getText());
-        host.refreshSignal=()->{
-            if(song==null||song!=current())return;
-            String next=caption(song);
-            if(!next.contentEquals(value.getText())){
-                value.setText(next);
-                target.setContentDescription("Качество звука · "+next);
-            }
-        };
+        host.refreshSignal=()->refreshLabel(target,value,song);
         target.setOnClickListener(v->toggle(host,song,slot,host.root));
         // A metadata refresh can rebind the stage while the details are open.
         // Move the existing capsule into the new slot, preserving its timeout.

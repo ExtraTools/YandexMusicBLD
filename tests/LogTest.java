@@ -25,6 +25,7 @@ public final class LogTest {
         test(log.tail(0,10).isEmpty(),"no partial record");
         test(log.clear()&&log.size()==0,"cleanup");
         log.append("1700000000000 start 1\n");
+        log.close(); // Simulate process restart without leaking the old descriptor.
         try(FileOutputStream s=new FileOutputStream(log.part(0),true)){
             s.write("1700000000000 unfinished".getBytes(StandardCharsets.US_ASCII));
         }
@@ -34,6 +35,45 @@ public final class LogTest {
         try{log.append("a".repeat(101)+"\n");}catch(IOException e){rejected=true;}
         test(rejected,"oversize");
         test(log.clear(),"clear");
+    }
+    static void activeWriter(File dir)throws Exception{
+        String first="1700000000000 start 1\n",next="1700000000001 event 2\n";
+        String crash="1700000000002 crash 4 type=NullPointerException\n",shorter="1700000000003 crash 4\n";
+        int cap=256;
+        try(LogStore log=new LogStore(dir,cap)){
+            log.append(first);
+            test(Files.readString(log.part(0).toPath()).equals(first),"last row visible without close");
+            log.pin(crash);
+            String filled=first+"x".repeat(cap-first.length()-crash.length()-1)+"\n";
+            log.append(filled.substring(first.length()));
+            test(!log.part(1).exists()&&log.size()==cap,"exact fit including fresh pin");
+            try(LogStore.Snapshot view=log.snapshot()){
+                log.append(next);
+                test(log.tail(1,cap).equals(filled)&&log.tail(0,cap).equals(next),"rotation after pin");
+                log.pin(shorter);
+                log.append("x".repeat(cap-shorter.length()-next.length()-1)+"\n");
+                test(log.part(0).length()==cap-shorter.length(),"smaller pin frees space");
+                test(log.clear(),"clear with writer and snapshot");
+                log.append(next);
+                test(export(log).equals(next)&&log.pinned().isEmpty(),"new writer after clear");
+                ByteArrayOutputStream old=new ByteArrayOutputStream();
+                view.export(old);
+                test(old.toString("US-ASCII").equals(filled)&&view.pinned.equals(crash),"snapshot survived replacement");
+            }
+            test(log.clear(),"active writer cleanup");
+            log.append(filled);
+            File last=log.part(LogStore.PARTS-1),blocker=new File(last,"block");
+            test(last.mkdir()&&blocker.createNewFile(),"simulate failed rotation");
+            try{
+                log.append("x".repeat(crash.length())+"\n");
+                throw new AssertionError("ignored failed rotation");
+            }catch(IOException expected){
+                test(log.tail(0,cap).equals(filled),"failed rotation changed active data");
+            }finally{test(blocker.delete()&&last.delete(),"remove simulated failure");}
+            log.append(next);
+            test(export(log).equals(filled+next),"resume after failed rotation");
+            test(log.clear(),"failure cleanup");
+        }
     }
     private static String movement(int id){
         long stamp=1700000000000L+id;
@@ -176,6 +216,48 @@ public final class LogTest {
         test(report.contains("приоритетной обложки · 1 изм. · медиана 15 мс")&&report.contains("art_ready_ms 700")&&
             !report.contains("Буферизация ·")&&!report.contains("PRIVATE_TOKEN"),"sampled art, absent duration and redaction");
     }
+    private static String traffic(String... events)throws IOException{
+        ByteArrayOutputStream data=new ByteArrayOutputStream();
+        LogExport out=new LogExport(data,"");
+        for(String event:events)out.write(("1700000000000 "+event+"\n").getBytes(StandardCharsets.US_ASCII));
+        out.finish();
+        String report=data.toString("UTF-8");
+        return report.substring(report.lastIndexOf("# Сводка"));
+    }
+    static void streamTotals()throws IOException{
+        String mixed=traffic("stream_stats 1000 ms=4500 flow=5 ranges=2 read_ms=10 max_read_ms=6 max_open_ms=3"+
+                " slow_reads=0 disk=1 length=4000 lead_b=300 saved_b=2500 started=1 repeat_b=50 dt_ms=6000 thread=21",
+            "stream_stats 500 ranges=1 started=0 lead_b=100 saved_b=0",
+            "stream_stats 200 ranges=1","stream_stats 0 ranges=1 started=1 repeat_b=0 lead_b=0 saved_b=0",
+            "stream_direct 11 flow=5 retry=1","stream_open_ms 12 flow=5 direct=1 prefix=0",
+            "stream_open_ms 8 flow=6 prefix=1","stream_direct 42 flow=7 retry=0");
+        test(mixed.contains("Закрытых потоков StreamCache · 4 · с запуском плеера 2 · без запуска 1 · без отметки 1")&&
+            mixed.contains("тел ответов HTTPS · 1700 Б · запросов диапазонов · 5")&&
+            mixed.contains("Повторно · 50 Б (2 из 4) · предзагрузка префикса · 400 Б (3 из 4)")&&
+            mixed.contains("в том же потоке · 2500 Б (3 из 4)"),"independent coverage and measured zeroes");
+        test(mixed.contains("Прямых открытий в обход StreamCache · 1\n")&&mixed.contains("общий трафик телефона не измеряются")&&
+            !mixed.contains("flow=")&&mixed.contains("Открытие потока · 2 изм."),"count only successful direct opens");
+        String legacy=traffic("stream_stats 300");
+        test(legacy.contains("о запуске плеера нет данных")&&legacy.contains("тел ответов HTTPS · 300 Б")&&
+            legacy.contains("запросов диапазонов · нет данных")&&legacy.contains("Повторно · нет данных")&&
+            legacy.contains("префикса · нет данных")&&legacy.contains("в том же потоке · нет данных"),"legacy fields unknown");
+        String direct=traffic("stream_open_ms 4 direct=1");
+        test(direct.contains("Прямых открытий")&&!direct.contains("тел ответов HTTPS"),"direct without measured bytes");
+        String invalid=traffic("stream_stats -5 started=1","stream_stats 9223372036854775808 ranges=2",
+            "stream_stats 50 ranges=0 started=2 repeat_b=51 lead_b=-1 saved_b=-3",
+            "stream_stats 1 ranges=2147483648 started=1 started=0 repeat_b=-1 lead_b=2 saved_b=99999999999999999999",
+            "stream_open_ms 1 direct=9","stream_open_ms -1 direct=1");
+        test(invalid.contains("неверным размером · 2")&&invalid.contains("тел ответов HTTPS · 51 Б")&&
+            invalid.contains("о запуске плеера нет данных")&&invalid.contains("запросов диапазонов · нет данных")&&
+            invalid.contains("Повторно · нет данных")&&invalid.contains("префикса · нет данных")&&
+            invalid.contains("в том же потоке · нет данных")&&!invalid.contains("Прямых открытий"),"invalid or ambiguous counters");
+        test(traffic("stream_stats 9223372036854775807","stream_stats 1").contains("тел ответов HTTPS · переполнение"),"no wrapped total");
+        String[] many=new String[301];
+        java.util.Arrays.fill(many,"stream_stats 4000000000 ranges=1 started=1 repeat_b=0 lead_b=0 saved_b=0");
+        String all=traffic(many);
+        test(all.contains("тел ответов HTTPS · 1204000000000 Б")&&all.contains("с запуском плеера 301")&&
+            all.contains("Повторно · 0 Б"),"include every retained stream beyond the 200 latency samples");
+    }
     static void snapshot(File dir)throws Exception{
         LogStore log=new LogStore(dir);
         String failure="1700000000000 crash 0 type=SecurityException\n",before="1700000000001 before 1\n";
@@ -317,6 +399,7 @@ public final class LogTest {
             &&description.contains("ListView.removeUnusedFixedViews")&&description.contains("RsMotion$Page.onLayout:105"),
             "localized failure details");
         for(int i=1;i<=640;i++)log.append("1700000000001 evt "+i+"\n");
+        log.close();
         log=new LogStore(dir,1024);
         test(log.size()<=10240&&log.pinned().equals(record)&&!export(log).contains("crash"),"survives rotation");
         Files.write(new File(dir,"failure.new").toPath(),"1700000000000 cr".getBytes(StandardCharsets.US_ASCII));
@@ -367,8 +450,8 @@ public final class LogTest {
     public static void main(String[] args)throws Exception{
         File dir=Files.createTempDirectory("bld-logs").toFile();
         try{
-            privacy();tokens();rotation(dir);fullReport(dir);large(dir);concurrent(dir);failure(dir);
-            nestedFailure();legacy(dir);metrics();snapshot(dir);tornSnapshot(dir);streaming(dir);
+            privacy();tokens();rotation(dir);activeWriter(dir);fullReport(dir);large(dir);concurrent(dir);failure(dir);
+            nestedFailure();legacy(dir);metrics();streamTotals();snapshot(dir);tornSnapshot(dir);streaming(dir);
             System.out.println("PASS: redaction, 2,000 rotation writes, 100 MB cap, recovery, 400 concurrent writes, MSK, timing summaries, nested and legacy crashes, isolated export, cancellable streaming, clear");
         }finally{
             new LogStore(dir).clear();

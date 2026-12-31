@@ -309,7 +309,24 @@ public final class Smoke extends Instrumentation {
         Journal.recent(previewLog::set);
         await("preview-timing",()->previewLog.get()!=null);
         expect(previewLog.get().contains("play_request auto "),"timed preview marked as selection");
+        String oldFamily=get("family");
+        Track blocked=new Track("8081","Трейлер","Тест","ym:8081","","",45000,"","","","",-1,1);
+        List<Track> filtered=Arrays.asList(demo.get(0),blocked);
         ui(()->{
+            put("family","1");put("repeat","off");
+            selectPreview(filtered,"album\t202\t\tТрейлер");
+        });
+        await("preview-before-filter",()->{
+            if(!excerpt(filtered,0))return false;
+            Playback.self.step("next");
+            expect(current()==blocked&&!Playback.playing()&&Playback.error.contains("18+"),
+                "explicit final excerpt not blocked");
+            expect(number("index",-1)==1&&number("elapsed",-1)==0,"stale excerpt after restart");
+            return true;
+        });
+        note("filtered-trailer-keeps-index-and-offset");
+        ui(()->{
+            put("family",oldFamily);
             put("speed","100");put("repeat","off");put("shuffle","0");
             selectPreview(demo,"album\t202\t\tТрейлер");
         });
@@ -615,9 +632,7 @@ public final class Smoke extends Instrumentation {
     private void betaHistory()throws IOException{
         ui(()->{main.act("profile");main.act("updates");});
         await("history-hero",()->main.alpha!=null&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-        ArrayList<String> versions=new ArrayList<>(Arrays.asList("0.1.1cbt10p1","0.1.1cbt10","0.1.1cbt9","0.1.1cbt8","0.1.1cbt7",
-            "0.1.1cbt6","0.1.1cbt4","0.1.1cbt3","0.1.1cbt2","0.1.1cbt1","0.1.0"));
-        if(Updates.name().equals("0.1.1"))versions.add(0,Updates.name());
+        List<String> versions=Arrays.asList("0.1.2","0.1.1","0.1.0");
         ui(()->{
             expect(Updates.next==null&&Updates.entries.size()==versions.size(),"offline release count");
             int previous=Integer.MAX_VALUE;
@@ -635,11 +650,11 @@ public final class Smoke extends Instrumentation {
         ui(()->releaseRow(Updates.name()).performClick());
         await("history-fold",()->!releaseRow(Updates.name()).isSelected()&&!main.body.isLayoutRequested());
         shot("history-all");
-        for(int n:new int[]{10,6}){
-            String name="0.1.1cbt"+n;
+        for(int n:new int[]{1,0}){
+            String name="0.1."+n;
             ui(()->releaseRow(name).performClick());
             await("history-open-"+n,()->releaseRow(name).isSelected()&&
-                includes(main.body,n==10?"100 МБ после сжатия":"Номер CBT5 пропущен"));
+                includes(main.body,n==1?"при возврате к лайкам":"Интерфейс RS."));
             ui(()->{
                 int[] anchor=new int[2],edge=new int[2];
                 releaseRow(name).getLocationInWindow(anchor);
@@ -647,10 +662,10 @@ public final class Smoke extends Instrumentation {
                 main.scroll.scrollBy(0,anchor[1]-edge[1]-Art.dp(18));
             });
             await("history-row-visible-"+n,()->releaseRow(name).getGlobalVisibleRect(new Rect()));
-            shot("history-cbt"+n);
+            shot("history-stable"+n);
             ui(()->releaseRow(name).performClick());
         }
-        note("offline-betas-in-order-no-false-update");
+        note("offline-stable-releases-in-order-no-false-update");
     }
     private void preparedVersionCheck()throws IOException {
         File file=new File(app.getCacheDir(),"verified.apk");
@@ -914,7 +929,7 @@ public final class Smoke extends Instrumentation {
         expect(Collections.frequency(Fixtures.events,path)==fetches+1,"unexpected likes refetch");
         expect(String.join(",",likes).equals(document+","+saved)&&library.lookup(document)==file
             &&library.lookup(opaque)==privateSong.get(0),"new local and remote choices retained");
-        org.json.JSONArray persisted=new org.json.JSONArray(get("likedOrder"));
+        org.json.JSONArray persisted=new org.json.JSONArray(UserLibrary.favorites().getString("likedOrder",""));
         expect(persisted.length()==7&&document.equals(persisted.getString(0))
             &&get(Store.userKey("savedLikes")).equals(saved),"account order or URI escaping");
         Track duplicate=file.atRank(3);
@@ -1237,6 +1252,217 @@ public final class Smoke extends Instrumentation {
         });
         note("device-empty-library");
     }
+    private boolean playerBinding,preferenceBinding,preferencesIo,waveTiles,upgradeCheck;
+    private void verifyUpgrade()throws Exception{
+        expect((main.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_TEST_ONLY)!=0&&
+            main.checkSelfPermission("android.permission.INTERNET")!=0,"synthetic emulator only");
+        expect(Net.signed()&&Fixtures.user.equals(Net.uid())&&Net.access().equals("local-qa-session")&&
+            !get("access").contains("local-qa-session"),"fixture session not restored");
+        SharedPreferences expected=main.getSharedPreferences("qa-upgrade",0);
+        String order=expected.getString("order","");
+        expect(!order.isEmpty()&&order.equals(UserLibrary.favorites().getString("likedOrder",""))&&
+            order.equals(new UserLibrary.Favorites(likes).json)&&likes.size()==6,"favorite order");
+        expect(!prefs.contains("likedOrder")&&!prefs.contains("releaseRows")&&
+            "[]".equals(main.getSharedPreferences("bld-releases",0).getString("releaseRows","")),"large preferences not separated");
+        ui(()->{
+            expect(library.size()==6&&index==1&&queue.size()==3&&current()!=null&&"1".equals(current().id)&&
+                "3".equals(queue.get(0).id)&&"2".equals(queue.get(2).id),"queue and library");
+            expect(on("resume")&&on("offline")&&Playback.elapsed()==17345,"resume checkpoint");
+        });
+        expect(main.deleteSharedPreferences("qa-upgrade"),"fixture cleanup");
+        note("upgrade-ok-keystore-order-six-likes-queue-index-offline-17345ms");
+    }
+    private void preferenceFiles(){
+        // Real Android SharedPreferences and XML, isolated fixture names.
+        // Compare file lengths, not physical flash writes or battery cost.
+        Context c=main.getApplicationContext();
+        SharedPreferences initial=c.getSharedPreferences("qa-clock",0);
+        SharedPreferences favorites=c.getSharedPreferences("qa-likes",0);
+        SharedPreferences history=c.getSharedPreferences("qa-feed",0);
+        File xml=new File(c.getApplicationInfo().dataDir,"shared_prefs/qa-clock.xml");
+        try{
+            expect(favorites.edit().clear().commit()&&history.edit().clear().commit(),"sandbox cleanup");
+            List<String> ids=new ArrayList<>(12000);
+            for(int i=0;i<12000;i++)ids.add(Integer.toString(1100000000+i));
+            UserLibrary.Favorites records=new UserLibrary.Favorites(ids);
+            expect(initial.edit().clear().putString("elapsed","30000").putString("index","12")
+                .putString("uid","31").putString("likedOrder",records.json)
+                .putString("savedLikes.31",records.remote).putString("savedLikes.59","33,34")
+                .putString("access","private").putString("releaseRows","[]").commit(),"seed preferences");
+            long old=xml.length();
+            expect(old>200000,"missing original XML");
+            expect(LargePreferences.split(initial,favorites,true,"31")==favorites,"favorite copy");
+            expect(LargePreferences.split(initial,history,false,"")==history,"release copy");
+            expect("30000".equals(initial.getString("elapsed",""))&&"12".equals(initial.getString("index","")),"lost playback");
+            expect(initial.edit().putString("elapsed","45000").commit(),"new position");
+            long next=xml.length();
+            expect(next>0&&next<1000&&"45000".equals(initial.getString("elapsed","")),"unexpected small XML");
+            expect(records.json.equals(favorites.getString("likedOrder",""))&&records.remote.equals(favorites.getString("savedLikes.31",""))
+                &&"33,34".equals(favorites.getString("savedLikes.59","")),"lost ordering");
+            expect(LargePreferences.belongs(favorites,"31")&&!LargePreferences.belongs(favorites,"59")&&
+                "[]".equals(history.getString("releaseRows",""))&&!favorites.contains("access")&&!history.contains("access"),"owner or feed");
+            note("preferences-fixture-12000 old-xml="+old+" new-xml="+next);
+        }finally{
+            c.deleteSharedPreferences("qa-clock");c.deleteSharedPreferences("qa-likes");c.deleteSharedPreferences("qa-feed");
+        }
+    }
+    private void preferenceSteps(){
+        ui(()->{
+            put("theme","dark");put("amoled","0");put("quality","normal");
+            main.switchTab("likes");main.go("profile");
+        });
+        String row="jump:soundPrefs";
+        await("profile-rows",()->main.body.findViewWithTag(row)!=null&&main.root.isLaidOut()&&!main.root.isLayoutRequested());
+        AtomicReference<View> category=new AtomicReference<>();
+        Set<View> before=Collections.newSetFromMap(new IdentityHashMap<>());
+        ui(()->{
+            expect(contains(main.body,"Оптимальное"),"initial quality");
+            category.set(main.body.findViewWithTag(row));collectViews(main.body,before);
+            category.get().performClick();
+        });
+        await("retire-categories",()->main.page.equals("soundPrefs")&&main.idleCategories!=null&&!category.get().isAttachedToWindow());
+        ui(main::onBackPressed);
+        await("reused-settings",()->main.page.equals("profile")&&main.root.isLaidOut()&&!main.root.isLayoutRequested());
+        ui(()->{
+            expect(category.get()==main.body.findViewWithTag(row)&&category.get().isAttachedToWindow(),"category not reused");
+            Set<View> next=Collections.newSetFromMap(new IdentityHashMap<>());
+            collectViews(main.body,next);int total=next.size();next.retainAll(before);
+            note("profile-views="+total+" retained="+next.size());
+            expect(main.prefPanel.syncTransfers(),"detached transfer summary");
+        });
+        shot("profile-return");
+        ui(()->category.get().performClick());
+        await("reused-action",()->main.page.equals("soundPrefs")&&main.idleCategories!=null);
+        ui(()->{put("quality","low");main.onBackPressed();});
+        await("quality-updated",()->main.page.equals("profile")&&contains(main.body,"Экономичное")&&!contains(main.body,"Оптимальное"));
+        ui(()->{
+            expect(category.get()!=main.body.findViewWithTag(row),"stale quality category");
+            category.set(main.body.findViewWithTag(row));main.go("appearance");
+        });
+        await("category-before-light",()->main.page.equals("appearance")&&main.idleCategories!=null);
+        ui(()->{put("theme","light");main.onBackPressed();});
+        await("new-palette",()->main.page.equals("profile")&&Art.light&&main.root.isLaidOut()&&!main.root.isLayoutRequested());
+        ui(()->{
+            expect(category.get()!=main.body.findViewWithTag(row),"stale theme");
+            category.set(main.body.findViewWithTag(row));
+        });
+        shot("profile-light");
+        ui(()->main.go("filePrefs"));
+        await("category-before-trim",()->main.page.equals("filePrefs")&&main.idleCategories!=null);
+        ui(()->{
+            main.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW);
+            expect(main.idleCategories==null,"trim retained rows");
+            main.onBackPressed();
+            expect(main.body.findViewWithTag(row)!=category.get(),"trim retained views");
+            main.onBackPressed();
+            expect(main.page.equals("likes")&&main.idleCategories==null,"stack left behind");
+        });
+    }
+    private static void collectViews(View root,Set<View> result){
+        result.add(root);
+        if(root instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)root;
+            for(int i=0;i<group.getChildCount();i++)collectViews(group.getChildAt(i),result);
+        }
+    }
+    // Exercise the real transport listener with no playing decoder. Isolate
+    // view churn from platform audio and provider latency. Same harness may
+    // be run on the 0.1.1 fixture to measure the original rebuilds.
+    private void bindingSteps()throws IOException{
+        Track a=new Track("5701","Альбом один","Первый","ym:5701","","FLAC",150000,"150","95");
+        Track b=new Track("5702","Другая песня","Второй","ym:5702","","MP3",190000);
+        String uri="content://app.local.yandexmusicbld.qa/1";
+        Track local=new Track(uri,"Файл","На телефоне",uri,"","WAV",90000);
+        ui(()->{
+            put("covers","1");put("motion","0");put("offline","0");put("transitions","1");
+            likes.add(b.id);likes.remove(a.id);
+            selectQueue(Arrays.asList(a,b,local),0,false,0,call("origin","radio",0),true,false);
+            main.go("player");
+        });
+        await("bound-player",()->main.seek!=null&&contains(main.body,a.title)&&main.root.isLaidOut()&&!main.root.isLayoutRequested());
+        SystemClock.sleep(650);
+        int[] stats={0,0,0};
+        boolean stable=!"0.1.1".equals(Updates.name());
+        for(int i=0;i<6;i++){
+            int at=(i+1)%2;
+            Track target=at==1?b:a;
+            Set<View> prior=Collections.newSetFromMap(new IdentityHashMap<>());
+            ui(()->{collectViews(main.root,prior);index=at;updateTransport();});
+            await("selection-"+i,()->contains(main.body,target.title)&&main.seek!=null&&main.seek.getMax()==target.ms&&!main.root.isLayoutRequested());
+            ui(()->{
+                Set<View> latest=Collections.newSetFromMap(new IdentityHashMap<>());
+                collectViews(main.root,latest);
+                stats[0]+=latest.size();latest.removeAll(prior);stats[1]+=latest.size();
+                if(prior.contains(main.seek))stats[2]++;
+                expect(described(main.body,"Моя волна по треку. "+target.title)!=null,"stale station");
+                expect(contains(main.body,target.artist)&&!contains(main.body,target==a?b.title:a.title),"stale info");
+                expect((described(main.body,"Исполнитель · ")!=null)==(target==a),"stale artist action");
+                expect(described(main.body,target==b?"Убрать из лайков":"Мне нравится")!=null,"stale like");
+                expect(main.albumArt!=null&&main.albumArt.isAttachedToWindow(),"stale cover");
+                if(stable)expect(prior.contains(main.header)&&prior.contains(main.scroll)&&prior.contains(main.seek),"player rebuilt");
+            });
+            if(i==1)shot("bind-remote");
+        }
+        note("player-steps=6 views="+stats[0]+" replaced="+stats[1]+" retained-rail="+stats[2]);
+        if(stable){
+            // A tap on A may not trigger onStartTrackingTouch until B has
+            // replaced it. Deliver a real DOWN and UP across a UI update.
+            ui(()->{
+                put("resume","0");Playback.discardSeek();
+                expect(current()==a&&main.seek.getWidth()>0&&Playback.elapsed()==0,"tap setup");
+                View rail=main.seek;
+                long now=SystemClock.uptimeMillis();
+                float x=rail.getWidth()*.7f,y=rail.getHeight()*.5f;
+                MotionEvent down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,x,y,0);
+                MotionEvent up=MotionEvent.obtain(now,now+80,MotionEvent.ACTION_UP,x,y,0);
+                try{
+                    expect(rail.dispatchTouchEvent(down),"seek press");
+                    index=1;listener.refresh(UI_TRANSPORT);
+                    rail.dispatchTouchEvent(up);
+                    expect(current()==b&&!main.scrubbing&&Playback.elapsed()==0,"old tap moved next song");
+                }finally{down.recycle();up.recycle();}
+            });
+            await("tap-after-step",()->contains(main.body,b.title)&&main.seek!=null&&main.seek.getMax()==b.ms&&!main.root.isLayoutRequested());
+            ui(()->{
+                View rail=main.seek;
+                long now=SystemClock.uptimeMillis();
+                float x=rail.getWidth()*.7f,y=rail.getHeight()*.5f;
+                for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+                    MotionEvent tap=MotionEvent.obtain(now,now+action*24,action,x,y,0);
+                    try{rail.dispatchTouchEvent(tap);}finally{tap.recycle();}
+                }
+                expect(!main.scrubbing&&Playback.elapsed()>b.ms/2,"legitimate seek lost");
+                Playback.discardSeek();
+            });
+        }
+        ui(()->{index=2;updateTransport();});
+        await("bound-local",()->contains(main.body,local.title)&&main.seek.getMax()==local.ms);
+        ui(()->{
+            expect(described(main.body,"Моя волна по треку.")==null,"station left in local player");
+            expect(described(main.body,"Текст песни недоступен")!=null,"local lyrics");
+        });
+        shot("bind-local");
+        ui(()->{index=0;updateTransport();});
+        await("bound-remote-again",()->contains(main.body,a.title)&&described(main.body,"Моя волна по треку. "+a.title)!=null);
+        if(stable){
+            String privacy=get("private"),session=get("session"),station=get("station");
+            try{
+                ui(()->{
+                    put("private","1");put("station","");put("session","first-private");
+                    selectQueue(Arrays.asList(a,b),0,true,0,call("origin","radio",1),true,false);
+                    main.draw();
+                });
+                await("private-radio-layout",()->!main.root.isLayoutRequested()&&contains(main.body,a.title));
+                View header=main.header;
+                ui(()->{put("session","new-private");index=1;listener.refresh(UI_TRANSPORT);});
+                await("private-radio-replaced",()->!main.root.isLayoutRequested()&&contains(main.body,b.title));
+                ui(()->expect(main.header!=header&&contains(main.header,NowPlaying.origin()[3]),
+                        "private radio header survived a new session"));
+            }finally{
+                ui(()->{put("private",privacy);put("station",station);put("session",session);});
+            }
+        }
+    }
     private void cloud()throws Exception{
         expect(main.checkSelfPermission("android.permission.INTERNET")!=0,"fixture must not have Internet access");
         expect(News.allowed("<p>Волна <b>тут</b></p>"),"news formatting");
@@ -1276,17 +1502,23 @@ public final class Smoke extends Instrumentation {
             "an all-filtered queue stops and disabling the filter restores the previous order");
         note("explicit-queue-policy");
         note("indexed-library");
+        if(waveTiles){WaveTiles.run(this,main,this::note);return;}
+        if(preferencesIo){preferenceFiles();return;}
+        if(preferenceBinding){preferenceSteps();return;}
+        if(playerBinding){bindingSteps();return;}
         if(uiAudit){new UiCosts(this,main,this::note).run();return;}
         if(hardware){new HardwareFrames(this,main,this::note).run();return;}
-        if(screenOffCheck){new ScreenOffChecks(this,main,this::note).run();return;}
+        if(screenOffCheck){new ScreenOffChecks(this,main,this::note).run(screenOffPlayer);return;}
         if(waveControls){waveActions();queuedWavePolicy();waveQualityDuringPlay();return;}
         if(pulseCheck){if(pulseStream)streamSpectrum();else pulseAudio();return;}
         if(removeCheck){removeDownloads();return;}
         if(smartCheck){
             smartPreload();
-            mobilePrefixHandoff();
+            prefixHandoff(PrefetchNetwork.OTHER);
+            prefixHandoff(PrefetchNetwork.METERED_WIFI);
             return;
         }
+        if(liveSaveCheck){liveSave();return;}
         if(transportCheck){if(fileHandoff)fileHandoff();else transportChecks();return;}
         if(likesReturn){new MotionChecks(this,main,this::note,this::shot).likesReturn();return;}
         if(motionCheck){new MotionChecks(this,main,this::note,this::shot).run();return;}
@@ -2455,11 +2687,16 @@ public final class Smoke extends Instrumentation {
                     deck(next).track==remote&&deck(next).hasPrefix());
                 expect(Fixtures.previewBytes.get()==budget&&Fixtures.previewRanges.size()==1&&
                     ("0-"+(budget-1)).equals(Fixtures.previewRanges.get(0)),"unbounded preview "+Fixtures.previewRanges);
+                if(network==2)parkedWifiPrefix(front,next,initial,budget);
                 AtomicReference<Deck> lead=new AtomicReference<>();
                 Handler handler=(Handler)looper.get(Playback.self);
                 Runnable expire=(Runnable)expiry.get(Playback.self);
                 ui(()->{
                     expect(current()==local,"wrong first track");lead.set(deck(next));
+                    Playback.timer(30);Playback.timer(0);
+                    put("fade","3");Playback.self.option("fade");
+                    put("fade","0");Playback.self.option("fade");
+                    expect(deck(next)==lead.get()&&lead.get().hasPrefix(),"timer or fade discarded the pending prefix");
                     Core.enqueue(remote,false);
                     expect(deck(next)==lead.get()&&lead.get().hasPrefix(),"append discarded the pending prefix");
                     expect(Playback.duration()-Playback.elapsed()>35000,"preview started too late");
@@ -2613,7 +2850,41 @@ public final class Smoke extends Instrumentation {
             ui(()->{Playback.self.pause();put("preload","0");Playback.self.option("preload");});
         }
     }
-    private void mobilePrefixHandoff()throws Exception{
+    private void parkedWifiPrefix(java.lang.reflect.Field front,java.lang.reflect.Field next,int initial,int budget){
+        AtomicReference<Deck> active=new AtomicReference<>(),parked=new AtomicReference<>();
+        try{
+            ui(()->{
+                active.set(deck(front));parked.set(deck(next));
+                expect(on("wifi")&&parked.get().hasPrefix(),"missing Wi-Fi prefix");
+                for(int network:new int[]{PrefetchNetwork.NONE,PrefetchNetwork.OTHER,PrefetchNetwork.NONE}){
+                    Fixtures.network=network;Playback.self.networkChanged(network);
+                    expect(deck(next)==parked.get()&&parked.get().hasPrefix()&&parked.get().media==null,
+                        "temporary network change discarded or opened the parked prefix");
+                }
+                // Cross the decoder deadline without an allowed transport.
+                Playback.seek(Playback.duration()-11000);
+            });
+            await("wifi-prefix-near-end",()->!Playback.waiting()&&Playback.duration()-Playback.elapsed()<13000);
+            ui(()->{
+                expect(deck(front)==active.get()&&deck(next)==parked.get()&&parked.get().hasPrefix()
+                    &&parked.get().media==null&&Playback.playing(),"prefix promoted while disconnected");
+                Playback.seek(9000);
+            });
+            await("wifi-prefix-away-from-end",()->!Playback.waiting()&&Playback.duration()-Playback.elapsed()>35000);
+            ui(()->{
+                Fixtures.network=PrefetchNetwork.WIFI;Playback.self.networkChanged(Fixtures.network);
+                expect(deck(next)==parked.get()&&parked.get().hasPrefix()&&deck(front)==active.get()
+                    &&callsTo("/get-file-info")==initial+1&&Fixtures.previewBytes.get()==budget
+                    &&Fixtures.previewRanges.equals(Collections.singletonList("0-"+(budget-1))),
+                    "Wi-Fi return started a duplicate request");
+            });
+            note("wifi-prefix-preserved-through-temporary-outage");
+        }finally{Fixtures.network=PrefetchNetwork.WIFI;}
+    }
+    private void prefixHandoff(int target)throws Exception{
+        boolean hotspot=target==PrefetchNetwork.METERED_WIFI;
+        String medium=hotspot?"metered-wifi":"mobile";
+        ui(()->put("wifi",hotspot?"1":"0"));
         long id=680000000L+System.currentTimeMillis()%20000000L;
         Track song=new Track(Long.toString(id),"Следующий","Тест","remote:","","",45000);
         int block=RangeFile.BLOCK,lookups=callsTo("/get-file-info"),blocked=Fixtures.blockedStreamReads.get();
@@ -2622,22 +2893,23 @@ public final class Smoke extends Instrumentation {
         AudioLead lead=new AudioLead(song,"lossless",Net.epoch,2*block,PlayTiming.flow());
         try{
             await("wifi-prefix-lookup-pending",()->Fixtures.blockedStreamReads.get()>blocked);
-            Fixtures.network=1;Fixtures.blockedStream="";
-            await("mobile-prefix-ready",lead::hasPrefix);
+            Fixtures.network=target;Fixtures.blockedStream="";
+            await(medium+"-prefix-ready",lead::hasPrefix);
             expect(Fixtures.previewBytes.get()==block&&Fixtures.previewRanges.equals(Collections.singletonList("0-"+(block-1))),
-                "Wi-Fi budget leaked onto mobile "+Fixtures.previewRanges);
-            expect(lead.take()!=null,"lost source on mobile handoff");
+                "Wi-Fi budget leaked onto "+medium+" "+Fixtures.previewRanges);
+            expect(lead.take()!=null,"lost source on "+medium+" handoff");
             try(StreamCache source=lead.transfer()){
                 byte[] first=new byte[block];
                 expect(source!=null&&source.readAt(0,first,0,block)==block&&Fixtures.previewRanges.size()==1,
                     "downloaded first block twice");
                 expect(source.readAt(block,first,0,1)==1&&Fixtures.previewRanges.size()==2&&
                     Fixtures.previewRanges.get(1).equals(block+"--1")&&callsTo("/get-file-info")==lookups+1,
-                    "wrong mobile resume offset "+Fixtures.previewRanges);
+                    "wrong "+medium+" resume offset "+Fixtures.previewRanges);
             }
-            note("wifi-to-mobile-prefix-reused");
+            note("wifi-to-"+medium+"-prefix-reused");
         }finally{
             lead.cancel();Fixtures.blockedStream="";Fixtures.network=2;Fixtures.tracePrefix=false;
+            ui(()->put("wifi","0"));
         }
     }
     private void cacheHandoff(long seed,java.lang.reflect.Field front)throws Exception{
@@ -2733,6 +3005,149 @@ public final class Smoke extends Instrumentation {
     }
     // A real private file and MediaPlayer are used throughout. The only
     // artificial waits are at the HTTP headers, first read and rename.
+    // Completing a download must not interrupt a playing or paused decoder.
+    // When the user loops the song the now-durable file should win.
+    private void repeatSaved(long seed,java.lang.reflect.Field front)throws Exception{
+        java.lang.reflect.Field listen=Playback.class.getDeclaredField("listen");
+        listen.setAccessible(true);
+        Track song=new Track(String.valueOf(seed),"Повтор","Файл","remote:","","",45000);
+        File saved=null;
+        try{
+            ui(()->Core.select(Collections.singletonList(song),0,false));
+            await("repeat-live-stream",()->current()==song&&deck(front)!=null&&"stream".equals(deck(front).medium)&&
+                    Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            saved=savedTrack(song);
+            long bytes=saved.length();
+            int lookups=callsTo("/get-file-info");
+            ui(()->{
+                Deck original=deck(front);
+                Offline.completed(Net.uid(),song.id,bytes);
+                expect(original.restartFallback()!=null,"repeat does not prefer the file");
+                Transfers.erase(song,Net.uid());
+                // The worker can remove the file while its callback still
+                // waits on this same looper. Repeating must keep the deck.
+                expect(original.restartFallback()==null,"repeat selected a file being erased");
+                put("repeat","all");Playback.self.step("next");put("repeat","0");
+                expect(original==deck(front)&&original.seekAt>0,"repeat abandoned the active decoder");
+                // Simulate the old completion delivered before SeekComplete.
+                original.completed(original.media);
+                expect(Playback.playing()&&deck(front)==original,"stale completion stopped the rewind");
+                Playback.self.pause();
+            });
+            await("rewind-paused-during-removal",()->!Offline.saved(song)&&!Playback.playing()&&
+                    deck(front)!=null&&!deck(front).media.isPlaying()&&deck(front).seekAt==0);
+            expect(callsTo("/get-file-info")==lookups,"repeat reloaded the deleted file");
+            saved=savedTrack(song);
+            ui(()->{
+                Deck original=deck(front);
+                Offline.completed(Net.uid(),song.id,bytes);
+                expect(original==deck(front)&&!Playback.playing(),"download interrupted paused decoder");
+                Playback.self.resume();
+                expect(original==deck(front),"resume reopened the source");
+            });
+            await("repeat-live-resumed",()->Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            Object session=listen.get(Playback.self);
+            expect(session!=null,"missing listen for repeated track");
+            ui(()->{
+                put("repeat","all");
+                Playback.self.step("next");
+                put("repeat","0");
+            });
+            await("repeat-loaded-file",()->current()==song&&deck(front)!=null&&deck(front).local&&
+                    "offline".equals(deck(front).medium)&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            expect(callsTo("/get-file-info")==lookups,"repeat queried network despite download");
+            expect(session==listen.get(Playback.self),"repeat submitted an unintended skip");
+            note("download-keeps-paused-stream-and-wins-on-repeat");
+        }finally{
+            ui(()->{put("repeat","0");if(Playback.self!=null)Playback.self.pause();});
+            if(saved!=null)ui(()->Transfers.erase(song,Net.uid()));
+        }
+        await("cleanup-repeated-download",()->!Offline.saved(song));
+    }
+    private void liveSave()throws Exception{
+        expect(Fixtures.user.equals(Net.uid())&&
+            (app.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_TEST_ONLY)!=0,"fixture required");
+        await("live-save-idle",()->!Transfers.loading&&Transfers.self==null&&Transfers.left()==0&&Transfers.errors()==0);
+        java.lang.reflect.Field front=Playback.class.getDeclaredField("front"),data=StreamCache.class.getDeclaredField("data");
+        front.setAccessible(true);data.setAccessible(true);
+        String owner=Net.uid();
+        Track song=new Track(Long.toString(System.currentTimeMillis()),"Во время прослушивания","Тест","remote:","","",45000);
+        File saved=Transfers.file(song),part=new File(saved+".part"),meta=new File(saved+".meta");
+        File cached=StreamCache.file(song,"lossless");
+        expect(!saved.exists()&&!part.exists()&&!meta.exists()&&!cached.exists(),"live-save requires a fresh track");
+        Fixtures.LiveSave live=new Fixtures.LiveSave(song.id);
+        Fixtures.liveSave=live;
+        int queries=callsTo("/get-file-info");
+        try{
+            ui(()->{
+                Fixtures.network=PrefetchNetwork.WIFI;
+                put("quality","lossless");put("musicCache","0");put("saveLikes","0");put("saveCopies","0");
+                put("private","1");put("preload","0");put("autonext","0");put("repeat","0");put("shuffle","0");
+                Core.select(Collections.singletonList(song),0,false);
+            });
+            AtomicReference<Deck> active=new AtomicReference<>();
+            await("live-save-stream-playing",()->{
+                Deck d=deck(front);
+                if(current()!=song||d==null||d.track!=song||Playback.waiting()||!Playback.playing()||Playback.elapsed()<350)return false;
+                expect(d.media.isPlaying()&&"stream".equals(d.medium)&&d.url.equals(live.url)&&d.label.startsWith("FLAC")
+                    &&d.cache!=null&&!d.cache.persistent()&&!d.cache.usingDownload()&&d.knownDuration>44000,
+                    "expected an uncached FLAC stream");
+                active.set(d);return true;
+            });
+            Deck original=active.get();
+            android.media.MediaPlayer player=original.media;
+            StreamCache stream=original.cache;
+            RangeFile ranges=(RangeFile)data.get(stream);
+            int flow=original.flow,revision=original.seekRevision,opens=live.opens.get(),reads=live.reads.get();
+            expect(stream.flow==flow&&opens>0&&reads>0&&callsTo("/get-file-info")==queries+1,"stream fixture unused");
+            live.stream=stream;
+            ui(()->Transfers.enqueue(Collections.singletonList(song),"lossless"));
+            await("live-save-transfer-complete",()->{
+                expect(Transfers.errors()==0&&deck(front)==original,"save failed or restarted playback");
+                return !Transfers.pending(song)&&Offline.saved(song);
+            });
+            expect(stream.usingDownload()&&saved.length()==stream.getSize()&&!part.exists()&&!meta.exists()&&!cached.exists()
+                &&live.opens.get()>opens&&live.reads.get()>reads&&callsTo("/get-file-info")==queries+2,
+                "transfer did not hand the complete file to the active stream");
+            int opened=live.opens.get(),read=live.reads.get(),target=original.knownDuration-7000;
+            long before;
+            synchronized(ranges){before=ranges.savedBytes();}
+            ui(()->{
+                expect(deck(front)==original&&original.media==player&&player.isPlaying()&&original.seekRevision==revision
+                    &&original.cache==stream&&stream.flow==flow&&stream.usingDownload(),"changed decoder during download");
+                Playback.seek(target);
+            });
+            await("live-save-playing-near-end",()->{
+                expect(current()==song&&deck(front)==original&&original.media==player&&original.cache==stream
+                    &&original.flow==flow&&stream.flow==flow&&stream.usingDownload(),"seek reopened the stream");
+                return original.seekRevision>revision&&!Playback.waiting()&&Playback.playing()&&player.isPlaying()
+                    &&Playback.elapsed()>=target+500;
+            });
+            long after;
+            synchronized(ranges){after=ranges.savedBytes();}
+            // Some platform extractors can buffer the complete small QA asset.
+            // Independently verify that the same source now reads from the file.
+            byte[] last=new byte[1];
+            try(RandomAccessFile file=new RandomAccessFile(saved,"r")){
+                file.seek(file.length()-1);
+                expect(stream.readAt(file.length()-1,last,0,1)==1&&last[0]==file.readByte(),"saved byte mismatch");
+            }
+            synchronized(ranges){expect(ranges.savedBytes()>after,"source did not read the pinned file");}
+            expect(live.late.get()==0&&live.opens.get()==opened&&live.reads.get()==read&&callsTo("/get-file-info")==queries+2,
+                "HTTP activity after handoff");
+            note("live-save-flow="+flow+" file-bytes="+saved.length()+" seek-read-bytes="+(after-before)+" http-after=0");
+        }finally{
+            Fixtures.liveSave=null;
+            ui(()->{
+                if(Playback.self!=null&&current()==song){Playback.self.pause();Playback.self.drop();}
+                if(!Transfers.remove(song,false)&&!Transfers.remove(song,true))Transfers.discard(song);
+                Transfers.erase(song,owner);
+                put("musicCache","1");
+            });
+            await("live-save-cleanup",()->!Transfers.pending(song)&&!Offline.saved(song)&&!saved.exists()&&!part.exists()&&!meta.exists());
+            expect(!cached.exists()&&DownloadStore.label(owner,song.id).isEmpty(),"leftover live-save file or label");
+        }
+    }
     private void fileHandoff()throws Exception{
         expect(Fixtures.user.equals(Net.uid())&&
             (app.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_TEST_ONLY)!=0,"fixture required");
@@ -2742,9 +3157,10 @@ public final class Smoke extends Instrumentation {
         ui(()->{
             put("preload","0");put("autonext","0");put("repeat","0");put("speed","100");
             put("quality","lossless");put("shuffle","0");put("fade","0");put("offline","0");
-            put("wifi","0");put("saveLikes","0");put("saveCopies","0");put("musicCache","0");
+            put("wifi","0");put("saveLikes","0");put("saveCopies","0");put("musicCache","0");put("private","0");
             Fixtures.network=2;
         });
+        repeatSaved(++seed,front);
         for(String phase:new String[]{"headers","open"}){
             Track song=new Track(String.valueOf(++seed),"Тест","Сеть","remote:","","",45000);
             boolean pause="open".equals(phase);
@@ -3539,6 +3955,7 @@ public final class Smoke extends Instrumentation {
         if(Transfers.self!=null)Transfers.self.finish("");
         main.stopService(new Intent(main,Playback.class));
         queue.clear();history.clear();library.clear();likes.clear();index=-1;
+        UserLibrary.favorites().edit().remove("likedOrder").remove(LargePreferences.OWNER).remove("likes").commit();
         prefs.edit().remove("uid").remove("login").remove("access").remove("refreshToken").remove("session").remove("wave")
             .remove("family").remove("lessAi").remove("origin").remove("index").remove("elapsed").remove("musicCache").remove("offline").remove("likedOrder").remove("tabs").commit();
     }
@@ -4250,16 +4667,18 @@ public final class Smoke extends Instrumentation {
         note("cancelled-both-providers-without-waiting-for-timeout");
     }
     private boolean slowDocuments;
-    private boolean fileHandoff,likesReturn,waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, hardware, uiAudit;
+    private boolean liveSaveCheck,fileHandoff,likesReturn,waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, screenOffPlayer, hardware, uiAudit;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         String mode=b==null?"smoke":b.getString("mode","smoke");
         runId=b==null?"":b.getString("runId","");
         notificationCheck="cold-service".equals(mode);
+        upgradeCheck="upgrade-check".equals(mode);waveTiles="wave-tiles".equals(mode);preferencesIo="prefs-io".equals(mode);preferenceBinding="settings-rebind".equals(mode);playerBinding="player-rebind".equals(mode);
         largeSearch="search-big".equals(mode);
         measure="performance".equals(mode);preloadWave="wave-preload".equals(mode);
         longWave=preloadWave||"wave-perf".equals(mode);
         likesReturn="likes-return".equals(mode);
+        liveSaveCheck="live-save".equals(mode);
         fileHandoff="file-handoff".equals(mode);
         motionCheck="motion".equals(mode);transportCheck=fileHandoff||"transport".equals(mode);
         waveControls="wave-controls".equals(mode);
@@ -4269,7 +4688,7 @@ public final class Smoke extends Instrumentation {
         removeCheck="remove-downloads".equals(mode);
         smartCheck="smart-preload".equals(mode);
         slowDocuments="cancel-io".equals(mode);
-        screenOffCheck="screen-off".equals(mode);hardware="hardware".equals(mode);uiAudit="ui-cost".equals(mode);
+        screenOffPlayer="screen-off-player".equals(mode);screenOffCheck=screenOffPlayer||"screen-off".equals(mode);hardware="hardware".equals(mode);uiAudit="ui-cost".equals(mode);
         panels="panels".equals(mode);visual="visual".equals(mode);iconCheck="icons".equals(mode);
         logs="logs".equals(mode);
         betaHistory="beta-history".equals(mode);
@@ -4284,7 +4703,7 @@ public final class Smoke extends Instrumentation {
         parity=releaseArt||controlsArt||"parity".equals(mode)||matrixWidth!=0;focus="focus".equals(mode);deviceCheck="device".equals(mode);
         libraryCheck="library".equals(mode);
         newsCheck="news".equals(mode);catalogCheck="catalog".equals(mode);actionCheck="actions".equals(mode);
-        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=likesReturn||waveControls||pulseCheck||removeCheck||smartCheck||largeSearch||uiAudit||hardware||screenOffCheck||transportCheck||motionCheck||longWave||measure||uiCheck||waveCheck||actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
+        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=liveSaveCheck||upgradeCheck||waveTiles||preferencesIo||preferenceBinding||playerBinding||likesReturn||waveControls||pulseCheck||removeCheck||smartCheck||largeSearch||uiAudit||hardware||screenOffCheck||transportCheck||motionCheck||longWave||measure||uiCheck||waveCheck||actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
         start();
     }
     @Override public void onStart(){
@@ -4300,6 +4719,7 @@ public final class Smoke extends Instrumentation {
             long launchStart=SystemClock.elapsedRealtime();
             main=(Main)startActivitySync(launch);note("start");
             await("library-ready",()->Startup.ready&&main.active);
+            if(upgradeCheck){verifyUpgrade();note("PASS");success=true;return;}
             if(longWave)note("startActivitySync_ms="+(SystemClock.elapsedRealtime()-launchStart));
             ui(()->{
                 if(main.checkSelfPermission("android.permission.INTERNET")!=0&&Fixtures.user.equals(Net.uid()))cleanFixture();

@@ -64,6 +64,7 @@ public final class Main extends Activity {
     RsReleases releases;
     RsEntity entityHero;
     RsPreferences prefPanel;
+    RsPreferences.Categories idleCategories;
     RsUpdateHero alpha;
     WaveSurface waveSurface;
     boolean active,scrubbing,installerPermissionReturned;
@@ -104,9 +105,12 @@ public final class Main extends Activity {
 
             }
             if(Playback.playing()&&!scrubbing){
-                boolean wave=strip!=null&&waveSurface!=null&&waveSurface.drivesProgress();
+                // Both the home wave and animated mini-player draw from
+                // a local clock. A screen-wide rail does not need a media
+                // service call each time the playhead advances one pixel.
+                boolean animated=strip!=null&&strip.interpolates();
                 int delay=ProgressClock.sampleAfter(pos,len,rate,strip==null?0:strip.getWidth(),
-                    seek!=null,wave,on("eco")||!hasWindowFocus());
+                    seek!=null,animated,on("eco")||!hasWindowFocus());
                 h.postDelayed(this,delay);
             }
         }
@@ -205,6 +209,7 @@ public final class Main extends Activity {
         if(isDestroyed()||isFinishing())return;
         if(initialPlayer&&current()!=null)page="player";
         initialPlayer=false;
+        Playback.syncSleepTimer();
         active=true;
         Offline.foreground();
         Updates.host=new java.lang.ref.WeakReference<>(this);
@@ -212,11 +217,13 @@ public final class Main extends Activity {
         if(canResumeInPlace()){
             screenTiming.screen(root,Journal.now(),false);
             refresh(UI_TRANSPORT);
+            if("player".equals(page)&&deck!=null){deck.resumeArtwork();details.resume();}
             if("home".equals(page)){
                 news.entered();
                 warmIfNeeded();
             }
         }else draw();
+        if(sleep!=null)sleep.resume();
         if(lyricsPanel!=null)lyricsPanel.positionChanged();
         words.resume();
         if(signalPanel!=null)signalPanel.refresh();
@@ -238,6 +245,8 @@ public final class Main extends Activity {
                 ||layoutHeight!=viewport(true)||scrubbing||deferredLayout||shownTrack!=current()
                 ||shownLineup!=lineupRevision||!shownError.equals(Playback.error))return false;
         switch(page){
+            case "player":return shownPlay==playRevision&&shownTrack!=null&&shownError.isEmpty()
+                    &&lyricsPanel==null&&signalPanel==null&&deck!=null&&deck.canResume()&&details.canResume();
             case "home":return wheel.carousel!=null&&shownTrack!=null&&homeStarted&&Playback.self!=null;
             case "appearance":case "profile":case "navigation":case "about":case "profileLinks":
             case "tastePrefs":case "filePrefs":return true;
@@ -246,7 +255,7 @@ public final class Main extends Activity {
     }
     @Override public void onTrimMemory(int level){
         super.onTrimMemory(level);Journal.resources("memory_trim",level);
-        if(level>=TRIM_MEMORY_RUNNING_LOW){transitions.releaseUnderlay();idleMini=null;navigation.trim();browse.pages.trim();trimLayouts();ReleaseImages.trim();PulseChrome.trim();}
+        if(level>=TRIM_MEMORY_RUNNING_LOW){transitions.releaseUnderlay();idleMini=null;idleCategories=null;navigation.trim();browse.pages.trim();trimLayouts();trimListData();ReleaseImages.trim();PulseChrome.trim();}
         if(!active&&level>=TRIM_MEMORY_UI_HIDDEN)searchPanel.clearLocal();
         if(level>=TRIM_MEMORY_RUNNING_LOW)
             Artwork.trim(level>=TRIM_MEMORY_BACKGROUND||level==TRIM_MEMORY_RUNNING_CRITICAL);
@@ -260,11 +269,26 @@ public final class Main extends Activity {
     Runnable refreshSignal;
     private int signalRevision;
     protected void onDestroy(){words.destroy();details.destroy();browse.invalidate();searchPanel.stop();rsSaved.cancel();if(options!=null)options.dismiss();if(signalPanel!=null)signalPanel.dialog.dismiss();if(mix!=null)mix.dialog.dismiss();if(sleep!=null)sleep.dialog.dismiss();lyricRequest++;closeLyricsRequest();news.destroy();localMusic.destroy();if(signIn!=null)signIn.detach(this);if(lyricsPanel!=null)lyricsPanel.dismiss();h.removeCallbacksAndMessages(null);super.onDestroy();}
-    protected void onPause(){screenTiming.stop();if(fan!=null)fan.dismiss(false);browse.pages.hide();if(capsule!=null)capsule.dismiss(false);connection.stop();news.cancelDelay();words.stop();transitions.stop();artworkGesture=null;capturedPull=false;root.setTranslationY(0);Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
+    protected void onPause(){screenTiming.stop();if(sleep!=null)sleep.pause();if(fan!=null)fan.dismiss(false);browse.pages.hide();if(capsule!=null)capsule.dismiss(false);connection.stop();news.cancelDelay();words.stop();transitions.stop();artworkGesture=null;capturedPull=false;root.setTranslationY(0);Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
     CoverView accountPhoto;
+    // Menus and album download actions read the current queue on tap.
+    // Only these pages include live counters, status or queue actions.
+    static boolean showsTransfers(String page){
+        switch(page){
+            case "profile":case "settings":case "filePrefs":case "transfers":case "likes":return true;
+            default:return false;
+        }
+    }
     private void refresh(int changes){
         if(!active)return;
+        if((changes&(UI_TRANSPORT|UI_FULL))!=0){
+            if(deck!=null)deck.syncTimer();
+            if(prefPanel!=null)prefPanel.syncTimer();
+            if(sleep!=null)sleep.dismissIfExpired();
+        }
         boolean rebuild=(changes&UI_FULL)!=0;
+        if(!rebuild&&(changes&UI_TRANSFERS)!=0&&showsTransfers(page))
+            rebuild=prefPanel==null||!prefPanel.syncTransfers();
         if(!rebuild&&(changes&UI_SIZES)!=0&&(page.equals("storage")||page.equals("opt")||on("offline")))
             rebuild=prefPanel==null||!prefPanel.refreshSizes();
         if((changes&UI_LIKES_SYNC)!=0&&page.equals("likes")&&visible.isEmpty())rebuild=true;
@@ -286,10 +310,10 @@ public final class Main extends Activity {
             Artwork.avatar(accountPhoto,get("profileIcon"));
         if(!rebuild&&(changes&UI_TRANSPORT)==0)return;
         Track latest=current();
-        boolean historyChanged=historyRevision!=shownHistory;
+        boolean historyChanged=historyRevision!=shownHistory,playerRebound=false;
         // A metadata-only extension of this wave changes the system queue,
         // never the song, origin, title, carousel or current cover.
-        if("home".equals(page)&&shownTrack==latest&&shownPlay==playRevision)shownLineup=lineupRevision;
+        if(("home".equals(page)||"player".equals(page))&&shownTrack==latest&&shownPlay==playRevision)shownLineup=lineupRevision;
         boolean selection=shownTrack!=latest||shownLineup!=lineupRevision||!shownError.equals(Playback.error);
         rebuild|=historyChanged&&("recent".equals(page)||"collection".equals(page)||"search".equals(page));
         if("home".equals(page)&&latest!=null&&!homeStarted&&Playback.self!=null)rebuild=true;
@@ -300,6 +324,22 @@ public final class Main extends Activity {
             if(home.changeTrack(latest)){
                 shownTrack=latest;shownLineup=lineupRevision;
                 signalRevision=Playback.signalRevision;
+                selection=false;
+            }
+            changingSong=false;
+        }
+        // A queue step leaves the source, layout and controls in place.
+        // Rebind just the song. A new play context, configuration change,
+        // interrupted gesture or error still gets the full screen policy.
+        if(!rebuild&&selection&&"player".equals(page)&&deck!=null&&shownTrack!=null&&latest!=null&&
+                shownTrack!=latest&&shownPlay==playRevision&&shownError.isEmpty()&&Playback.error.isEmpty()&&
+                renderedAccount==Net.epoch&&renderedRevision==layoutRevision&&layoutWidth==viewport(false)&&
+                layoutHeight==viewport(true)&&artworkGesture==null&&!capturedPull&&lyricsPanel==null&&fan==null){
+            changingSong=!shownTrack.id.equals(latest.id);
+            if(deck.changeTrack(latest)){
+                shownTrack=latest;shownLineup=lineupRevision;
+                for(CurrentHeart heart:currentHearts)heart.sync();
+                playerRebound=true;
                 selection=false;
             }
             changingSong=false;
@@ -321,7 +361,7 @@ public final class Main extends Activity {
         }
         if(rebuild||selection){changed();return;}
         shownHistory=historyRevision;
-        if(signalRevision!=Playback.signalRevision){
+        if(playerRebound||signalRevision!=Playback.signalRevision){
             signalRevision=Playback.signalRevision;
             if(refreshSignal!=null)refreshSignal.run();
             if(capsule!=null)capsule.refresh();
@@ -332,6 +372,7 @@ public final class Main extends Activity {
         if(page.equals("likes"))rsLibrary.playback();
         if(rsSaved.enabled())rsSaved.playback();
         if(waveSurface!=null)waveSurface.transport();
+        if("profile".equals(page))ProfileBanner.transport(this);
         if(wheel.carousel!=null)wheel.carousel.playback();
         if(entityHero!=null)entityHero.refresh();
         for(RsRowLead row:attachedRows)row.transport();
@@ -562,9 +603,8 @@ public final class Main extends Activity {
                     "qualityLabel",qualityLabel(),"saveLabel",call("saveLabel","quality",get("downloadQuality")),
                     "left",Transfers.left(),"errors",Transfers.errors(),"total",Transfers.total());
             case "soundPrefs":
-                long timer=Playback.sleepAt-SystemClock.elapsedRealtime();
                 return call("ui","page",page,"qualityLabel",qualityLabel(),"equalizer",get("equalizer"),"preset",ToneControls.label(),
-                    "fadeOn",number("fade",0)>0?1:0,"timerLabel",Playback.sleepEnd?"До конца трека":timer<=0?"Выключен":((timer+59999)/60000)+" мин");
+                    "fadeOn",number("fade",0)>0?1:0,"timerLabel",RsPreferences.timerText());
             case "equalizer":
                 return call("ui","page",page,"width",contentWidth(),"eqArea",Math.max(1,layoutHeight-56-pageInset()),
                     "equalizer",get("equalizer"),"preset",ToneControls.label());
@@ -815,7 +855,7 @@ public final class Main extends Activity {
     LoginPanel signIn;
     Lyrics lyricsPanel;
     String heading="Подборка";
-    final ArrayList<Track> matches=new ArrayList<>();
+    final ListRows.Matches matches=new ListRows.Matches();
     final SearchPanel searchPanel=new SearchPanel(this);
     final Runnable searchRequest=()->searchPanel.request(0);
     interface Work<T>{T run()throws Exception;}
@@ -1020,22 +1060,42 @@ public final class Main extends Activity {
                 .thenComparing(t->t.title,String.CASE_INSENSITIVE_ORDER).thenComparing(t->t.id));
         }
     }
+    private ListRows.Likes likedOrder;
+    private int listOwner=-1;
+    void trimListData(){
+        likedOrder=null;searchPanel.trimPages();browse.trimOrder();
+    }
     void filter(){
+        if(listOwner!=Net.epoch){trimListData();listOwner=Net.epoch;}
+        if(!"browse".equals(page)||!"playlists".equals(browse.section))browse.trimOrder();
+        boolean ordered=sortable(),device=rsSaved.enabled();
+        int sort=ordered?number("sort."+listKey(),0):0;
+        String[] q=ordered&&!device?Track.terms(listFilter()):null;
+        boolean reuse=page.equals("likes")&&!likesOffline()&&likes.size()>=LibrarySearch.ASYNC_AT
+                &&likes.size()<=ListRows.Likes.LIMIT;
+        if(reuse&&likedOrder!=null&&likedOrder.current(library.revision(),sort,likes)){
+            totalMinutes=likedOrder.restore(visible,q);
+            return;
+        }
+        if(page.equals("likes"))likedOrder=null;
         loadVisible();totalMinutes=0;
-        if(!sortable()&&!page.equals("queue"))return;
-        if(sortable()){
-            boolean device=rsSaved.enabled();
-            Offline.Totals totals=device?Offline.deviceRows(visible):null;
-            int sort=number("sort."+listKey(),0);
-            if(device&&rsSaved.prepare(totals,sort))return;
-            sortRows(visible,sort,device);
-            if(device)rsSaved.snapshot(visible);
-            String[] q=Track.terms(listFilter());
-            if(q==null)visible.clear();
-            else if(q.length!=0)visible.removeIf(t->!t.matches(q));
+        if(!ordered&&!page.equals("queue"))return;
+        if(device){
+            // Device totals and the editable filter require the full snapshot.
+            if(rsSaved.prepare(Offline.deviceRows(visible),sort))return;
+            sortRows(visible,sort,true);
+            rsSaved.snapshot(visible);
+            ListRows.filter(visible,Track.terms(listFilter()));
+        }else if(ordered){
+            // Filtering commutes with stable sorting and reversal. Only sort
+            // the surviving rows when a query narrows a large catalogue.
+            ListRows.filter(visible,q);
+            sortRows(visible,sort,false);
         }
         for(Track t:visible)totalMinutes+=Math.max(0,t.ms);
         totalMinutes/=60000;
+        if(reuse&&q!=null&&q.length==0)
+            likedOrder=new ListRows.Likes(library.revision(),sort,likes,visible,totalMinutes);
     }
     boolean likePreview(){return page.equals("collection")&&Net.signed()&&!on("offline");}
     void loadVisible(){
@@ -1073,23 +1133,25 @@ public final class Main extends Activity {
         List<Track> src=mode.equals("queue")?queue:mode.equals("remote")?results:library;
         boolean search=mode.equals("search");
         Set<String> seen=search?new HashSet<>():null;
+        Set<String> remote=Collections.emptySet();
         boolean filtered=search&&q.length>0&&library.size()>=LibrarySearch.ASYNC_AT;
         if(search){
             if(filtered)src=searchPanel.local(q);
             else searchPanel.clearLocal();
-            if(!offline)for(Track t:matches)if(seen.add(t.id))visible.add(t);
+            if(!offline)remote=searchPanel.publishPages(visible);
             // Recent radio items can be searched without reindexing / rewriting
             // the entire media library at the beginning of each song.
             for(Track t:history){
-                if(t.matches(q)&&(!offline||Offline.playable(t))&&seen.add(t.id))visible.add(t);
+                if(t.matches(q)&&(!offline||Offline.playable(t))&&!remote.contains(t.id)&&seen.add(t.id))visible.add(t);
             }
         }
+        boolean documents=mode.equals("documents"),saved=mode.equals("offline");
+        boolean checkPlayable=offline&&!documents&&!saved&&!mode.equals("queue");
         for(Track t:src){
-            if(mode.equals("documents")&&!t.local())continue;
-            if(mode.equals("offline")&&!t.local()&&!Offline.saved(t))continue;
-            if(search&&(!filtered&&!t.matches(q)||!seen.add(t.id)))continue;
-            if(mode.equals("recent")&&visible.size()>=(page.equals("collection")?3:4))break;
-            if(offline&&!Offline.playable(t)&&!mode.equals("queue"))continue;
+            if(documents&&!t.local())continue;
+            if(saved&&!t.local()&&!Offline.saved(t))continue;
+            if(search&&(!filtered&&!t.matches(q)||remote.contains(t.id)||!seen.add(t.id)))continue;
+            if(checkPlayable&&!Offline.playable(t))continue;
             visible.add(t);
         }
     }
@@ -1204,8 +1266,10 @@ public final class Main extends Activity {
         body=col();scroll.addView(body,new ScrollView.LayoutParams(F,W));
         dock=add(chrome,col(),F,W);
         if(page.equals("player")&&!Playback.error.isEmpty())note(Playback.error);
-        for(String line:ask("ui","").split("\n")){
-            if(!line.isEmpty())render(line.split("\t",-1));
+        String plan=ask("ui","");
+        if(idleCategories!=null&&!idleCategories.inStack(this))idleCategories=null;
+        if(prefPanel==null||!prefPanel.index(plan)){
+            for(String line:plan.split("\n"))if(!line.isEmpty())render(line.split("\t",-1));
         }
         if(likesHero)header.setPadding(dp(4),inset,dp(4),0);
         if(profileHero&&inset>0)ProfileBanner.protectStatusBar(this,stack,inset);
@@ -1450,8 +1514,10 @@ public final class Main extends Activity {
     String[] listAction(){
         String[] source=NowPlaying.origin();Track t=current();
         boolean filtered=!listFilter().isEmpty(),here=false;
-        if(t!=null&&!filtered)for(Track row:visible){
-            if(t.id.equals(row.id)){here=true;break;}
+        if(t!=null&&!filtered){
+            // Only a complete unfiltered list is equivalent to the ID set.
+            if(page.equals("likes")&&visible.size()==likes.size())here=likes.contains(t.id);
+            else for(Track row:visible)if(t.id.equals(row.id)){here=true;break;}
         }
         return call("listControl","page",page,"playing",Playback.playing()?1:0,
             "filtered",filtered?1:0,"containsCurrent",here?1:0,"origin",source[0],"originId",source[1],

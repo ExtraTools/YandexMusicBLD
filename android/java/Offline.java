@@ -43,7 +43,7 @@ final class Offline {
                 if(end<=0)continue;
                 String id=permanent?TrackKey.completed(name):name.substring(0,end);
                 long bytes=f.length();
-                if(!Store.trackKey(id)||bytes<=0||!permanent&&!CacheFiles.fresh(f,now))continue;
+                if(!Store.trackKey(id)||bytes<=0||!permanent&&!CacheFiles.fresh(f,now,bytes))continue;
                 if(permanent)put(id,bytes);
                 else{cached.add(id);formats.add(name);stream+=bytes;}
             }

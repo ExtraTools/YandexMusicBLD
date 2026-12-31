@@ -5,6 +5,7 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
+import java.util.regex.*;
 import javax.net.ssl.HttpsURLConnection;
 import static app.local.yandexmusicbld.Core.*;
 
@@ -14,11 +15,17 @@ final class StreamCache extends MediaDataSource {
     volatile int flow;
     // The extractor serializes reads in RangeFile. Collect counters where
     // bytes actually arrive, not on memory hits or spectrum reads.
+    private final StreamCoverage coverage=new StreamCoverage();
+    private long leadBytes;
+    private volatile boolean started;
+    void markStarted(){started=true;}
     private volatile long wireBytes,readMs,slowestRead,slowestOpen;
     private volatile int requests=1,slowReads;
     private final long connected=Journal.now();
     private final AtomicBoolean closed=new AtomicBoolean();
     private final String label,key;
+    private final String trackId,quality,resource,validator,finalResource;
+    private volatile boolean changedResource;
     private static final AtomicInteger nextKey=new AtomicInteger();
     private static volatile int epoch,cleared;
     private static final ConcurrentMap<File,Integer> writing=new ConcurrentHashMap<>();
@@ -26,23 +33,49 @@ final class StreamCache extends MediaDataSource {
     private final String user;
     private final File location;
     boolean persistent(){return location!=null;}
+    boolean published(){return data.published();}
+    boolean usingDownload(){return data.usingDownload();}
+    // Equal validators are meaningful only on the same resource. Reject
+    // different signed URLs, variants, accounts and weak/missing validators.
+    // Both URLs already belong to this session. Nothing is logged or saved.
+    boolean useDownload(String owner,Track t,String q,Net.Stream src,DownloadFile.Receipt receipt,File file){
+        if(closed.get()||!user.equals(owner)||!user.equals(Net.uid())||!trackId.equals(t.id)
+                ||!quality.equals(q)||!resource.equals(src.url)||!label.equals(src.label)
+                ||receipt==null||!receipt.matches(validator,finalResource))return false;
+        MediaRequest previous;
+        HttpsURLConnection body;
+        synchronized(this){
+            if(changedResource||closed.get()||!data.useDownload(file))return false;
+            previous=rangeRequest;
+            rangeRequest=new MediaRequest();
+            body=receiving.getAndSet(null);
+        }
+        // Stop both a pending handshake and an open body. A later disk
+        // failure may still fall back to HTTP through the fresh request.
+        previous.cancel();
+        MediaRequest.disconnect(body);
+        return true;
+    }
 
     static File folder(String user){return new File(app.getCacheDir(),"stream-"+user);}
     static File folder(){return folder(Net.uid());}
     static long limit(){return Math.max(0,number("audioMB",256))*1000000L;}
+    private static final String[] QUALITIES={"lossless","high","normal","low"};
     private static String key(Track t,String quality){
         if(!Store.trackKey(t.id))throw new IllegalArgumentException();
-        String q=quality.matches("lossless|high|normal|low")?quality:"normal";
-        return t.id+"-"+q;
+        for(String q:QUALITIES)if(q.equals(quality))return t.id+"-"+q;
+        return t.id+"-normal";
     }
     static File file(Track t,String quality){return new File(folder(),key(t,quality)+".audio");}
     static File find(Track t){
         if(!Net.signed()||t.local()||!on("musicCache")||cleared!=epoch)return null;
-        File preferred=file(t,get("quality"));
+        File dir=folder();
+        File preferred=new File(dir,key(t,get("quality"))+".audio");
         long now=System.currentTimeMillis();
         if(CacheFiles.fresh(preferred,now))return preferred;
-        if(on("offline"))for(String q:new String[]{"lossless","high","normal","low"}){
-            File other=file(t,q);if(CacheFiles.fresh(other,now))return other;
+        if(on("offline"))for(String q:QUALITIES){
+            File other=new File(dir,t.id+"-"+q+".audio");
+            if(!other.equals(preferred)&&CacheFiles.fresh(other,now))return other;
         }
         return null;
     }
@@ -54,7 +87,7 @@ final class StreamCache extends MediaDataSource {
     static void clearUser(String user){
         if(user.equals(Net.uid()))clear(null,user);
     }
-    private static void clear(File existing,String user){
+    private static synchronized void clear(File existing,String user){
         int generation=++epoch;
         cleanup.execute(()->{
             try{
@@ -68,9 +101,15 @@ final class StreamCache extends MediaDataSource {
             }finally{cleared=generation;Offline.streamChanged();}
         });
     }
-    static void trim(){
+    static void trim(){trimAsync(false);}
+    static void trimDuringScan(){trimAsync(true);}
+    private static void trimAsync(boolean scanning){
         String user=Net.uid();
-        cleanup.execute(()->{if(user.equals(Net.uid())){trim(folder(user),limit());Offline.streamChanged();}});
+        cleanup.execute(()->{
+            if(!user.equals(Net.uid()))return;
+            boolean changed=trim(folder(user),limit());
+            if(changed||!scanning)Offline.streamChanged();
+        });
     }
     static void forget(File file){
         File dir=file.getParentFile();if(dir==null||!dir.getName().startsWith("stream-"))return;
@@ -78,31 +117,63 @@ final class StreamCache extends MediaDataSource {
         String name=file.getName().replace(".audio","");
         prefs.edit().remove("cached."+id+"."+name).apply();
     }
-    static void trim(File dir,long maximum){
-        CacheFiles.streams(dir,maximum,System.currentTimeMillis(),name->forget(new File(dir,name)));
+    static boolean trim(File dir,long maximum){
+        return CacheFiles.streams(dir,maximum,System.currentTimeMillis(),name->forget(new File(dir,name)));
     }
 
-    private static long total(HttpsURLConnection c)throws IOException{
-        if(c.getResponseCode()==200)return c.getContentLengthLong();
+    private static final Pattern RANGE=Pattern.compile("bytes ([0-9]+)-([0-9]+)/([0-9]+)");
+    static final class InvalidRange extends IOException {
+        InvalidRange(String message){super(message);}
+    }
+    private static final class Slice {
+        final long total,bytes;
+        Slice(long total,long bytes){this.total=total;this.bytes=bytes;}
+    }
+    private static Slice slice(HttpsURLConnection c,long at)throws IOException{
+        if(c.getResponseCode()!=206)return null;
         String range=c.getHeaderField("Content-Range");
-        if(range==null||!range.matches("bytes [0-9]+-[0-9]+/[0-9]+"))throw new IOException();
-        try{return Long.parseLong(range.substring(range.indexOf('/')+1));}
-        catch(NumberFormatException e){throw new IOException(e);}
+        Matcher match=RANGE.matcher(range==null?"":range);
+        if(!match.matches())throw new InvalidRange("invalid range");
+        try{
+            long first=Long.parseLong(match.group(1)),last=Long.parseLong(match.group(2));
+            long total=Long.parseLong(match.group(3));
+            long bytes=c.getContentLengthLong();
+            if(first!=at||last<first||last>=total||bytes>=0&&bytes!=last-first+1)
+                throw new InvalidRange("inconsistent range");
+            return new Slice(total,last-first+1);
+        }catch(NumberFormatException e){throw new InvalidRange("invalid range length");}
     }
     private void release(HttpsURLConnection c){
         if(receiving.compareAndSet(c,null))MediaRequest.release(c);
     }
-    private InputStream input(HttpsURLConnection c,long at,long len,String etag)throws IOException{
+    private InputStream input(HttpsURLConnection c,long at,long len,String etag,Slice initial)throws IOException{
         try{
-            String range=c.getHeaderField("Content-Range");
-            if(c.getResponseCode()!=206||range==null||!range.startsWith("bytes "+at+"-")||total(c)!=len)throw new IOException("wrong range");
-            if(etag!=null&&!etag.equals(c.getHeaderField("ETag")))throw new IOException("changed source");
+            // The first response was already checked by connect(). Every
+            // resumed body must describe the same resource and exact offset.
+            Slice response=initial!=null?initial:slice(c,at);
+            if(initial==null){
+                if(response==null||response.total!=len)throw new InvalidRange("wrong range");
+                // A CDN can redirect a later range somewhere else. This can
+                // still play, but a live switch no longer has one resource.
+                if(!finalResource.equals(c.getURL().toExternalForm()))synchronized(this){
+                    changedResource=true;
+                    if(data.usingDownload())throw new InterruptedIOException();
+                }
+                if(etag!=null&&!etag.equals(c.getHeaderField("ETag")))throw new InvalidRange("changed source");
+            }
             return new FilterInputStream(c.getInputStream()){
+                // Content-Length is optional. Never use trailing bytes beyond
+                // the declared range, even from a chunked response.
+                private long remaining=response.bytes;
                 @Override public int read(byte[] b,int off,int len)throws IOException{
+                    if(remaining==0)return len==0?0:-1;
                     long start=Journal.now();
-                    int got=super.read(b,off,len);
+                    int got=super.read(b,off,(int)Math.min(len,remaining));
                     long duration=Journal.elapsed(start);
                     if(got>0){
+                        coverage.read(at+response.bytes-remaining,got);
+                        if(prefixLimit>0)leadBytes+=got;
+                        remaining-=got;
                         boolean first=wireBytes==0;
                         wireBytes+=got;
                         readMs+=duration;slowestRead=Math.max(slowestRead,duration);
@@ -116,23 +187,30 @@ final class StreamCache extends MediaDataSource {
                 }
                 @Override public void close()throws IOException{try{super.close();}finally{release(c);}}
             };
-        }catch(IOException|RuntimeException e){release(c);throw e;}
+        }catch(IOException|RuntimeException e){
+            // Retrying a changed representation could mix two tracks on
+            // disk. Keep verified pages readable, but stop opening ranges.
+            if(e instanceof InvalidRange)rangeError=(InvalidRange)e;
+            release(c);throw e;
+        }
     }
     // RangeFile opens one response at a time. Keep that socket reachable
     // through getInputStream() and the body, even before the first byte
     // arrives. Disk maintenance must not delay a skip.
     private final AtomicReference<HttpsURLConnection> receiving=new AtomicReference<>();
-    private final MediaRequest rangeRequest=new MediaRequest();
-    private volatile Net.Status rangeError;
+    private volatile MediaRequest rangeRequest=new MediaRequest();
+    private volatile IOException rangeError;
     private volatile int prefixLimit;
     private static final class PrefixStopped extends InterruptedIOException {}
     Net.Status refusal(){
-        Net.Status error=rangeError;
-        return error!=null&&error.code!=416?error:null;
+        IOException error=rangeError;
+        return error instanceof Net.Status&&((Net.Status)error).code!=416?(Net.Status)error:null;
     }
-    private StreamCache(Track t,Net.Stream src,String q,HttpsURLConnection conn,long length,File dir,int epochSnapshot,String userId)throws IOException{
+    private StreamCache(Track t,Net.Stream src,String q,HttpsURLConnection conn,Slice first,File dir,int epochSnapshot,String userId)throws IOException{
         ticket=epochSnapshot;user=userId;location=dir;key=dir==null?"":key(t,q);label=src.label;
+        long length=first.total;
         String etag=conn.getHeaderField("ETag");
+        trackId=t.id;quality=q;resource=src.url;validator=etag;finalResource=conn.getURL().toExternalForm();
         receiving.set(conn);
         RangeFile.Source source=at->{
             if(closed.get()||!user.equals(Net.uid())||on("offline"))throw new InterruptedIOException();
@@ -141,6 +219,7 @@ final class StreamCache extends MediaDataSource {
             if(rangeError!=null)throw rangeError;
             HttpsURLConnection c=receiving.get();
             if(at!=0&&c!=null){release(c);c=null;}
+            Slice initial=c!=null?first:null;
             if(c==null){
                 if(prefixLimit>0){
                     int allowed=AudioLead.allowedBudget(prefixLimit);
@@ -150,21 +229,29 @@ final class StreamCache extends MediaDataSource {
                 try{
                     int limit=prefixLimit;
                     long begin=Journal.now();
-                    c=rangeRequest.open(()->limit>0?Net.prefix(src.url,at,limit):Net.range(src.url,at));
+                    MediaRequest request;
+                    synchronized(this){
+                        if(closed.get()||usingDownload())throw new InterruptedIOException();
+                        request=rangeRequest;
+                    }
+                    c=request.open(()->limit>0?Net.prefix(src.url,at,limit):Net.range(src.url,at));
                     receiving.set(c);
+                    if(request!=rangeRequest||closed.get()||usingDownload()){
+                        release(c);throw new InterruptedIOException();
+                    }
                     long cost=Journal.elapsed(begin);
                     slowestOpen=Math.max(slowestOpen,cost);
                     if(++requests<=8||cost>=500)Journal.event("stream_range_ms",cost,
                         new TraceLine().n("at",at).n("limit",limit).n("flow",flow));
                 }
-                catch(Net.Status e){rangeError=e;throw e;}
+                catch(Net.Status e){if(!usingDownload())rangeError=e;throw e;}
                 // Preserve timeouts opening a resumed range for the same
                 // prefix handoff as a timeout while reading the body.
                 catch(java.net.SocketTimeoutException e){throw e;}
                 catch(Exception e){throw new IOException(e);}
             }
             if(closed.get()){release(c);throw new InterruptedIOException();}
-            return input(c,at,length,etag);
+            return input(c,at,length,etag,initial);
         };
         if(dir==null){
             data=new RangeFile(length,source,t.ms);
@@ -184,9 +271,10 @@ final class StreamCache extends MediaDataSource {
     // delaying the extractor's last read. A stale deck never deletes
     // a file another decoder published under the same track key.
     private void commit(RangeFile file){
-        if(epoch!=ticket||!user.equals(Net.uid())||!on("musicCache"))return;
+        if(rangeError!=null||epoch!=ticket||!user.equals(Net.uid())||!on("musicCache"))return;
         try{
-            if(!file.publish())return;
+            // The user may lower the budget during playback.
+            if(file.length>limit()||!file.publish())return;
             put("cached."+user+"."+key,file.audio!=null?file.audio.describe(label):label);
             trim(location,limit());Offline.streamChanged();
         }catch(IOException failure){Journal.event("stream_cache_write_error",0);}
@@ -237,26 +325,17 @@ final class StreamCache extends MediaDataSource {
         long start=Journal.now();
         try{
             conn=prefix>0?Net.prefix(src.url,0,prefix):Net.range(src.url,0);
-            long length=total(conn);
-            if(length<1||length>1073741824L||conn.getResponseCode()!=206)return null;
+            Slice first=slice(conn,0);
+            if(first==null||first.total>1073741824L)return null;
+            long length=first.total;
             // Keep a valid response even when persistent storage is full or
             // this track is larger than the user's cache budget.
             if(dir!=null&&(length>max||dir.getUsableSpace()<length+64000000L))dir=null;
-            final File storage=dir;
-            // Eviction may have to sort hundreds of entries. Do it on the
-            // housekeeping worker while the decoder consumes its first block.
-            StreamCache source=new StreamCache(t,src,q,conn,length,storage,snapshot,uid);
+            // Trim once, when a completed file is committed. A single
+            // read or a skipped preview must not evict an entire track.
+            StreamCache source=new StreamCache(t,src,q,conn,first,dir,snapshot,uid);
             conn=null;
-            // A skipped suggestion must never evict a complete track to make
-            // room for an entire file that the listener may never request.
             source.prefixLimit=prefix;
-            if(storage==null||prefix>0)return source;
-            File reserved=source.data.complete;
-            cleanup.execute(()->{
-                if(snapshot==epoch&&uid.equals(Net.uid())&&CacheFiles.streams(storage,
-                        Math.max(0,limit()-length),System.currentTimeMillis(),name->forget(new File(storage,name)),reserved))
-                    Offline.streamChanged();
-            });
             return source;
         }catch(Net.Status s){
             if(s.code==416&&prefix==0)return null;
@@ -312,9 +391,16 @@ final class StreamCache extends MediaDataSource {
             data.cancel();
             try{data.close();}catch(IOException ignored){}
             finally{if(persistent())writing.remove(data.inProgress);}
-            Journal.event("stream_stats",wireBytes,Journal.span(connected).n("flow",flow).n("ranges",requests)
+            // The synchronized close has joined the last extractor read.
+            // These are response payloads, excluding headers, socket buffers
+            // and bytes read by the platform's direct playback fallback.
+            TraceLine stats=Journal.span(connected).n("flow",flow).n("ranges",requests)
                 .n("read_ms",readMs).n("max_read_ms",slowestRead).n("max_open_ms",slowestOpen)
-                .n("slow_reads",slowReads).n("disk",persistent()?1:0));
+                .n("slow_reads",slowReads).n("disk",persistent()?1:0)
+                .n("length",data.length).n("lead_b",leadBytes).n("saved_b",data.savedBytes()).n("started",started?1:0);
+            long repeated=coverage.repeats(wireBytes);
+            if(repeated>=0)stats.n("repeat_b",repeated);
+            Journal.event("stream_stats",wireBytes,stats);
         });
     }
 }

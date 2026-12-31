@@ -16,8 +16,22 @@ final class Artwork {
     private static final android.util.LruCache<String,Bitmap> images=new android.util.LruCache<String,Bitmap>(16*1024*1024){
         protected int sizeOf(String k,Bitmap b){return b.getAllocationByteCount();}
     };
+    // Two requested sizes can decode to exactly the same pixels. Keep one
+    // charged bitmap, with bounded string aliases that never pin evicted art.
+    private static final android.util.LruCache<String,String> aliases=new android.util.LruCache<>(512);
+    private static final android.util.LruCache<String,Track> cards=new android.util.LruCache<>(128);
+    private static Bitmap cached(String key){
+        Bitmap exact=images.get(key);
+        if(exact!=null)return exact;
+        String other=aliases.get(key);
+        return other==null?null:images.get(other);
+    }
     // Only the main looper reads the subscriptions. Workers receive one
     // concrete decode at a time, never an unbounded queue of old ListView rows.
+    private static final class Target extends java.lang.ref.WeakReference<ImageView> {
+        String id;
+        Target(ImageView view,String id){super(view);this.id=id;}
+    }
     private static final class Job {
         final long created=Journal.now();
         long downloadMs;
@@ -25,10 +39,10 @@ final class Artwork {
         final String key,source;
         final Track track;
         final int edge,token;
-        final List<java.lang.ref.WeakReference<ImageView>> targets=new ArrayList<>();
+        final List<Target> targets=new ArrayList<>();
         java.util.function.Consumer<Bitmap> notification;
         Track notified;
-        boolean detail,deferred;
+        boolean detail,deferred,diskOnly;
         volatile boolean abandoned;
         volatile android.os.CancellationSignal document;
         void abandon(){
@@ -44,6 +58,11 @@ final class Artwork {
         // Passed directly to a waiting decode of the same URL. Never hold
         // encoded data on the pending list or in the decoded bitmap cache.
         byte[] encoded;
+        int originalEdge;
+        // Only a cache key and sizes, never a bitmap or a byte array in the
+        // waiting queue when a newer playback request takes the free slot.
+        String larger;
+        int largerEdge,shrink;
         Job(String key,String source,Track track,int edge,int token){
             this.key=key;this.track=track;this.edge=edge;this.token=token;
             this.source=source;
@@ -53,33 +72,59 @@ final class Artwork {
             if(detail||"avatar:".equals(track.source))return 2;
             return 1;
         }
-        private boolean attached(ImageView v){
+        private boolean attached(ImageView v,String id){
             if(v==null||!key.equals(v.getTag()))return false;
             if(v.isAttachedToWindow())return true;
             // Only the detached view owns its retry. The static helper
             // keeps the completed job, bytes and other targets out of it.
-            if(v instanceof CoverView)((CoverView)v).retryOnAttach(binding(v,key,source,token,track,edge));
+            if(v instanceof CoverView){
+                // A reattached album row needs its own legacy key.
+                Track retry=track.id.equals(id)?track:new Track(id,"","","remote:",track.cover,"",0);
+                ((CoverView)v).retryOnAttach(binding(v,key,source,token,retry,edge));
+            }
             return false;
         }
         boolean live(){
             if(abandoned||epoch!=token||!allowed(track))return false;
             if(notification!=null&&current()!=notified){notification=null;notified=null;}
-            targets.removeIf(w->!attached(w.get()));
+            targets.removeIf(w->!attached(w.get(),w.id));
             return notification!=null||!targets.isEmpty();
         }
         void deliver(Bitmap bitmap){
             if(notification!=null)notification.accept(bitmap);
-            for(java.lang.ref.WeakReference<ImageView> ref:targets){
+            for(Target ref:targets){
                 ImageView v=ref.get();
-                if(!attached(v))continue;
+                if(!attached(v,ref.id))continue;
                 if(v instanceof CoverView)((CoverView)v).loaded(bitmap);
                 else v.setImageBitmap(bitmap);
             }
         }
+        // Allocate only on a miss. Snapshot live IDs on the UI looper,
+        // never the views themselves. Each ID is checked once per read.
+        LinkedHashSet<String> legacy;
+        int probed;
+        void candidate(String id){
+            if(track.id.equals(id)||source.equals(id)||!TrackKey.cover(id))return;
+            if(diskMiss(source,id))return;
+            if(legacy==null)legacy=new LinkedHashSet<>();
+            legacy.add(id);
+        }
+        boolean moreFiles(){
+            probed=legacy==null?0:legacy.size();
+            String prefix=token+":"+source+"@";
+            for(int size:BUCKETS){
+                Job row=jobs.get(prefix+size);
+                if(row==null||!row.live())continue;
+                for(Target target:row.targets)candidate(target.id);
+                if(row.notified!=null)candidate(row.notified.id);
+            }
+            return legacy!=null&&legacy.size()>probed;
+        }
         void unavailable(){
-            for(java.lang.ref.WeakReference<ImageView> ref:targets){
+            boolean missing=noPicture(track,source);
+            for(Target ref:targets){
                 ImageView v=ref.get();
-                if(attached(v))fallback(v,track);
+                if(attached(v,ref.id))fallback(v,track,missing);
             }
         }
     }
@@ -87,6 +132,7 @@ final class Artwork {
     private static final Map<String,Job> reading=new HashMap<>();
     private static int untilSweep;
     private static final int THUMBNAIL=207;
+    private static final int[] BUCKETS={THUMBNAIL,520,800,1100};
     // On a cold play the notification and the page can both request
     // the same remote image before the first audio connection even starts.
     // Let the selected stream establish itself first. Hits in RAM or on
@@ -116,29 +162,59 @@ final class Artwork {
     }
     static void trim(boolean severe){
         images.trimToSize(severe?0:images.maxSize()/3);
-        if(severe){absent.evictAll();localWithoutArt.evictAll();previews.evictAll();ArtKey.trim();}
+        if(severe){
+            retry();localWithoutArt.evictAll();previews.evictAll();aliases.evictAll();cards.evictAll();ArtKey.trim();
+        }
     }
-    static void retry(){absent.evictAll();}
+    static void retry(){absent.evictAll();diskAbsent.evictAll();}
     static boolean visible(){return on("covers")&&(!on("eco")||on("saveArt"));}
     private static boolean allowed(Track track){
         return "avatar:".equals(track.source)?Net.signed():visible();
     }
     private static final android.util.LruCache<String,Long> absent=new android.util.LruCache<>(600);
+    // A hit under one legacy ID can publish the full image for every song
+    // on the album. Keep per-ID deadlines, but invalidate by shared source.
+    private static final android.util.LruCache<String,HashMap<String,Long>> diskAbsent=
+        new android.util.LruCache<String,HashMap<String,Long>>(256){
+            protected int sizeOf(String key,HashMap<String,Long> ids){return ids.size();}
+        };
+    private static boolean diskMiss(String source,String id){
+        HashMap<String,Long> ids=diskAbsent.get(source);
+        Long until=ids==null?null:ids.get(id);
+        return until!=null&&until>android.os.SystemClock.elapsedRealtime();
+    }
+    private static void rememberMissing(Job job,long until){
+        // Remove before changing size so LruCache accounts for all IDs.
+        HashMap<String,Long> ids=diskAbsent.remove(job.source);
+        if(ids==null)ids=new HashMap<>();
+        ids.put(job.track.id,until);
+        if(job.legacy!=null)for(String id:job.legacy)ids.put(id,until);
+        if(ids.size()<=diskAbsent.maxSize())diskAbsent.put(job.source,ids);
+    }
     private static final android.util.LruCache<String,Boolean> localWithoutArt=new android.util.LruCache<>(2048);
     // Match the same document version as the bitmap cache. A replacement
     // with an embedded picture can keep its URI and change its byte count.
     private static boolean noPicture(Track track,String source){
         return track.local()?localWithoutArt.get(source)!=null:track.cover.isEmpty();
     }
-    private static boolean retryLater(Track track,String source,String key){
-        // All resolutions of a local track read the same document. A missing
-        // provider must not be reopened on every recycled row while offline.
-        Long until=absent.get(track.local()?source:key);
+    private static boolean blocked(String source){
+        Long until=absent.get(source);
         return until!=null&&until>android.os.SystemClock.elapsedRealtime();
+    }
+    private static boolean retryLater(Track track,String source){
+        if(track.local())return blocked(source);
+        // A shared URL failure only rules out another network request.
+        // Another track can still own an older file indexed by track ID.
+        if(!on("offline")&&!blocked(source))return false;
+        return diskMiss(source,track.id);
     }
     private static volatile int epoch;
     static int generation(){return epoch;}
-    static void invalidate(){epoch++;trim(true);}
+    static synchronized void invalidate(){
+        epoch++;trim(true);
+        // Cache clearing can run on a worker. Subscriptions belong to the UI.
+        Net.ui.post(Artwork::discard);
+    }
     static File folder(){return new File(app.getCacheDir(),"covers");}
     static long size(File dir){
         File[] files=dir.listFiles();if(files==null)return 0;
@@ -170,7 +246,6 @@ final class Artwork {
                     }
                     if(data.length>12000000)return null;
                     job.received=data.length;
-                    job.encoded=data; // Share one provider read across icon and detail sizes.
                     return data;
                 }finally{r.release();}
             }
@@ -182,44 +257,46 @@ final class Artwork {
         if(len<=0||len>4000000)return null;
         try{
             byte[] data=java.nio.file.Files.readAllBytes(file.toPath());
-            Bitmap result=unpack(data,job.edge);
+            if(job.abandoned||job.token!=epoch)return null;
+            Bitmap result=unpack(job,data);
             if(result!=null){
-                job.encoded=data;
                 long now=System.currentTimeMillis();
                 if(now-file.lastModified()>3600000L)file.setLastModified(now);
                 return result;
             }
             // Never pin a truncated response in the persistent cache.
-            if(file.delete())inventory.reset();
+            if(!job.abandoned&&job.token==epoch&&file.delete())inventory.reset();
         }catch(FileNotFoundException|java.nio.file.NoSuchFileException reclaimed){inventory.reset();}
         return null;
     }
+    // Older versions used the track ID. Migrate a hit without copying.
+    private static Bitmap legacy(Job job,File file,String id)throws IOException{
+        File old=new File(file.getParentFile(),id);
+        Bitmap found=disk(job,old);
+        if(found!=null&&!job.abandoned&&job.token==epoch&&!file.exists())old.renameTo(file);
+        return found;
+    }
     private static Bitmap readPicture(Job job)throws Exception{
         Track t=job.track;
-        if(t.local())return unpack(embedded(job),job.edge);
+        if(t.local())return unpack(job,embedded(job));
         if(!TrackKey.cover(t.id)||t.cover.isEmpty())return null;
         File folder=folder(),file=new File(folder,job.source);
         boolean checked=job.deferred;
         job.deferred=false;
         Bitmap found=checked?null:disk(job,file);
-        if(!checked&&found==null&&!job.source.equals(t.id)){
-            // Older versions used the track ID. Keep those entries usable
-            // offline, and migrate a hit without copying or double charging.
-            File legacy=new File(folder,t.id);
-            found=disk(job,legacy);
-            if(found!=null&&job.token==epoch&&!file.exists())legacy.renameTo(file);
-        }
-        if(found!=null||job.abandoned||job.token!=epoch||on("offline"))return found;
+        if(!checked&&found==null&&!job.abandoned&&job.token==epoch&&!job.source.equals(t.id))
+            found=legacy(job,file,t.id);
+        if(found!=null||job.abandoned||job.token!=epoch)return found;
+        if(on("offline")||blocked(job.source)){job.diskOnly=true;return null;}
         if(t.cover.equals(deferredCover)){job.deferred=true;return null;}
         long transfer=Journal.now();
         byte[] bytes=job.fetch.open(()->download(job));
         job.downloadMs=Journal.elapsed(transfer);job.received=bytes==null?0:bytes.length;
         if(job.abandoned||job.token!=epoch)return null;
-        Bitmap bitmap=unpack(bytes,job.edge);
-        if(bitmap!=null){
-            job.encoded=bytes;
+        Bitmap bitmap=unpack(job,bytes);
+        if(bitmap!=null&&!job.abandoned){
             synchronized(inventory){
-                if(job.token==epoch){
+                if(job.token==epoch&&!job.abandoned){
                     try{inventory.store(file,bytes,number("budget",128)*1000000L);}
                     catch(IOException issue){Journal.event("cover_error",2);}
                 }
@@ -240,24 +317,41 @@ final class Artwork {
     static void card(ImageView v,String address,int size,boolean round){
         card(v,address,size,round,false);
     }
+    private static final java.util.regex.Pattern AVATAR=
+        java.util.regex.Pattern.compile("[0-9a-zA-Z_-]+(?:/[0-9a-zA-Z_-]+)*");
     static void avatar(ImageView v,String id){
-        if(id.length()>140||!id.matches("[0-9a-zA-Z_-]+(?:/[0-9a-zA-Z_-]+)*"))return;
+        if(id.length()>140||!AVATAR.matcher(id).matches()||!Net.signed()){
+            if(v instanceof CoverView)((CoverView)v).resetBinding();
+            v.setTag(null);v.setImageBitmap(null);return;
+        }
         // Same CDN rendition as the RS client. Both profile and home share
         // one small image and the existing bounded offline artwork cache.
         card(v,"avatars.yandex.net/get-yapic/"+id+"/islands-retina-50",100,true,true);
     }
     private static void card(ImageView v,String address,int size,boolean round,boolean avatar){
         try{
-            int tile=size<=200?200:size<=520?400:size<=800?600:1000;
-            String shape=address.contains("/get-music-feed-promotion/")?"m1000x1000":tile+"x"+tile;
-            String url=address.replace("%%",shape);
+            String url=address;
+            if(address.contains("%%")){
+                int tile=size<=200?200:size<=520?400:size<=800?600:1000;
+                String shape=address.contains("/get-music-feed-promotion/")?"m1000x1000":tile+"x"+tile;
+                url=address.replace("%%",shape);
+            }
             if(url.startsWith("//"))url="https:"+url;
             if(!url.startsWith("https://"))url="https://"+url;
-            String name=Net.url(url).getHost();
-            if(!name.endsWith(".yandex.net")&&!name.endsWith(".yandex.ru")&&!name.endsWith(".yastatic.net")&&!name.endsWith(".yandex.com"))throw new IOException();
-            show(v,new Track(ArtKey.disk(url),"","",avatar?"avatar:":"art:",url,"",0),size);
-            v.setBackground(Art.rounded(Art.PANEL,Art.dp(round?100:14)));
-        }catch(Exception invalid){v.setTag(null);v.setImageDrawable(new Sleeve(address));}
+            Track card=cards.get(url);
+            if(card==null||avatar!="avatar:".equals(card.source)){
+                String name=Net.url(url).getHost();
+                if(!name.endsWith(".yandex.net")&&!name.endsWith(".yandex.ru")&&!name.endsWith(".yastatic.net")&&!name.endsWith(".yandex.com"))throw new IOException();
+                card=new Track(ArtKey.disk(url),"","",avatar?"avatar:":"art:",url,"",0);
+                cards.put(url,card);
+            }
+            show(v,card,size,true);
+            background(v,round?100:14,false);
+        }catch(Exception invalid){
+            if(v instanceof CoverView)((CoverView)v).resetBinding();
+            v.setTag(null);
+            if(avatar)v.setImageBitmap(null);else v.setImageDrawable(new Sleeve(address));
+        }
     }
     private static Bitmap existing(Track t,String source){
         if(!visible())return null;
@@ -288,19 +382,28 @@ final class Artwork {
     }
     // A generated sleeve is the final state for genuinely missing art.
     // Never flash one between a list thumbnail and the album photograph.
-    private static void fallback(ImageView v,Track t){
-        if(v!=null&&v.getDrawable()==null&&!"avatar:".equals(t.source))v.setImageDrawable(new Sleeve(t.id));
+    private static void fallback(ImageView v,Track t,boolean missing){
+        if(v==null||"avatar:".equals(t.source))return;
+        if(v instanceof CoverView)((CoverView)v).retryArtwork=!missing;
+        if(v.getDrawable()==null)v.setImageDrawable(new Sleeve(t.id));
+    }
+    private static void background(ImageView v,int radius,boolean keepCustom){
+        if(v instanceof CoverView)((CoverView)v).coverBackground(Art.PANEL,Art.dp(radius),keepCustom);
+        else if(!keepCustom)v.setBackground(Art.rounded(Art.PANEL,Art.dp(radius)));
     }
     static void show(ImageView v,Track t,int size){
+        show(v,t,size,false);
+    }
+    private static void show(ImageView v,Track t,int size,boolean card){
         int token=epoch,edge=bucket(size);
         String source=ArtKey.source(t),key=token+":"+source+"@"+edge;
         boolean same=key.equals(v.getTag());
         if(!same&&v instanceof CoverView)((CoverView)v).resetBinding();
         v.setScaleType(ImageView.ScaleType.CENTER_CROP);v.setClipToOutline(true);
-        if(!same)v.setBackground(Art.rounded(Art.PANEL,Art.dp(size>200?24:11)));
+        if(!card)background(v,size>200?24:11,same);
         if(!allowed(t)){v.setTag(null);v.setImageResource(R.drawable.i_music);return;}
         v.setTag(key);
-        Bitmap prev=images.get(key);
+        Bitmap prev=cached(key);
         if(prev!=null){
             if(v instanceof CoverView)((CoverView)v).cancelRequest();
             if(!same||!(v.getDrawable() instanceof android.graphics.drawable.BitmapDrawable)||
@@ -308,18 +411,23 @@ final class Artwork {
             return;
         }
         boolean missing=noPicture(t,source);
-        if(!same&&!"avatar:".equals(t.source)){
-            Bitmap tiny=missing?null:existing(t,source);
-            if(tiny!=null)v.setImageBitmap(tiny);
-            else if(missing)v.setImageDrawable(new Sleeve(t.id));
-            else if(v instanceof CoverView)((CoverView)v).pendingImage();
-            else v.setImageDrawable(null);
+        if(!same){
+            if("avatar:".equals(t.source)){
+                // A failed refresh must not leave the previous account's face.
+                if(v.getDrawable()!=null)v.setImageBitmap(null);
+            }else{
+                Bitmap tiny=missing?null:existing(t,source);
+                if(tiny!=null)v.setImageBitmap(tiny);
+                else if(missing)v.setImageDrawable(new Sleeve(t.id));
+                else if(v instanceof CoverView)((CoverView)v).pendingImage();
+                else v.setImageDrawable(null);
+            }
         }
         // A known miss can paint in this traversal. Preserve a thumbnail
         // or a station's own motif when only its larger rendition failed.
-        if(missing||retryLater(t,source,key)){
+        if(missing||retryLater(t,source)){
             if(v instanceof CoverView)((CoverView)v).cancelRequest();
-            fallback(v,t);return;
+            fallback(v,t,missing);return;
         }
         // The layout pass can rebind a row many times before it is drawn.
         // Skip all obsolete bindings before touching storage or the network.
@@ -337,15 +445,43 @@ final class Artwork {
         String source=ArtKey.source(t);
         subscribe(token+":"+source+"@"+edge,source,token,t,edge,null,subscriber);
     }
+    // Let a reparented header and the next frame's row bindings subscribe
+    // before cancelling a slow transfer. One sweep for the whole traversal.
+    private static boolean sweepPosted;
+    static void recycled(Object tag){
+        if(tag!=null&&!sweepPosted&&jobs.containsKey(tag)){
+            sweepPosted=true;
+            Net.ui.postDelayed(()->{sweepPosted=false;discard();},64);
+        }
+    }
+    private static boolean wanted(Job active){
+        if(active.live())return true;
+        if(active.abandoned||active.token!=epoch||!allowed(active.track))return false;
+        // A different resolution on the same source can use these bytes.
+        String prefix=active.token+":"+active.source+"@";
+        for(int edge:BUCKETS)if(edge!=active.edge){
+            Job waiting=jobs.get(prefix+edge);
+            if(waiting!=null&&waiting.live())return true;
+        }
+        return false;
+    }
+    private static void discard(){
+        for(Job active:reading.values())if(!wanted(active)){
+            active.abandon();jobs.remove(active.key,active);
+        }
+        jobs.values().removeIf(x->reading.get(x.source)!=x&&!x.live());
+        pump(null);
+    }
     private static void subscribe(String key,String source,int token,Track t,int edge,ImageView target,java.util.function.Consumer<Bitmap> listener){
         if(!allowed(t))return;
-        Bitmap cached=images.get(key);
+        Bitmap cached=cached(key);
         if(cached!=null){if(target!=null)target.setImageBitmap(cached);else listener.accept(cached);return;}
-        if(noPicture(t,source)||retryLater(t,source,key)){fallback(target,t);return;}
+        boolean missing=noPicture(t,source);
+        if(missing||retryLater(t,source)){fallback(target,t,missing);return;}
         Job job=jobs.computeIfAbsent(key,k->new Job(k,source,t,edge,token));
         if(target!=null){
-            for(java.lang.ref.WeakReference<ImageView> ref:job.targets)if(ref.get()==target)return;
-            job.targets.add(new java.lang.ref.WeakReference<>(target));
+            for(Target ref:job.targets)if(ref.get()==target){ref.id=t.id;return;}
+            job.targets.add(new Target(target,t.id));
             if(target instanceof CoverView&&((CoverView)target).detailArt())job.detail=true;
         }else{job.notification=listener;job.notified=t;}
         // The next selection always checks its subscribers. During a fling
@@ -361,7 +497,7 @@ final class Artwork {
             for(Job active:reading.values()){
                 // A slow document provider must not occupy both thumbnail
                 // slots once its rows have scrolled completely out of view.
-                if(active!=job&&(priority||active.track.local())&&!active.live()){
+                if(active!=job&&(priority||active.track.local())&&!wanted(active)){
                     active.abandon();jobs.remove(active.key,active);
                 }
             }
@@ -374,46 +510,117 @@ final class Artwork {
     private static void pump(Job prior){
         while(reading.size()<3){
             Job choice=null;
+            int best=0;
+            boolean share=false;
             for(Iterator<Job> it=jobs.values().iterator();it.hasNext();){
                 Job job=it.next();
-                // FIFO thumbnails cannot displace an earlier candidate.
-                // A second resolution sharing fresh bytes is the exception.
-                if(job.priority()==1&&(reading.size()>=2||
-                        choice!=null&&(prior==null||!job.source.equals(prior.source))))continue;
+                boolean ready=prior!=null&&prior.encoded!=null&&prior.token==job.token&&job.source.equals(prior.source);
+                // A continuation decodes the bytes we just fetched. It can
+                // finish in the same slot without starting a third list I/O.
+                // The current track and notification always take precedence.
+                if(!ready&&job.priority()==1&&(reading.size()>=2||choice!=null))continue;
                 if(reading.containsKey(job.source))continue;
                 if(!job.live()){it.remove();continue;}
-                if(job.deferred&&job.track.cover.equals(deferredCover))continue;
-                if(choice==null||job.priority()>choice.priority()||
-                   (prior!=null&&job.priority()==choice.priority()&&job.source.equals(prior.source)))choice=job;
-                if(choice.priority()==3)break;
+                if(!ready&&job.deferred&&job.track.cover.equals(deferredCover))continue;
+                int rank=ready?Math.max(2,job.priority()):job.priority();
+                if(rank>best||ready&&!share&&rank==best){
+                    choice=job;best=rank;share=ready;
+                }
+                if(best==3)break;
             }
-            if(choice==null||reading.size()>=2&&choice.priority()<2)return;
+            if(choice==null||reading.size()>=2&&best<2)return;
             // A second resolution can use the bytes without another network
             // or disk read, even when persistent cover storage is disabled.
             Job selected=choice;
-            if(prior!=null&&prior.token==selected.token&&selected.source.equals(prior.source))
+            if(share){
                 selected.encoded=prior.encoded;
+                selected.originalEdge=prior.originalEdge;
+            }
             reading.put(selected.source,selected);
             pool.execute(()->decode(selected));
         }
     }
-    private static Bitmap unpack(byte[] data,int size){
-        if(data==null||data.length==0)return null;
+    private static int sampleSize(int edge,int size){
+        int sample=1;
+        while(edge/sample>size*1.6f)sample*=2;
+        return sample;
+    }
+    private static Bitmap unpack(Job job,byte[] data){
+        if(data==null||data.length==0||job.abandoned||job.token!=epoch)return null;
         BitmapFactory.Options opts=new BitmapFactory.Options();
-        opts.inSampleSize=1;opts.inJustDecodeBounds=true;
-        BitmapFactory.decodeByteArray(data,0,data.length,opts);opts.inJustDecodeBounds=false;
-        int edge=Math.max(opts.outWidth,opts.outHeight);
-        if(edge<1||edge>65535)return null;
-        while(edge/opts.inSampleSize>size*1.6f)opts.inSampleSize*=2;
-        return BitmapFactory.decodeByteArray(data,0,data.length,opts);
+        int edge=job.originalEdge;
+        if(edge==0){
+            opts.inSampleSize=1;opts.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(data,0,data.length,opts);opts.inJustDecodeBounds=false;
+            edge=Math.max(opts.outWidth,opts.outHeight);
+            if(edge<1||edge>65535||job.abandoned||job.token!=epoch)return null;
+        }
+        opts.inSampleSize=sampleSize(edge,job.edge);
+        Bitmap result=BitmapFactory.decodeByteArray(data,0,data.length,opts);
+        if(result!=null){job.encoded=data;job.originalEdge=edge;}
+        return result;
+    }
+    // A worker is exclusive to a source. Its other resolutions are still in
+    // the UI queue. Satisfy only identical samples, or a known shared miss.
+    private static void siblings(Job job,Bitmap bitmap){
+        String prefix=job.token+":"+job.source+"@";
+        int sample=sampleSize(job.originalEdge,job.edge);
+        for(int edge:BUCKETS){
+            if(edge==job.edge)continue;
+            String key=prefix+edge;
+            Job waiting=jobs.get(key);
+            if(bitmap!=null){
+                int wanted=sampleSize(job.originalEdge,edge);
+                if(sample!=wanted){
+                    if(job.key.equals(aliases.get(key)))aliases.remove(key);
+                    if(waiting!=null&&wanted>sample){
+                        waiting.larger=job.key;waiting.largerEdge=job.originalEdge;waiting.shrink=wanted/sample;
+                    }
+                    continue;
+                }
+                aliases.put(key,job.key);
+            }else if(waiting==null||!noPicture(waiting.track,job.source)&&!retryLater(waiting.track,job.source))continue;
+            if(waiting!=null){
+                jobs.remove(key);
+                if(waiting.live()){
+                    if(bitmap==null)waiting.unavailable();else waiting.deliver(bitmap);
+                }
+            }
+        }
+    }
+    // A queued notification may have preempted the encoded handoff. If the
+    // larger rendition still lives in the LRU, a worker can downscale it.
+    // Never upscale a preview and never pin an image while waiting.
+    private static Bitmap smaller(Job job){
+        if(job.larger==null)return null;
+        Bitmap source=images.get(job.larger);
+        if(source==null||source.isRecycled())return null;
+        int w=Math.max(1,Math.round(source.getWidth()/(float)job.shrink));
+        int h=Math.max(1,Math.round(source.getHeight()/(float)job.shrink));
+        Bitmap copy=Bitmap.createScaledBitmap(source,w,h,true);
+        job.originalEdge=job.largerEdge;
+        return copy;
     }
     private static void decode(Job job){
         long began=Journal.now();
         Bitmap bitmap=null;
         try{
             if(job.token!=epoch||job.abandoned)return;
-            if(job.encoded!=null){job.deferred=false;bitmap=unpack(job.encoded,job.edge);}
-            else bitmap=readPicture(job);
+            if(job.legacy!=null){
+                int i=0;
+                File file=new File(folder(),job.source);
+                for(String id:job.legacy){
+                    if(job.abandoned||job.token!=epoch)break;
+                    if(i++<job.probed)continue;
+                    try{bitmap=legacy(job,file,id);}catch(IOException ignored){}
+                    if(bitmap!=null)break;
+                }
+            }else if(job.encoded!=null){job.deferred=false;bitmap=unpack(job,job.encoded);}
+            else{
+                bitmap=smaller(job);
+                if(bitmap==null)bitmap=readPicture(job);
+                else job.deferred=false;
+            }
         }catch(Exception failure){
             if(!job.abandoned&&job.token==epoch)
                 Journal.event("cover_error",1,Journal.span(began).n("local",job.track.local()?1:0)
@@ -424,6 +631,11 @@ final class Artwork {
             Bitmap done=bitmap;
             long decoded=Journal.now();
             Net.ui.post(()->{
+                // Keep the source slot until late subscribers have also
+                // exhausted their old files. Never start a second HTTP call.
+                if(done==null&&!job.deferred&&!job.abandoned&&job.token==epoch&&!job.track.local()&&job.moreFiles()){
+                    pool.execute(()->decode(job));return;
+                }
                 reading.remove(job.source,job);
                 if(job.deferred&&job.token==epoch&&!job.abandoned){
                     // Keep the original subscriptions. In particular this
@@ -431,14 +643,22 @@ final class Artwork {
                     pump(null);return;
                 }
                 jobs.remove(job.key,job);
-                if(job.token==epoch){
+                if(job.token==epoch&&!job.abandoned){
                     if(done==null){
-                        if(!job.abandoned&&(job.track.local()||!on("offline"))&&!noPicture(job.track,job.source))
-                            absent.put(job.track.local()?job.source:job.key,android.os.SystemClock.elapsedRealtime()+15000);
+                        long until=android.os.SystemClock.elapsedRealtime()+15000;
+                        if(!job.track.local())rememberMissing(job,until);
+                        // A disk-only probe must not extend the URL backoff.
+                        if(!job.diskOnly&&(job.track.local()||!on("offline"))&&!noPicture(job.track,job.source))
+                            absent.put(job.source,until);
+                        siblings(job,null);
                         if(job.live())job.unavailable();
                     }else{
                         images.put(job.key,done);
-                        if(!job.track.cover.isEmpty())previews.put(epoch+":"+ArtKey.family(job.track.cover),job.key);
+                        aliases.remove(job.key);
+                        absent.remove(job.source);
+                        diskAbsent.remove(job.source);
+                        if(!job.track.cover.isEmpty())previews.put(job.token+":"+ArtKey.family(job.track.cover),job.key);
+                        siblings(job,done);
                         if(job.live()){
                             long cost=Journal.elapsed(job.created);
                             if(cost>=300||job.priority()>=2)
@@ -449,8 +669,8 @@ final class Artwork {
                         }
                     }
                 }
-                pump(done==null?null:job);
-                job.encoded=null;
+                pump(done==null||job.abandoned?null:job);
+                job.legacy=null;job.encoded=null;
             });
         }
     }

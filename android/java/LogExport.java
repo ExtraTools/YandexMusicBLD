@@ -30,6 +30,63 @@ final class LogExport extends OutputStream {
                 " мс · p95 "+sorted[(95*count+99)/100-1]+" мс · макс. "+sorted[count-1]+" мс\n";
         }
     }
+    // Unlike the latency percentiles, traffic totals span the entire ring.
+    // Each optional field can cover a different subset of closed streams.
+    private static final class Total {
+        int known;
+        long sum;
+        void add(long value){
+            if(value<0)return;
+            known++;
+            if(sum>=0)sum=value>Long.MAX_VALUE-sum?-1:sum+value;
+        }
+        String show(int streams,String unit){
+            if(known==0)return "нет данных";
+            return (sum<0?"переполнение":sum+unit)+(known==streams?"":" ("+known+" из "+streams+")");
+        }
+    }
+    private final Total bodies=new Total(),ranges=new Total(),repeat=new Total(),lead=new Total(),saved=new Total();
+    private int started,unstarted,direct,badStreams;
+    private static long value(String row,int at){
+        int stop=row.indexOf(' ',at);
+        try{return Long.parseLong(row.substring(at,stop<0?row.length():stop));}
+        catch(NumberFormatException ignored){return -1;}
+    }
+    private static long field(String row,String key){
+        int at=row.indexOf(key);
+        return at<0||row.indexOf(key,at+1)>=0?-1:value(row,at+key.length());
+    }
+    private void stream(String row,int at){
+        long bytes=value(row,at);
+        if(bytes<0){badStreams++;return;}
+        bodies.add(bytes);
+        long requests=field(row," ranges=");
+        if(requests>0&&requests<=Integer.MAX_VALUE)ranges.add(requests);
+        long again=field(row," repeat_b="),prefix=field(row," lead_b=");
+        if(again<=bytes)repeat.add(again);
+        if(prefix<=bytes)lead.add(prefix);
+        // Reading a completed download can supply more than the HTTPS body.
+        saved.add(field(row," saved_b="));
+        long play=field(row," started=");
+        if(play==1)started++;else if(play==0)unstarted++;
+    }
+    private void traffic()throws IOException{
+        int count=bodies.known;
+        if(count==0&&badStreams==0&&direct==0)return;
+        put("# Аудиопотоки · весь сохранённый журнал\n");
+        if(count>0){
+            int unknown=count-started-unstarted;
+            put("# Закрытых потоков StreamCache · "+count+
+                (unknown==count?" · о запуске плеера нет данных":" · с запуском плеера "+started+" · без запуска "+unstarted+
+                    (unknown>0?" · без отметки "+unknown:""))+"\n");
+            put("# Прочитано из тел ответов HTTPS · "+bodies.show(count," Б")+" · запросов диапазонов · "+ranges.show(count,"")+"\n");
+            put("# Повторно · "+repeat.show(count," Б")+" · предзагрузка префикса · "+lead.show(count," Б")+"\n");
+            put("# Из скачанного файла после переключения в том же потоке · "+saved.show(count," Б")+"\n");
+        }
+        if(badStreams>0)put("# Пропущено записей stream_stats с неверным размером · "+badStreams+"\n");
+        if(direct>0)put("# Прямых открытий в обход StreamCache · "+direct+"\n");
+        put("# Объём прямых потоков и общий трафик телефона не измеряются.\n");
+    }
     private final Sample change=new Sample("Смена трека"),resume=new Sample("Возобновление"),
         start=new Sample("Запуск трека"),retry=new Sample("Восстановление воспроизведения"),
         restart=new Sample("С начала трека"),pause=new Sample("Пауза"),
@@ -105,6 +162,7 @@ final class LogExport extends OutputStream {
             case "seek_ms":metric=seek;break;
             case "screen_ready_ms":metric=screen;break;
             case "stream_resolved_ms":metric=link;break;
+            case "stream_stats":stream(row,end+1);return;
             case "stream_open_ms":metric=net;break;
             case "art_ready_ms":
                 // Artwork only logs *slow* low-priority jobs. Mixing that
@@ -115,15 +173,18 @@ final class LogExport extends OutputStream {
         }
         int start=end+1;
         if(Character.isLetter(row.charAt(start)))start=row.indexOf(' ',start)+1;
-        int stop=row.indexOf(' ',start);
-        try{metric.record(Long.parseLong(row.substring(start,stop<0?row.length():stop)));}
-        catch(NumberFormatException ignored){}
+        long ms=value(row,start);
+        // stream_direct records intent before setDataSource. Count only
+        // successful direct opens, never both events.
+        if(metric==net&&ms>=0&&field(row," direct=")==1)direct++;
+        metric.record(ms);
     }
     void finish()throws IOException{
         if(!pinned.isEmpty()&&!found)put("# Последний сохранённый сбой\n"+pinned+"\n");
         put("# Сводка · до 200 последних измерений каждого вида\n");
         for(Sample s:new Sample[]{start,change,resume,pause,restart,retry,source,command,seek,buffer,link,net,api,opened,image,screen})put(s.describe());
         if(failed>0)put("# Ошибок воспроизведения за весь журнал · "+failed+"\n");
+        traffic();
         if(rejected>0||used>0)put("# Пропущено повреждённых строк "+(rejected+(used>0?1:0))+"\n");
         out.flush();
     }

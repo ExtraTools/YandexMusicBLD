@@ -46,13 +46,17 @@ final class Net {
         Integer e=requestedEpoch.get();
         if((e!=null&&e!=epoch)||on("offline"))throw new InterruptedIOException();
     }
-    // 0 unavailable, 1 metered/other transport, 2 Wi-Fi.
-    static int transport(){
+    static int prefetchTransport(){
         android.net.ConnectivityManager cm=app.getSystemService(android.net.ConnectivityManager.class);
+        if(cm==null)return PrefetchNetwork.NONE;
         android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
-        if(caps==null||!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET))return 0;
-        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)?2:1;
+        if(caps==null)return PrefetchNetwork.NONE;
+        return PrefetchNetwork.of(caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI),
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
     }
+    // Existing download and update policies use the physical transport.
+    static int transport(){return PrefetchNetwork.physical(prefetchTransport());}
     static boolean likesOnline(){
         try{
             android.net.ConnectivityManager cm=app.getSystemService(android.net.ConnectivityManager.class);

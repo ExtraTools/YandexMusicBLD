@@ -20,10 +20,17 @@ final class RsDeck {
     private FrameLayout stage,lyrics;
     private View cover;
     private CoverView stationCover;
+    private LinearLayout stationButton;
+    private TextView stationName;
+    private String stationLabel,origin,privateSession;
+    private boolean wave,online,hiddenArtwork;
+    private Art check,menu;
+    private TrackName song;
+    private Credit credit;
     private Track showing;
     private int artX,artY,artSize;
-    private Art lyricAction;
-    private GradientDrawable lyricFill;
+    private Art lyricAction,timerAction;
+    private GradientDrawable lyricFill,timerFill;
     private android.animation.ValueAnimator mediaChange;
     private float textAmount;
     private int edge,left,width,cx,cy,cw,seek,mid,tools,play,inset,skip;
@@ -177,7 +184,7 @@ final class RsDeck {
         detail.setMaxWidth(dp(Math.max(66,span)));
         detail.setAutoSizeTextTypeUniformWithConfiguration(10,width<342?12:13,1,TypedValue.COMPLEX_UNIT_DIP);
         detail.setGravity(Gravity.CENTER);
-        if(lyrics==null)SignalCapsule.bind(m,signal,detail,current());
+        if(lyrics==null)SignalCapsule.bind(m,signal,detail);
         else lyrics.bindSignal(signal,detail);
     }
     void queue(String title,String next){
@@ -201,6 +208,8 @@ final class RsDeck {
         tools=v[12];play=v[13];inset=v[14];skip=v[15];
         snug=seek<96;tiny=seek<80;
         Track t=current();
+        origin=get("origin");wave=on("wave");privateSession=privateWaveSession();
+        online=Net.signed()&&!on("offline");
         int art=v[6];
         int stageHeight=v[16]-headerHeight;
         if(t.local()||!Net.signed()||on("offline"))stageHeight=Math.max(cy+tools+58,v[5]-headerHeight+art+12);
@@ -211,7 +220,65 @@ final class RsDeck {
             lyrics=m.words.show(stage,artX,artY,art);
         }else picture();
     }
+    // FirstWave.activeName scopes a private title to its radio session.
+    // A replacement session can keep the same persisted origin.
+    private String privateWaveSession(){return wave&&on("private")?get("session"):null;}
+    private boolean sameSource(){
+        return origin.equals(get("origin"))&&wave==on("wave")
+                &&java.util.Objects.equals(privateSession,privateWaveSession());
+    }
+    boolean canResume(){
+        return showing==current()&&stage!=null&&cover!=null&&cover.isAttachedToWindow()
+                &&!hiddenArtwork&&mini==null&&lyrics==null&&!m.words.onCover()
+                &&mediaChange==null&&m.scroll.getScrollY()==0&&sameSource()
+                &&online==(Net.signed()&&!on("offline"))
+                &&Artwork.visible()==(cover instanceof CoverView);
+    }
+    void resumeArtwork(){
+        if(!(cover instanceof CoverView))return;
+        boolean offline=on("offline");
+        CoverView image=(CoverView)cover;
+        if(image.retryArtwork&&(!offline||showing.local()))
+            m.artwork(image,showing,Math.min(1100,dp(artSize)));
+        // info() only adds a leading portrait when the artist has artwork.
+        // Reuse the same rendition and leave a healthy portrait untouched.
+        if(!offline&&credit!=null&&credit.getChildAt(0) instanceof CoverView){
+            CoverView photo=(CoverView)credit.getChildAt(0);
+            if(photo.retryArtwork){
+                String address=showing.look(2);
+                if(!address.isEmpty())Artwork.card(photo,address,dp((tiny?21:26)*1.35f),true);
+            }
+        }
+    }
+    // Keep the seek rail, toolbar, actions and scroll widget attached during
+    // a normal Next/Previous. Only the song-specific views own old closures.
+    // Changing source, lyric mode, scroll overlay or policy needs a new plan.
+    boolean changeTrack(Track next){
+        if(stage==null||showing==null||cover==null||song==null||credit==null||field==null||
+                stack==null||mini!=null||lyrics!=null||m.words.onCover()||m.scroll.getScrollY()!=0||
+                showing.local()!=next.local()||!sameSource()||
+                online!=(Net.signed()&&!on("offline"))||Artwork.visible()!=(cover instanceof CoverView)||
+                online&&!next.local()&&(stationName==null||lyricAction==null||!lyricAction.isEnabled()))return false;
+        m.words.detach();
+        showing=next;
+        field.select(next.id,tone(next),on("amoled"),Artwork.visible());
+        if(stationName!=null){
+            stationName.setText(next.title);
+            stationButton.setContentDescription(stationLabel+". "+next.title);
+            if(stationCover!=null){
+                stationCover.resetBinding();stationCover.setImageDrawable(null);
+            }
+        }
+        stage.removeView(cover);
+        picture();
+        if(check!=null){stage.removeView(check);check=null;}
+        stage.removeView(song);stage.removeView(credit);
+        info(next.title,next.artist);
+        m.details.changeTrack();
+        return true;
+    }
     private void picture(){
+        hiddenArtwork=false;
         Track t=showing;int art=artSize;
         if(Artwork.visible()){
             CoverView picture=m.layer(stage,new CoverView(m){
@@ -226,7 +293,7 @@ final class RsDeck {
                     super.setImageBitmap(b);
                     if(b==null||m.deck!=RsDeck.this||m.immersiveQueue()||current()!=t)return;
                     if(stationCover!=null&&!b.isRecycled())stationCover.loaded(b);
-                    if(!m.active)return;
+                    if(!m.active){hiddenArtwork=true;return;}
                     if(b.getConfig()==Bitmap.Config.HARDWARE||b.isRecycled())return;
                     int tint=0;
                     for(int i=1;i<=5;i++){
@@ -325,15 +392,15 @@ final class RsDeck {
         int available=Math.max(64,cw-edge-64);
         int start=saved?22:0;
         int top=tiny?0:snug?1:7, titleHeight=tiny?32:snug?40:44;
-        if(saved)at(new Art(m,"check",ACCENT,18),edge,top+(titleHeight-18)/2,18,18);
-        TrackName song=at(new TrackName(m,tiny?18:cw<356?21:24,800,WHITE,false).song(t,title),
+        if(saved)check=at(new Art(m,"check",ACCENT,18),edge,top+(titleHeight-18)/2,18,18);
+        song=at(new TrackName(m,tiny?18:cw<356?21:24,800,WHITE,false).song(t,title),
             edge+start,top,available-start,titleHeight);
         song.setLetterSpacing(0f);
         if(m.changingSong)RsMotion.reveal(song,0,dp(5));
         if(!t.albumId.isEmpty()&&!on("offline"))m.hit(song,"currentAlbum","Альбом трека · "+title);
         else m.hit(song,"menu","Действия · "+title);
         int y=top+titleHeight;
-        LinearLayout line=at(new Credit(m),edge,y,available,seek-(tiny?1:7)-y);
+        Credit line=credit=at(new Credit(m),edge,y,available,seek-(tiny?1:7)-y);
         if(Artwork.visible()&&!t.look(2).isEmpty()){
             int size=tiny?21:26;
             CoverView photo=m.add(line,new CoverView(m),size,size);
@@ -346,7 +413,7 @@ final class RsDeck {
             line.setContentDescription("Исполнитель · "+artist);
             line.setOnClickListener(v->m.act("currentArtist"));
         }
-        at(m.icon("menu","menu","Ещё",WHITE,23),cw-58,snug?16:24,48,48);
+        if(menu==null)menu=at(m.icon("menu","menu","Ещё",WHITE,23),cw-58,snug?16:24,48,48);
     }
     void timeline(){
         m.seek=at(new Rail(),edge-8,seek-(tiny?1:7),cw-edge*2+16,tiny?28:34);
@@ -357,6 +424,7 @@ final class RsDeck {
     }
     private final class Rail extends SeekBar implements SeekBar.OnSeekBarChangeListener {
         private Track atPress;
+        private int pressedIndex;
         private long revision;
         private boolean cancelled;
         private int second;
@@ -372,27 +440,35 @@ final class RsDeck {
         }
         @Override public boolean onTouchEvent(MotionEvent event){
             int action=event.getActionMasked();
-            if(action==MotionEvent.ACTION_DOWN)cancelled=false;
+            if(action==MotionEvent.ACTION_DOWN){
+                // In a ScrollView Android may wait until ACTION_UP to start
+                // tracking a tap. A queue step can reuse this bar meanwhile.
+                cancelled=false;
+                atPress=showing==current()?showing:null;
+                pressedIndex=Core.index;revision=playRevision;
+            }
             if(cancelled)return true;
             if(action==MotionEvent.ACTION_CANCEL)cancelled=true;
             else if(event.getPointerCount()>1){
                 cancelled=true;
                 MotionEvent stop=MotionEvent.obtain(event);
                 stop.setAction(MotionEvent.ACTION_CANCEL);
-                try{super.onTouchEvent(stop);}finally{stop.recycle();}
+                try{super.onTouchEvent(stop);}finally{stop.recycle();atPress=null;}
                 return true;
             }
-            return super.onTouchEvent(event);
+            boolean handled=super.onTouchEvent(event);
+            if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_UP)atPress=null;
+            return handled;
         }
         @Override public void onStartTrackingTouch(SeekBar bar){
             if(m.seek!=this)return;
-            m.scrubbing=true;atPress=current();revision=playRevision;second=-1;
+            m.scrubbing=true;second=-1;
         }
         @Override public void onProgressChanged(SeekBar bar,int ms,boolean user){
             if(!user||m.seek!=this||!m.active||m.left==null)return;
             if(!m.scrubbing){
                 // DPAD and accessibility progress actions have no touch callbacks.
-                if(current()!=null)Playback.seek(ms);
+                if(showing!=null&&showing==current())Playback.seek(ms);
                 return;
             }
             if(ms/1000!=second){second=ms/1000;m.left.setText(Core.clock(ms));}
@@ -400,7 +476,7 @@ final class RsDeck {
         }
         @Override public void onStopTrackingTouch(SeekBar bar){
             if(m.seek!=this)return;
-            if(!cancelled&&m.active&&atPress!=null&&atPress==current()&&revision==playRevision)
+            if(!cancelled&&m.active&&atPress!=null&&atPress==current()&&pressedIndex==Core.index&&revision==playRevision)
                 Playback.seek(getProgress());
             atPress=null;m.endScrub();
         }
@@ -459,6 +535,15 @@ final class RsDeck {
         at(m.icon("next","next","Дальше",WHITE,31),x+skip-hit/2,y,hit,48);
         Art heart=m.heart(true);heart.size=27;at(heart,cw-inset-hit,y,hit,48);
     }
+    void syncTimer(){
+        if(timerAction==null)return;
+        boolean active=NowPlaying.timerActive();
+        if(timerAction.isSelected()==active)return;
+        timerAction.setSelected(active);
+        timerAction.tint(active?ON_ACCENT:0xdfffffff);
+        timerFill.setColor(active?ACCENT:0x14ffffff);
+        timerAction.setContentDescription(NowPlaying.controlHint(NowPlaying.TIMER_LABEL,active));
+    }
     void extras(String[] plan){
         int count=plan.length-1,span=cw-inset*2,slot=Math.min(48,span/count);
         for(int i=0;i<count;i++){
@@ -472,6 +557,7 @@ final class RsDeck {
             int background=Math.min(42,slot-2);
             GradientDrawable fill=rounded(v.isSelected()?ACCENT:0x14ffffff,dp(15));
             if("lyrics".equals(plan[i+1])){lyricAction=v;lyricFill=fill;}
+            if("timer".equals(plan[i+1])){timerAction=v;timerFill=fill;}
             v.setBackground(new InsetDrawable(fill,
                 dp((slot-background)*.5f),dp((48-background)*.5f),dp((slot-background)*.5f),dp((48-background)*.5f)));
             m.layer(box,v,F,F,0,0,0);
@@ -481,6 +567,7 @@ final class RsDeck {
         FrameLayout shelf=m.add(m.body,new FrameLayout(m),F,96);
         int span=width-2*edge;
         LinearLayout button=m.layer(shelf,m.row(),span,72,0,left+edge,0);
+        stationButton=button;stationLabel=heading;
         // Keep both the station mark and track art on narrow phones.
         boolean compact=span<240&&Artwork.visible();
         int badge=compact?30:44;
@@ -494,7 +581,7 @@ final class RsDeck {
         m.spacer(button,compact?6:12);LinearLayout text=m.add(button,m.col(),0,W,1);
         TextView caption=m.add(text,m.one(heading,13,600,0xbfffffff),F,20);
         caption.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,TypedValue.COMPLEX_UNIT_DIP);
-        m.add(text,m.one(name,compact?16:18,800,WHITE),F,26);
+        stationName=m.add(text,m.one(name,compact?16:18,800,WHITE),F,26);
         if(Artwork.visible()&&showing!=null){
             int size=compact?32:span<302?40:48;
             m.spacer(button,compact?6:8);

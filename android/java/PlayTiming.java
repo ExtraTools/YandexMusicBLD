@@ -48,7 +48,10 @@ final class PlayTiming implements Runnable {
         begin=-1;deck=null;stallAt=0;started=0;warm=false;
     }
     private TraceLine details(){
+        // The service and Main share a looper. Sample the active UI at the
+        // time of this event, independently of display power or lock state.
         return new TraceLine().n("attempt",attempt).n("flow",deck==null?0:deck.flow)
+            .n("ui",Core.listener==null?0:1)
             .n("warm",warm?1:0).n("local",deck!=null&&deck.local?1:0)
             .n("prefix",deck!=null&&deck.reusedPrefix?1:0);
     }

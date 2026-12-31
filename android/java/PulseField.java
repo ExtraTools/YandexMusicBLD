@@ -21,6 +21,7 @@ final class PulseField {
     }
     final float[] jets=new float[COUNT*4];
     void update(float time,float bass,float middle,float treble,float attack){
+        float sway=sin(time*1.17f),settle=.171f*Math.min(1,time*2);
         for(int i=0;i<COUNT;i++){
             boolean tail=i==0||i==6;
             // Each acoustic band has its own group of nozzles. Attack
@@ -29,13 +30,15 @@ final class PulseField {
             // Keep the roots and nearly vertical rays anchored. The long
             // horizontal ribbon and the four diagonals carry the rhythm.
             boolean wing=i==1||i==5||i==7||i==10;
-            float drift=sin(i*1.41f+time*.65f)*sin(time*1.17f);
-            float pulse=.5f+.5f*sin(i*2.65f-time*2.61f);
-            float angle=ANGLE[i]+(tail?.012f:wing?.038f:.016f)*drift+
-                (tail?.052f:wing?.102f:.028f)*band*sin(i*2.42f+time*1.57f);
+            float drift=sin(i*1.41f+time*.65f)*sway;
+            // A silent band still drifts, but its angular impulse is zero.
+            // Only the four wings need the pulse for a separate attack.
+            float pulse=tail||band==0&&(!wing||attack==0)?0:.5f+.5f*sin(i*2.65f-time*2.61f);
+            float angle=ANGLE[i]+(tail?.012f:wing?.038f:.016f)*drift;
+            if(band!=0)angle+=(tail?.052f:wing?.102f:.028f)*band*sin(i*2.42f+time*1.57f);
             float reach=tail?1.014f+.016f*drift+.098f*band:
                 wing?1f+.072f*drift+(.25f+.322f*pulse)*band+(.13f+.24f*(1-pulse))*attack
-                    -.171f*Math.min(1,time*2):
+                    -settle:
                 1f+.043f*drift+(.079f+.044f*pulse)*band+.028f*attack;
             int k=4*i;
             jets[k]=(float)Math.cos(angle);jets[k+1]=sin(angle);

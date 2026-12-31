@@ -18,9 +18,11 @@ class HistoryTests(unittest.TestCase):
             out = Path(tmp) / 'notes'
             history.write(out)
             rows = [line.split('\t') for line in out.read_text(encoding='utf-8').splitlines()]
-        self.assertEqual([int(row[1]) for row in rows], [14, 13, 12, 11, 10, 9, 8, 6, 5, 4, 3, 2])
-        self.assertEqual(rows[1][0], '0.1.1cbt10p1')
-        self.assertIn('Номер CBT5 пропущен', rows[6][2])
+        self.assertEqual([(r[0],int(r[1])) for r in rows], [('0.1.2',15),('0.1.1',14),('0.1.0',2)])
+        old = history.preview_records(self.text, '0.1.1', '0.1.1', 14)
+        self.assertEqual([r[1] for r in old], [13,12,11,10,9,8,6,5,4,3])
+        self.assertEqual(old[0][0], '0.1.1cbt10p1')
+        self.assertIn('Номер CBT5 пропущен', ' '.join(old[5][2]))
         self.assertNotIn('CBT5', rows[0][2])
         self.assertNotIn('CBT5', rows[-1][2])
         self.assertEqual(len(set(row[0] for row in rows)), len(rows))
@@ -39,8 +41,8 @@ class HistoryTests(unittest.TestCase):
                 history.preview_records(self.text.replace(old, new), '0.1.1', '0.1.1', 14)
 
     def test_not_a_hotfix(self):
-        for version in ('0.1.1cbt10p0', '0.1.1cbt10p01', '0.1.1cbt10p', '0.1.1p1', '0.1.1cbt10p1p2'):
-            with self.subTest(version=version), patch.object(history, 'current_version', return_value=(version, 14)):
+        for version in ('0.1.2cbt10p0', '0.1.2cbt10p01', '0.1.2cbt10p', '0.1.2p1', '0.1.2cbt10p1p2'):
+            with self.subTest(version=version), patch.object(history, 'current_version', return_value=(version, 15)):
                 with self.assertRaises(ValueError):
                     history.write(None)
 

@@ -3,12 +3,14 @@ package app.local.yandexmusicbld;
 import android.content.Context;
 import android.graphics.*;
 import android.os.SystemClock;
+import android.view.Choreographer;
 import android.view.ViewTreeObserver;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import android.graphics.drawable.GradientDrawable;
+import java.lang.ref.WeakReference;
 import static app.local.yandexmusicbld.Art.*;
 import static app.local.yandexmusicbld.Core.*;
 import static app.local.yandexmusicbld.Main.F;
@@ -17,6 +19,11 @@ import static app.local.yandexmusicbld.Main.W;
 /** Profile artwork is a single fixed scene. Camera and layout scale with
  * the safe insets while avatar, controls and name stay native and static. */
 final class ProfileBanner extends FrameLayout {
+    private static WeakReference<ProfileBanner> attached=new WeakReference<>(null);
+    static void transport(Main host){
+        ProfileBanner banner=attached.get();
+        if(banner!=null&&banner.host==host&&Playback.playing())banner.wake();
+    }
     private static Bitmap wordmark;
     private static Bitmap brand(Main m){
         if(wordmark==null){
@@ -65,13 +72,12 @@ final class ProfileBanner extends FrameLayout {
     private final ProfileAudio spectrum=new ProfileAudio();
     private final Rect visible=new Rect();
     private final FramePacer pacer=new FramePacer(on("limit")?Math.max(15,Math.min(30,number("fps",30))):30);
-    private final ViewTreeObserver.OnScrollChangedListener scroll=()->{
-        if(!this.scheduled&&getLocalVisibleRect(visible))wake();
-    };
-    private final Runnable frame=this::drawNext;
+    private final ViewTreeObserver.OnScrollChangedListener scroll=this::scrollChanged;
+    private final Choreographer scheduler=Choreographer.getInstance();
+    private final Choreographer.FrameCallback frame=this::drawNext;
     private final Main host;
     private final int inset;
-    private boolean scheduled,emptyFrame;
+    private boolean scheduled,emptyFrame,resting;
     private long revealed,previous;
     private float phase;
     private PulseChrome artwork;
@@ -96,17 +102,29 @@ final class ProfileBanner extends FrameLayout {
     }
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();
+        if(surface==null)return;
+        attached=new WeakReference<>(this);
         if(getDisplay()!=null)pacer.reset(getDisplay().getRefreshRate());
         getViewTreeObserver().addOnScrollChangedListener(scroll);wake();
     }
     @Override protected void onDetachedFromWindow(){
-        getViewTreeObserver().removeOnScrollChangedListener(scroll);
+        if(attached.get()==this)attached.clear();
+        if(surface!=null)getViewTreeObserver().removeOnScrollChangedListener(scroll);
         stopFrame();super.onDetachedFromWindow();
     }
     private void stopFrame(){
-        if(scheduled)removeCallbacks(frame);
-        scheduled=false;previous=0;spectrum.stop();
+        if(scheduled)scheduler.removeFrameCallback(frame);
+        scheduled=resting=false;previous=0;spectrum.stop();
         if(surface!=null)surface.suspend();
+    }
+    private boolean sceneVisible(){
+        return getLocalVisibleRect(visible)&&visible.bottom>target.top&&visible.top<target.bottom;
+    }
+    private void scrollChanged(){
+        if(scheduled)return;
+        if(sceneVisible()){
+            if(!resting)wake();
+        }else if(resting)stopFrame();
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
@@ -165,14 +183,22 @@ final class ProfileBanner extends FrameLayout {
     }
     void wake(){
         if(surface==null||scheduled||!isAttachedToWindow())return;
-        scheduled=true;postOnAnimation(frame);
+        scheduled=true;scheduler.postFrameCallback(frame);
     }
-    private void drawNext(){
+    private void drawNext(long vsync){
         scheduled=false;
         if(!host.active||!"profile".equals(host.page)||!hasWindowFocus()||!isShown()
-                ||getWindowVisibility()!=VISIBLE||!getLocalVisibleRect(visible)||!allowEffects()
+                ||getWindowVisibility()!=VISIBLE||!sceneVisible()||!allowEffects()
                 ||!surface.available()||artwork==null){stopFrame();return;}
         long now=SystemClock.uptimeMillis();
+        boolean playing=Playback.playing();
+        if(!pacer.animate(now,playing,!playing&&surface.canRest())){
+            // Keep the last full-size frame and phase, with no polling timer.
+            // Playback notifications wake us. Hiding still releases EGL.
+            resting=true;previous=0;spectrum.stop();
+            return;
+        }
+        resting=false;
         float dt=previous==0?0:Math.min(.10f,(now-previous)*.001f);
         previous=now;
         surface.resume();
@@ -182,7 +208,7 @@ final class ProfileBanner extends FrameLayout {
         phase+=dt*spectrum.speed();
         surface.submit(artwork.shader,phase,spectrum);
         scheduled=true;
-        postOnAnimationDelayed(frame,pacer.delayMillis(getDrawingTime()*1_000_000L,System.nanoTime()));
+        scheduler.postFrameCallbackDelayed(frame,pacer.delayMillis(vsync,System.nanoTime()));
     }
     @Override protected void onMeasure(int ws,int hs){
         super.onMeasure(ws,hs);

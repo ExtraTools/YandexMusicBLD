@@ -189,19 +189,31 @@ final class Journal {
         int max=LogStore.MAX_ROW-prefix.length()-suffix.length();
         if(fields.length()>max)fields=fields.substring(0,Math.max(0,fields.lastIndexOf(' ',max)));
         String line=prefix+fields+suffix;
-        if(tag.equals("crash")||tag.equals("process_exit_error")){
-            synchronized(files){
-                String prior=files.pinned();
-                if(time>=LogEvent.failureTime(prior)&&LogEvent.failure(line)){
-                    latest=line;
-                    try{files.pin(line);}catch(IOException ignored){}
+        try{
+            if(tag.equals("crash")||tag.equals("process_exit_error")){
+                // A crash can arrive outside the writer queue. A snapshot
+                // or clear should see the marker and the row together.
+                synchronized(files){
+                    String prior=files.pinned();
+                    if(time>=LogEvent.failureTime(prior)&&LogEvent.failure(line)){
+                        latest=line;
+                        try{files.pin(line);}catch(IOException ignored){}
+                    }
+                    files.append(line);
                 }
-            }
-        }
-        try{files.append(line);}catch(IOException e){lost.addAndGet(dropped);throw e;}
+            }else files.append(line);
+        }catch(IOException e){lost.addAndGet(dropped);throw e;}
     }
     static void clear(Consumer<Boolean> cb){
-        worker.execute(()->{boolean ok=files.clear();if(ok){latest="";lost.set(0);rememberPeriod();}Net.ui.post(()->cb.accept(ok));});
+        worker.execute(()->{
+            boolean ok;
+            synchronized(files){
+                ok=files.clear();
+                if(ok){latest="";lost.set(0);}
+            }
+            if(ok)rememberPeriod();
+            Net.ui.post(()->cb.accept(ok));
+        });
     }
     static void recent(Consumer<String> cb){recent(false,cb);}
     static void recent(boolean issues,Consumer<String> cb){

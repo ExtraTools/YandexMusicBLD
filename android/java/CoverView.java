@@ -10,8 +10,28 @@ import android.widget.ImageView;
  * Transitions are confined to detail art. A recycled list row never carries
  * an old song into a new binding, or runs an animator while scrolling. */
 class CoverView extends ImageView {
-    private final Path mask=new Path();
+    private Path mask;
+    // Keep the row's background across rebinds. A custom hero background
+    // replaces the panel outright, with no second drawable held by this view.
+    private static final class Panel extends GradientDrawable {
+        final int color,radius;
+        Panel(int color,int radius){
+            this.color=color;this.radius=radius;
+            setColor(color);setCornerRadius(radius);
+        }
+    }
+    void coverBackground(int color,int radius,boolean keepCustom){
+        Drawable current=getBackground();
+        if(current instanceof Panel){
+            Panel panel=(Panel)current;
+            if(panel.color==color&&panel.radius==radius)return;
+        }else if(keepCustom)return;
+        setBackground(new Panel(color,radius));
+    }
     private boolean detail,restore;
+    // A failed full-size request can leave a perfectly valid thumbnail on
+    // screen. Keep that information on the view, even across a cache trim.
+    boolean retryArtwork;
     private Runnable request;
     private final Runnable bind=()->{
         Runnable work=request;request=null;
@@ -19,7 +39,7 @@ class CoverView extends ImageView {
     };
     void schedule(Runnable work){
         if(request==null&&isAttachedToWindow())postOnAnimation(bind);
-        request=work;restore=false;
+        request=work;restore=false;retryArtwork=false;
     }
     // A ListView can detach a fixed header until the user scrolls back
     // to it. Its adapter does not bind that same view a second time.
@@ -28,6 +48,7 @@ class CoverView extends ImageView {
     }
     void pendingImage(){setImageDrawable(null);}
     void cancelRequest(){
+        retryArtwork=false;
         if(request!=null){removeCallbacks(bind);request=null;restore=false;}
     }
     private Bitmap thumbnail;
@@ -37,6 +58,7 @@ class CoverView extends ImageView {
     CoverView detail(){detail=true;return this;}
     boolean detailArt(){return detail;}
     void resetBinding(){
+        Artwork.recycled(getTag());
         finish();
         cancelRequest();
     }
@@ -45,6 +67,7 @@ class CoverView extends ImageView {
         thumbnail=null;
     }
     void loaded(Bitmap bitmap){
+        retryArtwork=false;
         if(getDrawable() instanceof BitmapDrawable&&((BitmapDrawable)getDrawable()).getBitmap()==bitmap)return;
         if(!detail||!isShown()||getWidth()<=0||!RsStrip.effects()){
             finish();
@@ -76,6 +99,7 @@ class CoverView extends ImageView {
         // The home carousel and its covers can be reattached in the same
         // traversal. A pending binding belongs to the view, not its parent.
         if(request!=null)removeCallbacks(bind);
+        Artwork.recycled(getTag());
         finish();super.onDetachedFromWindow();
     }
     @Override protected void onDraw(Canvas c){
@@ -97,6 +121,7 @@ class CoverView extends ImageView {
         }
         float r=((GradientDrawable)getBackground()).getCornerRadius();
         if(r<=0){super.draw(canvas);return;}
+        if(mask==null)mask=new Path();
         mask.rewind();mask.addRoundRect(0,0,getWidth(),getHeight(),r,r,Path.Direction.CW);
         int start=canvas.save();
         canvas.clipPath(mask);super.draw(canvas);canvas.restoreToCount(start);

@@ -23,6 +23,7 @@ final class Deck {
     long seekAt;
     final int epoch=Net.epoch;
     final String quality=get("quality");
+    private final String owner=Net.uid();
     final Playback service;
     private volatile boolean closed;
     boolean opening(){return !closed&&!ready;}
@@ -33,6 +34,16 @@ final class Deck {
     boolean redirectToDownload(){
         return opening()&&("cache".equals(medium)||!localOnly&&!local&&!directOnly&&
             (resolving.compareAndSet(true,false)||"stream".equals(medium)));
+    }
+    // A download can finish while this deck keeps playing from RAM. Use
+    // it at the next explicit rewind, unless this deck already has every
+    // byte on disk or is the direct fallback from a broken saved copy.
+    Net.Stream restartFallback(){
+        if(!ready||local||directOnly||epoch!=Net.epoch||!"stream".equals(medium)
+                ||cache!=null&&(cache.published()||cache.usingDownload())||!url.startsWith("https://")||!Offline.saved(track)
+                ||!quality.equals(get("quality"))||!owner.equals(Net.uid())||!Net.signed()
+                ||Transfers.removing(owner,track))return null;
+        return new Net.Stream(url,label,"");
     }
     private volatile MediaRequest openingRequest;
     private FirstWave.Link link;
@@ -73,7 +84,11 @@ final class Deck {
         });
     }
     boolean prefixOnly(){return prefixOnly;}
-    boolean hasPrefix(){return prefixOnly&&lead!=null&&lead.hasPrefix();}
+    boolean currentPrefix(){
+        return !closed&&epoch==Net.epoch&&quality.equals(get("quality"))&&owner.equals(Net.uid())
+            &&Net.signed()&&on("preload")&&!on("offline");
+    }
+    boolean hasPrefix(){return prefixOnly&&media==null&&lead!=null&&lead.hasPrefix()&&currentPrefix();}
     void prefetch(int budget){
         speculative=true;
         prefixOnly=true;
@@ -95,6 +110,7 @@ final class Deck {
     // before bind() has published the player to the main looper.
     private volatile StreamCache openingStream;
     boolean ready,local,buffering,holdPrefetch;
+    private boolean started;
     int startAt,lastPosition,knownDuration,seekRevision;
     boolean retried;
     // A stream retry may discover a new download. Keep its original URL
@@ -241,9 +257,9 @@ final class Deck {
                     }
                     try(RandomAccessFile opened=input){
                         sizeBytes=opened.length();
+                        try{metadata=AudioHeader.inspect(opened);}catch(IOException ignored){}
                         p.setDataSource(opened.getFD());
                     }
-                    try{metadata=AudioHeader.inspect(file);}catch(IOException ignored){}
                     if("offline".equals(medium)&&metadata==null)fmt=DownloadStore.label(Net.uid(),track.id);
                 }
                 else if(data!=null){sizeBytes=data.getSize();p.setDataSource(data);}
@@ -282,19 +298,25 @@ final class Deck {
         }
     }
     private void reject(String why){Net.ui.post(()->{if(!closed)service.deckError(this,why);});}
+    void completed(MediaPlayer player){
+        if(closed||player!=media)return;
+        // Previous may have restarted this same player while its old
+        // completion waited on the looper. The rewind owns it until
+        // SeekComplete. Do not advance or lose the pending pause.
+        if(seekAt>0&&lastPosition==0)return;
+        started=false;service.complete(this);
+    }
     // Deck creation runs on our non-looper executor. MediaPlayer delivers
     // callbacks on Android's main looper. A very fast local source can
     // report Prepared before the worker hands over ownership. Queue only
     // those early callbacks, in order, and ignore them after a skip.
     private void prepare(MediaPlayer handle,PendingEvents events) throws IOException {
         handle.setOnPreparedListener(p->events.deliver(()->prepared(p)));
-        handle.setOnCompletionListener(p->events.deliver(()->{
-            if(!closed&&p==media)service.complete(this);
-        }));
+        handle.setOnCompletionListener(p->events.deliver(()->completed(p)));
         handle.setOnErrorListener((p,what,extra)->{
             events.deliver(()->{
                 if(closed||p!=media)return;
-                ready=false;
+                started=ready=false;
                 Journal.event("media_error",extra,Journal.span(openedAt).n("flow",flow).n("what",what).n("position",lastPosition));
                 service.decoderError(this,what,extra);
             });
@@ -396,6 +418,10 @@ final class Deck {
     private void identify(){
         if(cache!=null)metadata=cache.audio();
         if(metadata!=null)applyHeader(metadata);
+        // A decoded header plus a known rate already contains every field
+        // used below. Avoid a synchronous trip to the media service before
+        // start(). Keep the platform fallback for incomplete containers.
+        if(metadata!=null&&metadata.hz>0&&channels>0&&measured&&label.contains("кбит/с"))return;
         try{
             for(MediaPlayer.TrackInfo info:media.getTrackInfo()){
                 if(info.getTrackType()!=MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO)continue;
@@ -435,6 +461,17 @@ final class Deck {
     }
     private long positionAt=-1;
     void resetClock(){positionAt=-1;}
+    void start(){
+        media.start();
+        if(cache!=null)cache.markStarted();
+        started=true;resetClock();
+    }
+    void pause(){
+        // A sleep deadline can expire after Prepared, before the first
+        // start. Pausing an unstarted decoder puts it in the error state.
+        if(started)media.pause();
+        started=false;resetClock();
+    }
     int position(){
         if(!ready)return lastPosition;
         // Transport, notification, journal and session routinely ask in
@@ -500,7 +537,13 @@ final class Deck {
         if(signalRequest!=null)signalRequest.cancel();
         if(link!=null)link.cancel();
         if(lead!=null)lead.cancel();
-        if(ready)try{media.setVolume(0,0);if(media.isPlaying())media.pause();}catch(Exception ignored){}
+        // Unplayed preloads and paused/completed decks are silent. Only
+        // silence a started deck here, before asynchronous release. An
+        // isPlaying() round trip can race an earlier start or buffering.
+        if(ready&&started){
+            volume(0f);
+            try{pause();}catch(IllegalStateException ignored){}
+        }
         unshape();releaseEffects();ready=false;
         dispose(media,cache);media=null;cache=null;
     }

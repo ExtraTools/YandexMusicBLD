@@ -28,7 +28,7 @@ final class Updates {
     static String message="";
     static volatile boolean checking,staging,cancellable,cancelled,automaticStage;
     private static long networkAt;
-    static String version="0.1.1",verifiedVersion="";
+    static String version="0.1.2",verifiedVersion="";
     private static volatile int installedCode;
     private static String installedName;
     private static volatile String verifiedDigest="";
@@ -201,10 +201,15 @@ final class Updates {
     }
     // The local feed can contain up to 100 releases. Do asset I/O and
     // parsing alongside the library restore, before the first screen binds.
+    private static SharedPreferences historyFile;
+    private static synchronized SharedPreferences historyFile(){
+        if(historyFile==null)historyFile=LargePreferences.split(prefs,app.getSharedPreferences("bld-releases",0),false,"");
+        return historyFile;
+    }
     static List<Release> readHistory(){
         try{
             readBundled();
-            String saved=get("releaseRows");
+            String saved=historyFile().getString("releaseRows","");
             return saved.isEmpty()?Collections.emptyList():parse(saved);
         }catch(Exception e){
             Journal.event("release_cache_invalid",0);return Collections.emptyList();
@@ -251,13 +256,47 @@ final class Updates {
         }
         if(!get("verifiedDigest").isEmpty())resetPrepared();
     }
-    // A scheduled job may start without an Activity or a library.
-    static void restore(){
+    // Main thread only. A scheduled job can be reading the cache when
+    // the Activity opens. Reserve the automatic check for that job only.
+    private static JobParameters restoringJob;
+    private static boolean openPending;
+    private static boolean releaseRestore(JobParameters job){
+        if(restoringJob!=job)return false;
+        restoringJob=null;return true;
+    }
+    // A cold job may be stopped or lose eligibility after onOpen yielded
+    // to it. Only retry the foreground request while its UI is active.
+    private static void retryOpen(){
+        if(!openPending)return;
+        openPending=false;
+        Main main=host.get();
+        if(main!=null&&main.active)onOpen();
+    }
+    static void stopRestore(JobParameters job){
+        if(releaseRestore(job))retryOpen();
+    }
+    static boolean restore(JobParameters job,java.util.function.Consumer<Boolean> done){
         restorePrepared();
-        if(entries.isEmpty())acceptHistory(readHistory());
+        if(!entries.isEmpty()){done.accept(true);return true;}
+        Runnable read=()->{
+            List<Release> rows=readHistory();
+            Net.ui.post(()->{
+                boolean reserved=releaseRestore(job);
+                if(reserved)acceptHistory(rows);
+                done.accept(reserved);
+                if(reserved)retryOpen();
+            });
+        };
+        try{Net.io.execute(read);}
+        catch(java.util.concurrent.RejectedExecutionException unavailable){return false;}
+        // The posted callback cannot run until this main-thread call returns.
+        // A rejected submission therefore never leaves a reservation.
+        restoringJob=job;
+        return true;
     }
     static void onOpen(){
         if(!on("checkOnOpen")||on("offline")||checking||staging)return;
+        if(restoringJob!=null){openPending=true;return;}
         String decision=call("checkOnOpen","checkOnOpen",1,"updateWifi",get("updateWifi"),
             "wifi",Net.transport()==2?1:0,"last",get("lastCheck"),"now",System.currentTimeMillis()/1000);
         if("check".equals(decision))check(true,()->{if(checked&&on("checkOnOpen"))notifyRelease();});
@@ -267,6 +306,9 @@ final class Updates {
             if(!automatic&&on("offline")){message="Офлайн-режим включён";updatePart(UI_RELEASES);}
             if(after!=null)after.run();return;
         }
+        // A manual check can finish before the pending cache read returns.
+        openPending=false;
+        if(!automatic)restoringJob=null;
         put("lastCheck",String.valueOf(System.currentTimeMillis()/1000));
         long began=Journal.now();
         checking=true;checked=false;failed=false;Journal.event("update_start",automatic?1:0);
@@ -282,8 +324,8 @@ final class Updates {
                     Journal.event("update_result",list.size(),Journal.span(began).n("available",next==null?0:next.code));
                     // A large successful response supersedes the older feed,
                     // even if only bundled notes can be kept for offline use.
-                    if(raw.length()<=300000)put("releaseRows",raw);
-                    else prefs.edit().remove("releaseRows").apply();
+                    if(raw.length()<=300000)historyFile().edit().putString("releaseRows",raw).apply();
+                    else historyFile().edit().remove("releaseRows").apply();
                     message=next!=null?"Доступна версия "+next.version:list.isEmpty()?"В канале Alpha пока нет сборок":"Установлена последняя версия";
 
                     finishCheck(after);

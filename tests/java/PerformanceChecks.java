@@ -52,7 +52,11 @@ final class PerformanceChecks {
             View root=m.getWindow().getDecorView();
             root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
                 public boolean onPreDraw(){
-                    if(target.equals(m.page)&&m.body.getWidth()>0&&m.root.isShown()){
+                    // A restored ListView may not measure its offscreen header
+                    // (m.body). Check the visible viewport for the active page.
+                    View viewport=m.list==null?m.scroll:m.list;
+                    if(target.equals(m.page)&&viewport!=null&&viewport.isShown()
+                            &&viewport.getWidth()>0&&viewport.getHeight()>0){
                         latency.set(now()-start.get());
                         root.getViewTreeObserver().removeOnPreDrawListener(this);
                     }

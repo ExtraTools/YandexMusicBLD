@@ -10,7 +10,10 @@ final class CacheFiles {
     private static final long STREAM_AGE=TimeUnit.DAYS.toMillis(7);
     private static final long PART_AGE=TimeUnit.DAYS.toMillis(1);
     static boolean fresh(File file,long now){
-        return file.length()>0&&file.lastModified()>=now-STREAM_AGE;
+        return fresh(file,now,file.length());
+    }
+    static boolean fresh(File file,long now,long bytes){
+        return bytes>0&&file.lastModified()>=now-STREAM_AGE;
     }
     // Read modification times once. File.lastModified inside a comparator
     // causes O(n log n) filesystem queries and a moving sort order on hits.
@@ -20,8 +23,8 @@ final class CacheFiles {
         Entry(File f){file=f;time=f.lastModified();size=f.length();}
         public int compareTo(Entry other){return Long.compare(time,other.time);}
     }
-    static void streams(File dir,long maximum,long now,Consumer<String> expired){
-        streams(dir,maximum,now,expired,null);
+    static boolean streams(File dir,long maximum,long now,Consumer<String> expired){
+        return streams(dir,maximum,now,expired,null);
     }
     static boolean streams(File dir,long maximum,long now,Consumer<String> expired,File reserved){
         File[] files=dir.listFiles();if(files==null)return false;

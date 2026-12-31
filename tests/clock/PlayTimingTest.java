@@ -21,6 +21,10 @@ final class Journal {
     }
 }
 
+final class Core {
+    static Object listener;
+}
+
 final class Deck {
     final int flow=PlayTiming.flow();
     boolean ready=true,local,reusedPrefix;
@@ -287,17 +291,19 @@ public final class PlayTimingTest {
         quiet();
         deck.readMs=40;
         h.tick(2500);
-        expect("clock_stalled 2540","position_read_ms=40");
+        expect("clock_stalled 2540","position_read_ms=40","ui=0");
+        Core.listener=new Object();
         Playback.buffering=true;
         h.tick(2500);
         quiet(); // Buffering alone is no evidence that the media clock resumed.
         Playback.buffering=false;
         deck.pos+=100;
         h.tick(2500);
-        expect("clock_resumed 7580","position_read_ms=40","position=2632");
+        expect("clock_resumed 7580","position_read_ms=40","position=2632","ui=1");
+        Core.listener=null;
         deck.readMs=0;
         h.tick(5000);
-        expect("clock_stalled 2500");
+        expect("clock_stalled 2500","ui=0");
         timing.stop();
         expect("stall_interrupted 5000");
         idle();

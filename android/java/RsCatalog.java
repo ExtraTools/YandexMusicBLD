@@ -129,11 +129,6 @@ final class RsCatalog {
         }
         return Browse.read(kind,q);
     }
-    private static final class Section {
-        final String title;
-        final List<Entry> items=new ArrayList<>();
-        Section(String name){title=name;}
-    }
     static void empty(Main host,LinearLayout parent,boolean search,String text){
         LinearLayout block=host.add(parent,host.col(),F,W);
         block.setMinimumHeight(dp(196));
@@ -172,19 +167,22 @@ final class RsCatalog {
             detail.setPadding(dp(16),0,dp(16),dp(16));detail.setTextIsSelectable(true);
             return;
         }
-        List<Section> sections=new ArrayList<>();
-        Section part=null;
+        // The source is replaced as a whole, not edited under the adapter.
+        // Keep only tab boundaries instead of copying every entry on redraw.
+        List<String> names=new ArrayList<>();
+        List<List<Entry>> sections=new ArrayList<>();
+        int at=0,start=0;
+        String title="";
         for(Entry entry:data){
             if(entry.type.equals("@tab")){
-                part=new Section(entry.title);sections.add(part);continue;
+                if(at>0){names.add(title);sections.add(data.subList(start,at));}
+                title=entry.title;start=at+1;
             }
-            if(part==null){part=new Section("");sections.add(part);}
-            part.items.add(entry);
+            at++;
         }
+        if(at>0){names.add(title);sections.add(start==0?data:data.subList(start,at));}
         browser.catalogTab=Math.max(0,Math.min(browser.catalogTab,sections.size()-1));
-        if(!sections.isEmpty()&&!sections.get(0).title.isEmpty()){
-            List<String> names=new ArrayList<>();
-            for(Section s:sections)names.add(s.title);
+        if(!names.isEmpty()&&!names.get(0).isEmpty()){
             chips(m,m.body,names,browser.catalogTab,i->{
                 if(!m.page.equals("browse")||!browser.section.equals(kind)||browser.catalogTab==i)return;
                 int direction=i>browser.catalogTab?1:-1;
@@ -193,8 +191,8 @@ final class RsCatalog {
             });
             m.spacer(m.body,10);
         }
-        List<Entry> cards=sections.isEmpty()?Collections.emptyList():sections.get(browser.catalogTab).items;
-        if(kind.equals("playlists"))cards=Browse.ordered(cards,number("listSort",0));
+        List<Entry> cards=sections.isEmpty()?Collections.emptyList():sections.get(browser.catalogTab);
+        if(kind.equals("playlists"))cards=browser.playlistRows(cards);
         if(cards.isEmpty()){
             empty(m,m.body,false,"Здесь пока пусто");
             if(kind.equals("playlists")){
@@ -321,14 +319,17 @@ final class RsCatalog {
             setOnLongClickListener(v->entry!=null&&isAttachedToWindow()&&browser.extra(entry));
         }
         void bind(Entry value){
+            boolean changed=entry!=value;
             setTag(value);entry=value;
             setVisibility(value==null?INVISIBLE:VISIBLE);
-            if(value==null){art.setTag(null);art.setImageDrawable(null);return;}
+            if(value==null){art.resetBinding();art.setTag(null);art.setImageDrawable(null);return;}
             boolean round=value.type.equals("artist");
-            label.setText(value.title);detail.setText(kind.equals("dislikes")&&round?"":value.sub);
-            label.setGravity(Gravity.TOP|(round&&grid?Gravity.CENTER_HORIZONTAL:Gravity.LEFT));
-            detail.setGravity(Gravity.TOP);detail.setVisibility(round&&grid?GONE:VISIBLE);
-            setContentDescription(value.title+(value.sub.isEmpty()||round&&grid?"":", "+value.sub));
+            if(changed){
+                label.setText(value.title);detail.setText(kind.equals("dislikes")&&round?"":value.sub);
+                label.setGravity(Gravity.TOP|(round&&grid?Gravity.CENTER_HORIZONTAL:Gravity.LEFT));
+                detail.setGravity(Gravity.TOP);detail.setVisibility(round&&grid?GONE:VISIBLE);
+                setContentDescription(value.title+(value.sub.isEmpty()||round&&grid?"":", "+value.sub));
+            }
             if(Artwork.visible()){
                 value.bind(art,Math.max(100,Math.min(600,dp(edge))));
                 art.setClipToOutline(true);

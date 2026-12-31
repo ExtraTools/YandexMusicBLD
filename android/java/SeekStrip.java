@@ -36,6 +36,7 @@ final class SeekStrip extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
     void pulse(){if(running&&duration>0)invalidate();}
+    boolean interpolates(){return running&&duration>0;}
     int playhead(long now){return clock!=null&&running&&duration>0?clock.position(now):-1;}
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);

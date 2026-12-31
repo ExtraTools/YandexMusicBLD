@@ -22,17 +22,27 @@ final class AudioHeader {
     }
     static AudioHeader inspect(File file)throws IOException{
         try(RandomAccessFile in=new RandomAccessFile(file,"r")){
-            int offset=(int)Math.min(in.length(),8192L);
+            return inspect(in);
+        }
+    }
+    /** Inspect the exact file selected by the player. A cache entry can be
+     * renamed to a download or unlinked while the descriptor remains valid. */
+    static AudioHeader inspect(RandomAccessFile in)throws IOException{
+        long start=in.getFilePointer();
+        try{
+            if(start!=0)in.seek(0);
+            long length=in.length();
+            int offset=(int)Math.min(length,8192L);
             byte[] head=new byte[offset];in.readFully(head);
             AudioHeader kind=read(head,offset);
             if(kind.hz>0)return kind;
-            if(kind.suffix.equals("mp3")&&tagEnd(head)>offset-4&&tagEnd(head)<in.length()-8){
+            if(kind.suffix.equals("mp3")&&tagEnd(head)>offset-4&&tagEnd(head)<length-8){
                 in.seek(tagEnd(head));
                 int len=in.read(head);
                 if(len>=12&&mpeg(head,0))return read(head,len);
             }
             if(kind.suffix.equals("m4a")){
-                long pos=0,limit=in.length();
+                long pos=0,limit=length;
                 for(int i=0;i<64&&limit-pos>=8;i++){
                     in.seek(pos);long size=Integer.toUnsignedLong(in.readInt());int key=in.readInt();
                     int header=8;
@@ -46,7 +56,7 @@ final class AudioHeader {
                 }
             }
             return kind;
-        }
+        }finally{in.seek(start);}
     }
     // A direct MediaPlayer URL has no RangeFile. Inspect at most the first
     // block and one targeted block (large ID3 tag or trailing MP4 index).

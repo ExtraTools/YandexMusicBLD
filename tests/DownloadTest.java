@@ -40,9 +40,174 @@ public final class DownloadTest {
         file[18]=10;file[19]=(byte)196;file[20]=64;
         return file;
     }
+    static final int PREFIX=231111;
+    static final String VALID="\"same\"";
+    static void partial(DownloadFile task,byte[] bytes)throws Exception{
+        Reply reply=new Reply(bytes,-1,VALID);
+        reply.available=PREFIX;
+        try{
+            task.transfer("lossless",pos->reply,c->{},()->true);
+            throw new AssertionError("short body accepted");
+        }catch(EOFException expected){expect(reply.disconnected);}
+    }
+    static void resumeFailures(Path dir)throws Exception{
+        File target=dir.resolve("saved.data").toFile();
+        Path part=Path.of(target+".part"),meta=Path.of(target+".meta");
+        DownloadFile task=new DownloadFile(target);
+        byte[] source=flac(),replacement=flac();
+        List<Long> requests=new ArrayList<>();
+        partial(task,source);
+        byte[] sidecar=Files.readAllBytes(meta);
+        for(IOException failure:new IOException[]{new SocketTimeoutException(),new IOException("HTTP 429"),
+                new IOException("HTTP 451"),new IOException("HTTP 503"),new InterruptedIOException()}){
+            requests.clear();
+            try{
+                task.transfer("lossless",at->{requests.add(at);throw failure;},c->{},()->true);
+                throw new AssertionError("refusal ignored");
+            }catch(IOException expected){expect(expected==failure);}
+            expect(requests.equals(List.of((long)PREFIX)));
+            expect(Arrays.equals(Arrays.copyOf(source,PREFIX),Files.readAllBytes(part)));
+            expect(Arrays.equals(sidecar,Files.readAllBytes(meta)));
+        }
+        // A bodyless replacement, a cancellation before restart and a malformed
+        // full response must leave the old validator paired with its own bytes.
+        for(int mode=0;mode<7;mode++){
+            final int test=mode;
+            requests.clear();
+            Reply refused=new Reply(replacement,-1,"\"other\""){
+                @Override public int getResponseCode(){return test==0?429:test==1?451:200;}
+                @Override public String getHeaderField(String key){
+                    if(!key.equals("Content-Range"))return super.getHeaderField(key);
+                    return test==3?"bytes 128-356999/357000":null;
+                }
+                @Override public long getContentLengthLong(){
+                    return test==4?1073741825L:super.getContentLengthLong();
+                }
+                @Override public InputStream getInputStream(){
+                    if(test!=2)throw new AssertionError("invalid response opened");
+                    return new ByteArrayInputStream(new byte[0]);
+                }
+            };
+            boolean[] active={true};
+            try{
+                task.transfer("lossless",at->{
+                    requests.add(at);
+                    if(test==5)active[0]=false;
+                    return refused;
+                },c->{if(c!=null&&test==6)active[0]=false;},()->active[0]);
+                throw new AssertionError("rejected body published");
+            }catch(IOException expected){expect(refused.disconnected);}
+            expect(requests.equals(List.of((long)PREFIX)));
+            expect(Arrays.equals(Arrays.copyOf(source,PREFIX),Files.readAllBytes(part)));
+            expect(Arrays.equals(sidecar,Files.readAllBytes(meta)));
+            expect(!target.exists());
+        }
+        requests.clear();
+        task.transfer("lossless",at->{requests.add(at);return new Reply(source,at,VALID);},c->{},()->true);
+        expect(Arrays.equals(source,Files.readAllBytes(target.toPath()))&&requests.equals(List.of((long)PREFIX)));
+        expect(task.completed().matches(VALID,"https://example.invalid/fixture"));
+        // A redirect to a different resource can reuse an ETag and length.
+        // Old sidecars without a fingerprint also need a safe full response.
+        for(boolean legacy:new boolean[]{false,true}){
+            partial(task,source);
+            if(legacy){
+                byte[] fullMeta=Files.readAllBytes(meta);
+                Files.write(meta,Arrays.copyOf(fullMeta,fullMeta.length-32));
+            }
+            expect(task.completed()==null);
+            requests.clear();
+            task.transfer("lossless",at->{
+                requests.add(at);
+                return new Reply(replacement,at,VALID){
+                    {url=new URL("https://example.invalid/another");}
+                };
+            },c->{},()->true);
+            expect(requests.equals(legacy?List.of(-1L):List.of((long)PREFIX,-1L)));
+            expect(Arrays.equals(replacement,Files.readAllBytes(target.toPath())));
+            expect(task.completed().matches(VALID,"https://example.invalid/another"));
+        }
+        // A server ignoring Range may already have returned the entire
+        // new representation. Don't fetch it twice or append to old data.
+        partial(task,source);
+        requests.clear();
+        Reply full=new Reply(replacement,-1,"\"new\""){
+            @Override public String getHeaderField(String name){
+                return name.equals("Content-Range")?null:super.getHeaderField(name);
+            }
+        };
+        task.transfer("lossless",at->{requests.add(at);return full;},c->{},()->true);
+        expect(task.completed().matches("\"new\"","https://example.invalid/fixture"));
+        expect(requests.equals(List.of((long)PREFIX))&&full.disconnected);
+        expect(Arrays.equals(replacement,Files.readAllBytes(target.toPath())));
+        // Test an actual HTTP reply and the exception used by the Net adapter.
+        for(boolean adapter:new boolean[]{false,true}){
+            partial(task,source);
+            requests.clear();
+            task.transfer("lossless",at->{
+                requests.add(at);
+                if(at<0)return new Reply(replacement,at,VALID);
+                if(adapter)throw new DownloadFile.RangeUnavailable();
+                return new Reply(source,at,VALID){public int getResponseCode(){return 416;}};
+            },c->{},()->true);
+            expect(requests.equals(List.of((long)PREFIX,-1L)));
+            expect(Arrays.equals(replacement,Files.readAllBytes(target.toPath())));
+        }
+        partial(task,source);
+        // The replacement failed too. Do not lose the old accepted partial
+        // or touch the already-published file during the fallback.
+        requests.clear();
+        try{
+            task.transfer("lossless",at->{
+                requests.add(at);
+                if(at<0)throw new SocketTimeoutException();
+                return new Reply(replacement,at,"\"other\"");
+            },c->{},()->true);
+            throw new AssertionError("failed restart accepted");
+        }catch(SocketTimeoutException expected){}
+        expect(requests.equals(List.of((long)PREFIX,-1L)));
+        expect(Arrays.equals(Arrays.copyOf(source,PREFIX),Files.readAllBytes(part)));
+        expect(Arrays.equals(sidecar,Files.readAllBytes(meta)));
+        // The same ETag alone cannot validate a shifted, incomplete or
+        // differently-sized range. No unverified body may be appended.
+        for(String slice:new String[]{"bytes 231110-356999/357000","bytes 231111-356998/357000",
+                "bytes 231111-357000/357001","bytes 231111-356999/*","bytes 231111-356999/357000"}){
+            requests.clear();
+            try{
+                task.transfer("lossless",at->{
+                    requests.add(at);
+                    if(at<0)throw new SocketTimeoutException();
+                    return new Reply(replacement,at,VALID){
+                        public String getHeaderField(String key){
+                            return key.equals("Content-Range")?slice:super.getHeaderField(key);
+                        }
+                        public long getContentLengthLong(){
+                            return slice.equals("bytes 231111-356999/357000")?1:-1;
+                        }
+                        public InputStream getInputStream(){throw new AssertionError("invalid range opened");}
+                    };
+                },c->{},()->true);
+                throw new AssertionError("invalid range accepted");
+            }catch(SocketTimeoutException expected){}
+            expect(requests.equals(List.of((long)PREFIX,-1L)));
+            expect(Arrays.equals(Arrays.copyOf(source,PREFIX),Files.readAllBytes(part)));
+            expect(Arrays.equals(sidecar,Files.readAllBytes(meta)));
+        }
+        // A local file change during the handshake invalidates the offset.
+        try{
+            task.transfer("lossless",at->{
+                Files.write(part,new byte[]{1,2});
+                return new Reply(source,at,VALID);
+            },c->{},()->true);
+            throw new AssertionError("changed partial accepted");
+        }catch(IOException expected){}
+        expect(Arrays.equals(replacement,Files.readAllBytes(target.toPath())));
+        expect(!Files.exists(part)&&!Files.exists(meta));
+        System.out.println("PASS: verified prefix retained on 429/451, timeout, cancellation and limit; single GET on 200, one restart on 416");
+    }
     public static void main(String[] args)throws Exception{
         Path dir=Files.createTempDirectory("bld-download");
         try{
+            resumeFailures(dir);
             byte[] data=flac();String first="\"first\"";
             expect(AudioHeader.read(data,96).hz==44100);
             expect(AudioHeader.rate(44100).equals("44,1 кГц"));

@@ -55,6 +55,25 @@ final class PlayerDetails {
             persons=Collections.emptyList();songs=Collections.emptyList();
         }
     }
+    // When the detail area has never entered the viewport nothing needs
+    // to rebind after unlock. Re-arm the deferred visibility check in case
+    // the Activity went to the background during the initial delay.
+    boolean canResume(){
+        return box==null||active()&&people.isEmpty()&&similar.isEmpty()&&!trailer;
+    }
+    void resume(){
+        if(active()){
+            host.h.removeCallbacks(shown);
+            host.h.postDelayed(shown,280);
+        }
+    }
+    void changeTrack(){
+        if(box==null)return;
+        LinearLayout previous=box;
+        detach();
+        host.body.removeView(previous);
+        attach();
+    }
     void attach(){
         source=current();epoch=Net.epoch;
         box=host.add((LinearLayout)host.scroll.getChildAt(0),host.col(),host.deck.bodyWidth(),W);

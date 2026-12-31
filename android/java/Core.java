@@ -314,12 +314,14 @@ final class Core {
     static void selectQueue(List<Track> items,int pos,boolean radio,int seek,String source,boolean ordered,boolean autoplay,long issued){
         if(pos<0||pos>=items.size())return;
         boolean shuffle=!ordered&&!radio&&!source.equals("keep")&&on("shuffle")&&items.size()>1;
-        List<Track> snapshot=shuffle?QueueOrder.permute(items,pos):new ArrayList<>(items);
-        if(shuffle)pos=0;
-        Playback.discardSeek();playRevision++;lineupRevision++;queue.clear();queue.addAll(snapshot);index=pos;
-        // This private snapshot already owns its contents. A second copy
-        // of a long playlist on every selection adds no isolation.
-        Store.writeSnapshot(Store.userKey("queue"),snapshot);
+        Playback.discardSeek();playRevision++;lineupRevision++;
+        if(shuffle||!Store.reuseSelection(items)){
+            List<Track> snapshot=shuffle?QueueOrder.permute(items,pos):new ArrayList<>(items);
+            if(shuffle)pos=0;
+            queue.clear();queue.addAll(snapshot);
+            Store.writeSelection(snapshot);
+        }
+        index=pos;
         SharedPreferences.Editor state=prefs.edit();
         if(!"keep".equals(source))state.putString("origin",source);
         state.putString("index",String.valueOf(pos)).putString("elapsed",Integer.toString(Math.max(0,seek))).putString("wave",radio?"1":"0").apply();
@@ -362,6 +364,9 @@ final class Core {
     // Keep them all. A full invalidation always wins over selective binding.
     static final int UI_SIZES=1,UI_LIKES_SYNC=2,UI_RECOMMENDATIONS=4,
         UI_AVATAR=8,UI_RELEASES=16,UI_LIKED=32,UI_TRANSPORT=64,UI_FULL=128;
+    // Queue status only. A committed or removed audio file still changes
+    // playable rows and offline filters, so Offline requests UI_FULL.
+    static final int UI_TRANSFERS=256;
     interface ScreenUpdates { void refresh(int changes); }
     static ScreenUpdates listener;
     private static int pendingUi;
@@ -369,6 +374,7 @@ final class Core {
     static void updateSizes(){updatePart(UI_SIZES);}
     static void update(){layoutRevision++;updatePart(UI_FULL);}
     static void updateTransport(){updatePart(UI_TRANSPORT);}
+    static void updateTransfers(){updatePart(UI_TRANSFERS);}
     static void updatePart(int changes){
         if(listener==null){
             // No foreground target. Rebind the next time it becomes visible.

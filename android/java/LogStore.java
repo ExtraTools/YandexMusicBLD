@@ -6,20 +6,24 @@ import java.util.function.BooleanSupplier;
 
 // Single app-private ring. The budget is decimal MB and includes every line
 // separator and byte of metadata. The last part can be recovered after a kill.
-final class LogStore {
+final class LogStore implements Closeable {
     static final int PARTS=10, MAX_ROW=1024;
     static final long PART_BYTES=10_000_000L;
-    private final File path;
+    private final File path,active;
     private final long limit;
-    private boolean checked;
     private final File lastFailure,staging;
+    // The app owns one store and serializes changes on its monitor. Only
+    // while this unbuffered descriptor is open are the byte counts valid.
+    private FileOutputStream writer;
+    private long written,reserved;
     LogStore(File folder){this(folder,PART_BYTES);}
     LogStore(File folder,long limit){
         this.path=folder;this.limit=limit;
+        active=new File(folder,"events-0.log");
         lastFailure=new File(folder,"failure.last");
         staging=new File(folder,"failure.new");
     }
-    File part(int i){return new File(path,"events-"+i+".log");}
+    File part(int i){return i==0?active:new File(path,"events-"+i+".log");}
     private long completeEnd(RandomAccessFile r)throws IOException{
         long end=Math.min(limit,r.length());
         long start=Math.max(0,end-MAX_ROW);
@@ -29,39 +33,60 @@ final class LogStore {
         while(i>0&&data[i-1]!='\n')i--;
         return start+i;
     }
-    private void recover(File f)throws IOException{
-        if(!f.isFile()||f.length()==0)return;
-        try(RandomAccessFile r=new RandomAccessFile(f,"rw")){
+    private long recover()throws IOException{
+        if(!active.isFile()||active.length()==0)return 0;
+        try(RandomAccessFile r=new RandomAccessFile(active,"rw")){
             long end=completeEnd(r);
             if(end<r.length())r.setLength(end);
+            return end;
         }
+    }
+    @Override public synchronized void close()throws IOException{
+        FileOutputStream out=writer;
+        writer=null;
+        if(out!=null)out.close();
+    }
+    private void rotate()throws IOException{
+        close();
+        File last=part(PARTS-1);
+        if(last.exists()&&!last.delete())throw new IOException();
+        for(int i=PARTS-2;i>=0;i--){
+            File from=part(i);
+            if(from.exists()&&!from.renameTo(part(i+1)))throw new IOException();
+        }
+        written=0;
     }
     synchronized void append(String line)throws IOException{
         if(line.length()>Math.min(limit,MAX_ROW)||!line.endsWith("\n"))throw new IOException();
-        File f=part(0);
-        if(!checked){recover(f);checked=true;}
         byte[] raw=line.getBytes(StandardCharsets.US_ASCII);
-        if(f.length()+raw.length>limit-lastFailure.length()){
-            File last=part(PARTS-1);
-            if(last.exists()&&!last.delete())throw new IOException();
-            for(int i=PARTS-2;i>=0;i--){
-                File from=part(i);
-                if(from.exists()&&!from.renameTo(part(i+1)))throw new IOException();
-            }
+        if(writer==null){
+            written=recover();
+            reserved=lastFailure.length();
         }
-        try(FileOutputStream out=new FileOutputStream(f,true)){out.write(raw);}
-        catch(IOException failure){checked=false;throw failure;}
+        if(written+raw.length>limit-reserved)rotate();
+        if(writer==null)writer=new FileOutputStream(active,true);
+        try{
+            writer.write(raw);
+            written+=raw.length;
+        }catch(IOException|RuntimeException|Error failure){
+            // A short write may have left an incomplete row. The next
+            // snapshot or append must recheck the file before trusting it.
+            try{close();}catch(IOException ignored){}
+            throw failure;
+        }
     }
     // One fsynced record survives queue overload, a torn last line or a
     // rotation. Never hold this lock while exporting to another process.
     synchronized void pin(String line)throws IOException{
         if(!LogEvent.failure(line)||line.length()>Math.min(limit,MAX_ROW))throw new IOException();
+        byte[] raw=line.getBytes(StandardCharsets.US_ASCII);
         try(FileOutputStream out=new FileOutputStream(staging)){
-            out.write(line.getBytes(StandardCharsets.US_ASCII));
+            out.write(raw);
             out.getFD().sync();
         }catch(IOException problem){staging.delete();throw problem;}
         if(!staging.renameTo(lastFailure)){staging.delete();throw new IOException();}
-        if(part(0).length()+lastFailure.length()>limit){
+        reserved=raw.length;
+        if((writer==null?active.length():written)+reserved>limit){
             File old=part(PARTS-1);
             if(old.exists()&&size()>limit*PARTS)old.delete();
         }
@@ -155,7 +180,7 @@ final class LogStore {
                 if(!f.isFile())continue;
                 // Before recovery, a later append could truncate and reuse
                 // the torn tail while the snapshot is still being read.
-                if(i==0&&!checked){
+                if(i==0&&writer==null){
                     try(RandomAccessFile r=new RandomAccessFile(f,"r")){
                         data.sizes[data.count]=completeEnd(r);
                     }
@@ -210,10 +235,11 @@ final class LogStore {
     }
     synchronized boolean clear(){
         boolean ok=true;
+        try{close();}catch(IOException e){ok=false;}
         for(int i=0;i<PARTS;i++){
             File f=part(i);if(f.exists()&&!f.delete())ok=false;
         }
         for(File f:new File[]{lastFailure,staging})if(f.exists()&&!f.delete())ok=false;
-        checked=false;return ok;
+        return ok;
     }
 }

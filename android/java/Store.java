@@ -10,7 +10,34 @@ import static app.local.yandexmusicbld.Core.*;
 // atomic so killing the process during a save leaves the previous list intact.
 final class Store {
     private static final ExecutorService disk=Workers.pool("state",1);
-    private static final Map<String,List<Track>> latest=new HashMap<>();
+    private static final class Write {
+        List<Track> rows;
+        boolean retryOnFailure;
+        Write(List<Track> rows){this.rows=rows;}
+    }
+    private static final Map<String,Write> latest=new HashMap<>();
+    // Only the writer's ticket survives a successful save. Never retain a
+    // second 150k-row array or an old account's tracks just to detect a tap.
+    private static Write selected;
+    private static String owner;
+    private static long revision;
+    static boolean reuseSelection(List<Track> items){
+        // The main looper owns the queue. An ID match alone would miss new
+        // metadata, explicit flags, batches, duplicate positions and ranks.
+        if(queue.size()!=items.size()||!queue.equals(items))return false;
+        String key=userKey("queue");
+        synchronized(latest){
+            if(selected==null||revision!=lineupRevision-1||!key.equals(owner))return false;
+            // This tap replaces a second save. Keep its chance to persist
+            // the queue if the outstanding write fails, without copying it.
+            if(selected.rows!=null)selected.retryOnFailure=true;
+            revision=lineupRevision;
+            return true;
+        }
+    }
+    static void writeSelection(List<Track> rows){
+        submit(userKey("queue"),rows,true);
+    }
     private static final int SHADED=0x424c4405,MARKED=0x424c4404,ORDERED=0x424c4403,MAGIC=0x424c4402,LEGACY=0x424c4401,MAX_TRACKS=150000;
     private static AtomicFile file(String name){
         if(!name.matches("[a-zA-Z0-9.]+"))throw new IllegalArgumentException();
@@ -22,38 +49,69 @@ final class Store {
     // Ownership is transferred to the serial writer. Never pass a live
     // queue, library, sub-list or caller-owned collection to this method.
     static void writeSnapshot(String key,List<Track> snap){
-        synchronized(latest){latest.put(key,snap);}
+        submit(key,snap,false);
+    }
+    private static void submit(String key,List<Track> rows,boolean selection){
+        Write job=new Write(rows);
+        synchronized(latest){
+            Write old=latest.put(key,job);
+            // A superseded runnable can wait behind a long file write. Keep
+            // its tiny ticket only. An active writer owns its local copy.
+            if(old!=null)old.rows=null;
+            if(selection){
+                selected=job;owner=key;revision=lineupRevision;
+            }else if(key.equals(owner))selected=null;
+        }
         disk.execute(()->{
-            synchronized(latest){if(latest.get(key)!=snap)return;}
-            AtomicFile dest=file(key);FileOutputStream stream=null;
+            List<Track> snap;
+            synchronized(latest){snap=job.rows;if(snap==null)return;}
             try{
-                stream=dest.startWrite();
-                DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream));
-                boolean saveOrder=key.startsWith("queue.");
-                out.writeInt(SHADED);out.writeInt(snap.size());
-                for(Track t:snap){
-                    out.writeUTF(t.id);out.writeUTF(t.title);out.writeUTF(t.artist);
-                    out.writeUTF(t.source);out.writeUTF(t.cover);out.writeUTF(t.format);
-                    out.writeInt(t.ms);out.writeUTF(t.albumId);out.writeUTF(t.artistId);out.writeUTF(t.type);out.writeUTF(t.batch);
-                    out.writeInt(saveOrder?t.queueRank:-1);out.writeBoolean(t.explicit);out.writeUTF(t.style);
+                for(int attempt=0;;attempt++){
+                    try{writeFile(key,snap);break;}
+                    catch(Exception failure){
+                        synchronized(latest){
+                            if(attempt==0&&job.retryOnFailure&&latest.get(key)==job)continue;
+                            if(selected==job)selected=null;
+                        }
+                        Journal.event("save_failed",snap.size(),new TraceLine().error(failure));
+                        return;
+                    }
                 }
-                out.flush();dest.finishWrite(stream);stream=null;
                 Journal.event("library_saved",snap.size());
                 // The "device" preference is an OAuth device ID, never a legacy track list.
                 if(!key.equals("device")&&prefs.contains(key))prefs.edit().remove(key).apply();
-            }catch(Exception e){
-                if(stream!=null)dest.failWrite(stream);
-                Journal.event("save_failed",snap.size(),new TraceLine().error(e));
+            }catch(RuntimeException e){
+                Journal.error("save_cleanup_error",e);
             }finally{
-                synchronized(latest){if(latest.get(key)==snap)latest.remove(key);}
+                synchronized(latest){
+                    if(latest.get(key)==job)latest.remove(key);
+                    job.rows=null;
+                }
             }
         });
     }
-    static boolean read(String key,List<Track> data){
-        synchronized(latest){
-            List<Track> memory=latest.get(key);
-            if(memory!=null){data.addAll(memory);return true;}
+    private static void writeFile(String key,List<Track> snap)throws IOException{
+        AtomicFile dest=file(key);
+        FileOutputStream stream=dest.startWrite();
+        try{
+            DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream));
+            boolean saveOrder=key.startsWith("queue.");
+            out.writeInt(SHADED);out.writeInt(snap.size());
+            for(Track t:snap){
+                out.writeUTF(t.id);out.writeUTF(t.title);out.writeUTF(t.artist);
+                out.writeUTF(t.source);out.writeUTF(t.cover);out.writeUTF(t.format);
+                out.writeInt(t.ms);out.writeUTF(t.albumId);out.writeUTF(t.artistId);out.writeUTF(t.type);out.writeUTF(t.batch);
+                out.writeInt(saveOrder?t.queueRank:-1);out.writeBoolean(t.explicit);out.writeUTF(t.style);
+            }
+            out.flush();dest.finishWrite(stream);stream=null;
+        }finally{
+            if(stream!=null)dest.failWrite(stream);
         }
+    }
+    static boolean read(String key,List<Track> data){
+        List<Track> memory;
+        synchronized(latest){Write job=latest.get(key);memory=job==null?null:job.rows;}
+        if(memory!=null){data.addAll(memory);return true;}
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(file(key).openRead()))){
             int version=in.readInt();if(version!=SHADED&&version!=MARKED&&version!=ORDERED&&version!=MAGIC&&version!=LEGACY)throw new IOException();
             int size=in.readInt();if(size<0||size>MAX_TRACKS)throw new IOException();

@@ -13,6 +13,11 @@ final class HeadersTest {
             if(head.channels!=0&&head.channels!=2)throw new AssertionError("channels "+row);
             if(head.codec.equals("FLAC")&&head.bits!=16)throw new AssertionError("depth "+row+" / "+head.bits);
             try(RandomAccessFile source=new RandomAccessFile(file,"r")){
+                source.seek(3);
+                AudioHeader pinned=AudioHeader.inspect(source);
+                if(source.getFilePointer()!=3||!head.codec.equals(pinned.codec)||head.hz!=pinned.hz||
+                    head.channels!=pinned.channels||head.bits!=pinned.bits)throw new AssertionError("descriptor "+row);
+                source.seek(0);
                 byte[] prefix=new byte[(int)Math.min(4096,source.length())];source.readFully(prefix);
                 int[] extra={0};
                 AudioHeader streaming=AudioHeader.probe(prefix,source.length(),at->{

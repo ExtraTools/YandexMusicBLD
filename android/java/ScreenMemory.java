@@ -18,9 +18,15 @@ final class ScreenMemory {
     private final int epoch,next,pages;
     ScreenMemory(Main h){
         catalog=new Browse.Memory(h.browse);landing=new Landing.Memory(h.landing);
-        matches=new ArrayList<>(h.matches);filters=new HashMap<>(h.listQueries);
+        login=h.signIn;account=Net.uid();epoch=Net.epoch;
+        // Login may invalidate the old search before the next draw. A
+        // rotation in that window must not label it with the new epoch.
+        boolean keep=h.searchPanel.owns(epoch);
+        matches=keep?new ArrayList<>(h.matches):Collections.emptyList();
+        query=keep?h.query:"";sections=keep?h.searchPanel.sections:"";
+        next=keep?h.searchPanel.next:0;pages=keep?h.searchPanel.pages:0;
+        filters=new HashMap<>(h.listQueries);
         lyrics=new RsInlineLyrics.Memory(h);news=new News.Memory(h.news);
-        login=h.signIn;query=h.query;account=Net.uid();epoch=Net.epoch;next=h.searchPanel.next;pages=h.searchPanel.pages;sections=h.searchPanel.sections;
     }
     private static Bundle subset(Map<String,Integer> map){
         Bundle data=new Bundle();int n=0;

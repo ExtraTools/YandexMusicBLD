@@ -16,7 +16,9 @@ final class ArtKey {
     private ArtKey(){}
     static String family(String url){
         int scheme=url.startsWith("https://")?8:url.startsWith("//")?2:0;
-        return RENDITION.matcher(url.substring(scheme)).replaceFirst("");
+        int slash=url.lastIndexOf('/');
+        int end=slash>=scheme&&RENDITION.matcher(url).region(slash,url.length()).matches()?slash:url.length();
+        return url.substring(scheme,end);
     }
     static String disk(String url){
         String cached=names.get(url);

@@ -6,7 +6,7 @@ import tempfile, hashlib, subprocess, sys, os, re, zipfile
 ROOT=Path(__file__).resolve().parents[1]
 TOOLS=Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0"
 
-PREVIOUS={1:"0.1.0",2:"0.1.0",13:"0.1.1cbt10p1",
+PREVIOUS={14:"0.1.1",1:"0.1.0",2:"0.1.0",13:"0.1.1cbt10p1",
           **{n+2:f"0.1.1cbt{n}" for n in (1,2,3,4,6,7,8,9,10)}}
 
 def check(valid, note):
@@ -30,14 +30,14 @@ def verify(apk, prior=None):
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='14' versionName='0.1.1'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='15' versionName='0.1.2'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.1.1 (14), BLD application ID, SDK 26/35, ARM64")
+        "0.1.2 (15), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
         check(any(f"name='app.local.yandexmusicbld' versionCode='{code}' versionName='{name}'" in old
-                  for code,name in PREVIOUS.items()),"previous APK is a compatible BLD 0.1.0 or 0.1.1 preview")
+                  for code,name in PREVIOUS.items()),"previous APK is a compatible stable or preview build")
         check(signed(prior)==original,"matches the signing certificate of the previous APK")
         def code(badging):
             return int(re.search(r"versionCode='(\d+)'",badging).group(1))
@@ -54,11 +54,11 @@ def verify(apk, prior=None):
         check(z.testzip() is None and len(z.namelist())==len(set(z.namelist())),"archive structure and CRC")
         check(all(entry.date_time==(1980,1,1,0,0,0) for entry in z.infolist()),"fixed ZIP timestamps for repeatable builds")
         notes=[row.split("\t") for row in z.read("assets/release-notes.txt").decode("utf-8").splitlines()]
-        expected=[("0.1.1",14)]+[(PREVIOUS[n],n) for n in sorted(PREVIOUS,reverse=True) if n>1]
+        expected=[("0.1.2",15),("0.1.1",14),("0.1.0",2)]
         check([(name,int(code)) for name,code,_ in notes]==expected and
               all(0<len(note.encode())<=3000 for _,_,note in notes) and
-              "Номер CBT5 пропущен" in next(note for name,_,note in notes if name=="0.1.1cbt6"),
-              "offline history includes all nine betas, P1 and both stable versions, newest first")
+              "предзагруз" in notes[0][2] and "CBT5" not in str(notes),
+              "offline history includes three stable versions, newest first")
         names=z.namelist()
         chrome={f"assets/update/{material}/{d}.webp" for d in range(10)
                 for material in ("yellow","green","red","green-pulse","red-pulse")}
@@ -110,6 +110,6 @@ def verify(apk, prior=None):
                   not (set(deps)-safe), "AArch64 ELF, dependencies and 16 KiB segments · "+path.name)
     print("SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),apk.name)
 if __name__=="__main__":
-    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.1-arm64-v8a.apk",
+    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.2-arm64-v8a.apk",
            Path(sys.argv[2]) if len(sys.argv)>2 else None)
 

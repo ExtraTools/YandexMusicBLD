@@ -40,8 +40,61 @@ final class RsPreferences {
         surface=PANEL;
     }
     void reset(){group=null;}
+    // Only the static settings rows travel back from a child page. The
+    // account, avatar, live banner, header, navigation and player never do.
+    // Wait until the outgoing transition relinquishes the row container.
+    static final class Categories extends LinearLayout {
+        final String page,palette;
+        final int width,account;
+        final Typeface medium,bold,heavy,display;
+        String plan;
+        TextView transfers;
+        Categories(Main m,String plan){
+            super(m);setOrientation(VERTICAL);
+            this.plan=plan;page=m.page;palette=paletteKey();width=m.contentWidth();account=Net.epoch;
+            medium=type(500);bold=type(650);heavy=type(730);display=type(810);
+        }
+        boolean inStack(Main m){
+            return account==Net.epoch&&palette.equals(paletteKey())&&width==m.contentWidth()
+                &&plan!=null&&(page.equals(m.page)||m.stack.contains(page));
+        }
+        boolean matches(Main m,String input){
+            return page.equals(m.page)&&input.equals(plan)&&getParent()==null&&inStack(m)
+                &&medium==type(500)&&bold==type(650)&&heavy==type(730)&&display==type(810);
+        }
+        @Override protected void onDetachedFromWindow(){
+            super.onDetachedFromWindow();
+            Main m=(Main)getContext();
+            if(!m.active||!m.stack.contains(page))return;
+            m.h.post(()->{
+                // Removing a child during dispatchDetachedFromWindow can
+                // invalidate its parent's iteration. This runs afterwards.
+                if(!m.active||m.isDestroyed()||isAttachedToWindow()||!m.stack.contains(page)||!inStack(m))return;
+                if(getParent() instanceof ViewGroup)((ViewGroup)getParent()).removeView(this);
+                if(getParent()==null)m.idleCategories=this;
+            });
+        }
+    }
+    private Categories categories;
+    boolean index(String plan){
+        if(!profile&&!"settings".equals(onPage))return false;
+        int br=plan.indexOf('\n');
+        if(br<0||!(profile?plan.startsWith("identity\n"):plan.startsWith("head\t")))return false;
+        m.render(plan.substring(0,br).split("\t",-1));
+        Categories saved=m.idleCategories;
+        m.idleCategories=null;
+        if(saved!=null&&saved.matches(m,plan)){
+            categories=m.add(m.body,saved,F,W);
+            transferSummary=saved.transfers;
+            return true;
+        }
+        categories=m.add(m.body,new Categories(m,plan),F,W);
+        for(String line:plan.substring(br+1).split("\n"))if(!line.isEmpty())m.render(line.split("\t",-1));
+        categories.transfers=transferSummary;
+        return true;
+    }
     private <T extends View>T block(T v,int height,int before,int after){
-        m.add(m.body,v,F,height);
+        m.add(categories==null?m.body:categories,v,F,height);
         ((LinearLayout.LayoutParams)v.getLayoutParams()).setMargins(dp(gutter),dp(before),dp(gutter),dp(after));return v;
     }
     private boolean afterFeature,showCredits;
@@ -422,6 +475,26 @@ final class RsPreferences {
         journalButton(row,"Открыть патч",false,()->m.act("manualPatch"));
         journalButton(row,"Открыть APK",false,()->m.act("manualApk"));
     }
+    private TextView transferSummary;
+    boolean syncTransfers(){
+        if(transferSummary==null||!onPage.equals(m.page))return false;
+        // Ask Blood for the same row as on initial bind. Only its inputs
+        // are needed here. Avoid querying display modes or replacing the
+        // profile banner while a download is waiting for the network.
+        String plan=call("ui","page",onPage,"saveLabel",call("saveLabel","quality",get("downloadQuality")),
+            "left",Transfers.left(),"errors",Transfers.errors(),"total",Transfers.total());
+        for(String row:plan.split("\n")){
+            if(!row.startsWith("item\tfilePrefs\t"))continue;
+            String[] fields=row.split("\t",-1);
+            if(fields.length<4||fields[3].isEmpty())return false;
+            if(!fields[3].contentEquals(transferSummary.getText())){
+                transferSummary.setText(fields[3]);
+                if(categories!=null)categories.plan=null;
+            }
+            return true;
+        }
+        return false;
+    }
     private void category(String id,String name,String value,String symbol){
         LinearLayout list=card();
         LinearLayout line=m.add(list,m.row(),F,W);
@@ -435,7 +508,11 @@ final class RsPreferences {
             ||m.getResources().getConfiguration().fontScale>1.08f);
         LinearLayout labels=m.add(line,m.col(),0,W,1);
         m.add(labels,m.txt(name,16,650,PAPER),F,W);
-        if(below){m.spacer(labels,2);m.add(labels,m.txt(value,13,500,DIM),F,W);}
+        if(below){
+            m.spacer(labels,2);
+            TextView detail=m.add(labels,m.txt(value,13,500,DIM),F,W);
+            if(id.equals("filePrefs"))transferSummary=detail;
+        }
         else if(!value.isEmpty()){
             m.spacer(line,5);m.add(line,m.one(value,14,550,DIM),W,W);
         }
@@ -476,6 +553,10 @@ final class RsPreferences {
             if(id.equals("eqPick"))detail.setTag("tone-preset");
             if(id.equals("artStorage")||id.equals("storage"))artLabel=detail;
             if(id.equals("downloads"))downloadLabel=detail;
+            if(id.equals("timer")){
+                timerLabel=detail;timerRow=row;
+                row.setContentDescription(title+". "+desc);
+            }
             if(id.equals("forgetDownloads")){
                 int epoch=Net.epoch,left=Transfers.left(),errors=Transfers.errors();
                 row.setOnClickListener(v->{
@@ -659,7 +740,20 @@ final class RsPreferences {
         });
         m.spacer(card(),10);
     }
-    private TextView streamLabel,artLabel,downloadLabel;
+    private TextView streamLabel,artLabel,downloadLabel,timerLabel;
+    private View timerRow;
+    static String timerText(){
+        if(Playback.sleepEnd)return "До конца трека";
+        long left=Playback.sleepAt-android.os.SystemClock.elapsedRealtime();
+        return left<=0?"Выключен":((left+59999)/60000)+" мин";
+    }
+    void syncTimer(){
+        if(timerLabel==null)return;
+        String text=timerText();
+        if(text.contentEquals(timerLabel.getText()))return;
+        timerLabel.setText(text);
+        timerRow.setContentDescription(NowPlaying.TIMER_LABEL+". "+text);
+    }
     private Meter artMeter,streamMeter;
     private boolean hasArt,hasStreams;
     private static String musicLimit(int value){

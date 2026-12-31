@@ -15,6 +15,11 @@ final class Browse {
     final CatalogPages pages;
     String section="",title="",entity="",entityId="",owner="",term="";
     private List<Entry> cards=new ArrayList<>();
+    private final ListRows.Order<Entry> playlists=new ListRows.Order<>();
+    void trimOrder(){playlists.clear();}
+    List<Entry> playlistRows(List<Entry> items){
+        return playlists.apply(items,number("listSort",0),Browse::ordered);
+    }
     int catalogTab;
     ArtistPage.Data artist;
     RecordCard record;
@@ -62,7 +67,7 @@ final class Browse {
     void restore(Memory state){returnStates.putAll(state.states);state.active.apply(this);}
     void invalidate(){revision++;pages.cancel();}
     void clear(){
-        invalidate();returnStates.clear();cards=Collections.emptyList();catalogTab=0;artist=null;record=null;
+        invalidate();trimOrder();returnStates.clear();cards=Collections.emptyList();catalogTab=0;artist=null;record=null;
         entity=entityId=title=owner=section=term="";
         results.clear();host.listQueries.remove("listing");
     }

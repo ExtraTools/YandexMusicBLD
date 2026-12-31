@@ -21,7 +21,7 @@ final class SleepPanel {
     private TextView plus,minus,confirm,runningTime;
     private final ScrollView rsScroll;
     private int rsRadius;
-    private final Runnable tick=()->refresh("show",0);
+    private final Runnable tick=this::resume;
     private final boolean running;
     private boolean end;
     int minutes=30;
@@ -35,12 +35,18 @@ final class SleepPanel {
 
     SleepPanel(Main main){
         host=main;end=Playback.sleepEnd;
-        running=end||Playback.sleepAt>SystemClock.elapsedRealtime();
+        running=NowPlaying.timerActive();
         if(!running)minutes=Math.max(1,Math.min(240,number("timerChoice",30)));
-        dialog=new Dialog(main);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog=new Dialog(main){
+            @Override public void onWindowFocusChanged(boolean focused){
+                super.onWindowFocusChanged(focused);
+                if(focused)SleepPanel.this.resume();else SleepPanel.this.pause();
+            }
+        };
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dial=new Dial();
         dialog.setOnDismissListener(d->{
-            host.h.removeCallbacks(tick);
+            pause();
             if(host.sleep==this)host.sleep=null;
         });
         rsScroll=new ScrollView(main);rsScroll.setVerticalScrollBarEnabled(false);
@@ -50,6 +56,17 @@ final class SleepPanel {
         window.setDimAmount(.60f);window.setGravity(Gravity.BOTTOM);
         standardLayout();
         RsPanel.motion(dialog.getWindow());standardSize();dialog.show();
+    }
+    // Playback owns the alarm. This timer only updates the visible digits.
+    // Either window focus or Activity resume can arrive first on unlock.
+    void pause(){host.h.removeCallbacks(tick);}
+    private boolean watching(){
+        return running&&host.active&&dialog.isShowing()&&dialog.getWindow().getDecorView().hasWindowFocus();
+    }
+    void resume(){if(watching())refresh("show",0);}
+    boolean dismissIfExpired(){
+        if(!running||NowPlaying.timerActive())return false;
+        dialog.dismiss();return true;
     }
     private void apply(){
         if(command.equals("off"))return;
@@ -129,9 +146,9 @@ final class SleepPanel {
         return control;
     }
     private void refresh(String cmd,int step){
-        host.h.removeCallbacks(tick);
+        pause();
         long left=running?remaining():0;
-        if(running&&!Playback.sleepEnd&&Playback.sleepAt<=0){dialog.dismiss();return;}
+        if(dismissIfExpired())return;
         String[] parts=call("sleepDial","minutes",minutes,"previous",previous,"cmd",cmd,
             "step",step,"running",running?1:0,"left",(left+999)/1000,"end",end?1:0).split("\t");
         minutes=Integer.parseInt(parts[0]);
@@ -143,7 +160,10 @@ final class SleepPanel {
         dial.setContentDescription(end?"До конца трека"+(running?" · "+parts[1]:""):
             running?"До остановки музыки · "+parts[1]:"Время до остановки в минутах");
         dial.invalidate();
-        if(running)host.h.postDelayed(tick,Math.min(1000,Math.max(100,left%1000+15)));
+        if(watching()){
+            long delay=left==0||end&&!Playback.playing()?1000:Math.min(1000,Math.max(100,left%1000+15));
+            host.h.postDelayed(tick,delay);
+        }
     }
     private void enable(View v,boolean ok){v.setEnabled(ok);v.setAlpha(ok?1f:.38f);}
 

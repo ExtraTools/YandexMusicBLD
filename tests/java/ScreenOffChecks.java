@@ -45,7 +45,7 @@ final class ScreenOffChecks {
         });
         return p.get();
     }
-    void run()throws Exception{
+    void run(boolean player)throws Exception{
         PowerManager power=host.getSystemService(PowerManager.class);
         require(("ranchu".equals(Build.HARDWARE)||"goldfish".equals(Build.HARDWARE))&&
             (host.getApplicationInfo().flags&ApplicationInfo.FLAG_TEST_ONLY)!=0&&
@@ -63,6 +63,13 @@ final class ScreenOffChecks {
         });
         until("playing",()->Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
         Playback service=Playback.self;
+        AtomicReference<android.view.View> rail=new AtomicReference<>();
+        if(player){
+            test.runOnMainSync(()->host.go("player"));
+            until("full player",()->host.seek!=null&&host.seek.isLaidOut()&&!host.root.isLayoutRequested());
+            SystemClock.sleep(900);
+            test.runOnMainSync(()->rail.set(host.seek));
+        }
         try{
             command("input keyevent KEYCODE_SLEEP");
             until("screen off",()->!power.isInteractive()&&!host.active);
@@ -88,6 +95,11 @@ final class ScreenOffChecks {
         }
         until("screen restored",()->power.isInteractive()&&host.active&&host.root.isShown());
         require(Playback.self==service&&current()==song&&position()>0,"lost track on resume");
+        if(player){
+            until("player restored",()->host.seek!=null&&host.seek.getProgress()>0&&host.seek.isAttachedToWindow());
+            test.runOnMainSync(()->require(rail.get()==host.seek,"unchanged player rebuilt after unlock"));
+            result.accept("player-retained-after-unlock");
+        }
         test.runOnMainSync(()->{
             service.focusChanged(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
             service.pause();

@@ -22,15 +22,13 @@ final class AudioLead {
     // A queued lookup or a reconnect may outlive the Wi-Fi network that
     // scheduled it. Never enlarge a request that started on mobile data.
     static int allowedBudget(int planned){
-        int network=Net.transport();
-        if(network==2)return planned;
-        return network==1&&!on("wifi")?RangeFile.BLOCK:0;
+        return PrefetchNetwork.prefix(Net.prefetchTransport(),on("wifi"),on("eco"),planned);
     }
     AudioLead(Track track,String quality,int epoch,int budget,int flow){
         task=new FutureTask<>(()->{
             Net.guard();
             if(on("offline")||!Net.signed()||Transfers.saved(track)||StreamCache.find(track)!=null)return null;
-            if(!demanded&&on("wifi")&&Net.transport()!=2)return null;
+            if(!demanded&&allowedBudget(budget)==0)return null;
             long begin=Journal.now();
             Net.Stream stream=Net.source(track,quality);
             long lookup=Journal.elapsed(begin);
@@ -61,9 +59,10 @@ final class AudioLead {
                     if(!cancelled)Journal.event("prefix_miss",416,Journal.span(begin).n("flow",flow));
                     return stream;
                 }
-                // Keep the file lookup when opening or reading a speculative
-                // range failed. Retry on demand without resolving a second URL.
-                tried=false;
+                // A changed representation or malformed range cannot be
+                // resumed safely. Keep the resolved URL for direct playback.
+                // Transport failures remain retryable on demand.
+                tried=failure instanceof StreamCache.InvalidRange;
                 if(!cancelled)Journal.event("prefix_miss",1,Journal.span(begin).n("flow",flow).error(failure));
             }
             return stream;
@@ -71,11 +70,12 @@ final class AudioLead {
         Net.station(epoch,request,task);
     }
     void demand(){demanded=true;}
+    private boolean expired(){return SystemClock.elapsedRealtime()-created>=300000;}
     Net.Stream take()throws Exception{
         demand();
         // URLs are signed by the music service. Refresh a stale suggestion
         // after a long pause instead of handing an old link to the decoder.
-        if(SystemClock.elapsedRealtime()-created>=300000){cancel();return null;}
+        if(expired()){cancel();return null;}
         task.run();
         try{return task.get(30,TimeUnit.SECONDS);}
         catch(TimeoutException timeout){cancel();throw new java.net.SocketTimeoutException();}
@@ -85,7 +85,8 @@ final class AudioLead {
             Net.guard();return null;
         }
     }
-    boolean hasPrefix(){return task.isDone()&&!cancelled&&staged.get()!=null;}
+    // The metered decoder deadline assumes this prefix can still be claimed.
+    boolean hasPrefix(){return task.isDone()&&!cancelled&&staged.get()!=null&&!expired();}
     boolean triedRange(){return tried;}
     StreamCache transfer(){return staged.getAndSet(null);}
     private void discard(){

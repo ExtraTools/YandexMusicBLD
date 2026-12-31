@@ -86,6 +86,11 @@ final class ProfileAudio extends PulseMotion {
         private final int epoch,duration;
         private volatile int requested,revision,finished=-1;
         private volatile boolean stopped;
+        // While parked, refill in bursts rather than waking the codec for
+        // every ~100 ms position update. Keep the latest playhead even when
+        // no wake is needed. A seek or jump outside the window wakes at once.
+        private long parkedAt=-1;
+        private static final int REFILL=620,FULL=780,MAX_LEAD=1500;
         volatile boolean starved;
         volatile int idleAt=-1;
         Session(Deck source,int pos){
@@ -102,7 +107,8 @@ final class ProfileAudio extends PulseMotion {
             synchronized(this){
                 requested=pos;
                 if(missing)revision++;
-                notifyAll();
+                long lead=parkedAt-pos;
+                if(parkedAt>=0&&(missing||lead<=REFILL||lead>=MAX_LEAD))notifyAll();
             }
         }
         // A seek can race the final output packet. Record which request
@@ -113,9 +119,10 @@ final class ProfileAudio extends PulseMotion {
         private synchronized boolean hasDemand(long decoded,int seen)throws InterruptedException{
             // Decode in small bursts a fraction of a second ahead. If the
             // screen stops requesting updates, give the codec back to Android.
-            while(alive()&&seen==revision&&decoded>requested+780&&decoded<requested+1500){
+            while(alive()&&seen==revision&&decoded-requested>FULL&&decoded-requested<MAX_LEAD){
                 int before=requested;
-                wait(1900);
+                parkedAt=decoded;
+                try{wait(1900);}finally{parkedAt=-1;}
                 if(before==requested&&seen==revision){idleAt=before;return false;}
             }
             return alive();
@@ -184,7 +191,7 @@ final class ProfileAudio extends PulseMotion {
                     // Some extractors report the previous sync point several
                     // packets before the requested time. Decode through that
                     // preroll instead of flushing back to the same point.
-                    if(change!=seen||at<decoded-1500||at>decoded+960&&Math.abs(at-seekAt)>1200){
+                    if(change!=seen||at<decoded-MAX_LEAD||at>decoded+960&&Math.abs(at-seekAt)>1200){
                         long behind=at-decoded;
                         int target=change==seen&&behind<4200?catchUp(at,behind):at;
                         reader.seekTo(target*1000L,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);

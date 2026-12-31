@@ -35,6 +35,21 @@ public final class ProgressClockTest {
         same(1000,clock.position(6000));same(-1,clock.redrawAfter(5555,720));
         same(266,ProgressClock.sampleAfter(500,120000,200,600,true,false,false));
         same(820,ProgressClock.sampleAfter(0,30000,100,780,false,true,false));
+        // The large wave and animated dock have the same clock. Verify a
+        // full song including samples between updates and at each boundary.
+        int[] reads=new int[2];
+        for(int mode=0;mode<2;mode++){
+            int wake=0;
+            for(int time=0;time<180000;time++){
+                if(time==wake){
+                    clock.sample(time,180000,100,time);reads[mode]++;
+                    wake+=ProgressClock.sampleAfter(time,180000,100,1200,false,mode!=0,false);
+                }
+                same(time,clock.position(time));
+            }
+        }
+        same(1000,reads[0]);same(220,reads[1]);
+        System.out.println("180s, 1200px mini timeline. Static pixel schedule="+reads[0]+" animated="+reads[1]);
         System.out.println("PASS "+n+" timeline projections, seek, speed, buffer, sleep, bounds");
     }
 }

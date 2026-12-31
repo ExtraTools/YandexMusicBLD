@@ -70,7 +70,10 @@ public final class ReleaseDigitsTest {
         tiles("0.1.1",4,false,20,50,1,50,11);
         same("known history",6,ReleaseDigits.mask("0.0.2","0.1.1cbt6",0));
         same("known restart",6,ReleaseDigits.mask("0.1.1cbt6","0.1.1cbt6",6));
-        same("other CBT install",0,ReleaseDigits.mask("","0.1.2cbt6",0));
+        same("new install",4,ReleaseDigits.mask("","0.1.2",0));
+        same("upgrade",4,ReleaseDigits.mask("0.1.1","0.1.2",6));
+        tiles("0.1.2",4,false,20,50,1,50,12);
+        same("other CBT install",0,ReleaseDigits.mask("","0.1.3cbt6",0));
         same("other public install",0,ReleaseDigits.mask("","1.0.0",0));
         same("CBT rebuild",6,ReleaseDigits.mask("2.1.1cbt1","2.1.1cbt2",6));
         same("CBT to public",6,ReleaseDigits.mask("2.1.1cbt2","2.1.1",6));

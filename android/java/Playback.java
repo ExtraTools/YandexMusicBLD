@@ -77,10 +77,16 @@ public final class Playback extends Service {
     }
     static void timer(int mins){
         Journal.event("timer_minutes",mins);
+        boolean atEnd=sleepEnd;
         sleepEnd=mins<0;
         sleepAt=mins<=0?0:SystemClock.elapsedRealtime()+mins*60000L;
-        if(self!=null){self.schedule();self.replan();}
-        update();
+        if(self!=null){
+            self.schedule();
+            // Only "end of song" changes what can be primed. Adjusting a
+            // wall clock alarm must not discard an already fetched prefix.
+            if(atEnd!=sleepEnd)self.replan();
+        }
+        updateTransport();
     }
     private Deck front,next,tail;
     private long activeRevision;
@@ -186,27 +192,39 @@ public final class Playback extends Service {
                 prefetchObserver=new android.net.ConnectivityManager.NetworkCallback(){
                     private void update(){
                         if(released||prefetchObserver!=this)return;
-                        int network=Net.transport();
+                        int network=Net.prefetchTransport();
                         if(network==lastNetwork)return;
                         lastNetwork=network;
                         networkChanged(network);
                     }
                     @Override public void onAvailable(android.net.Network n){update();}
                     @Override public void onLost(android.net.Network n){update();}
+                    @Override public void onCapabilitiesChanged(android.net.Network n,android.net.NetworkCapabilities c){
+                        int cost=PrefetchNetwork.of(c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                            c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI),
+                            c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+                        // Most callbacks are signal-strength changes. Only
+                        // recheck the active transport on a policy boundary.
+                        if(cost!=lastNetwork)update();
+                    }
                 };
                 try{cm.registerDefaultNetworkCallback(prefetchObserver,h);}
                 catch(RuntimeException denied){prefetchObserver=null;}
             }
         }
-        return lastNetwork=Net.transport();
+        return lastNetwork=Net.prefetchTransport();
     }
     private static boolean allowedNetwork(int network){
-        return network==2||network==1&&!on("wifi");
+        return PrefetchNetwork.allowed(network,on("wifi"));
     }
     void networkChanged(int network){
         if(released||waitingMore||!ready()||!on("preload")||on("offline"))return;
         if(!allowedNetwork(network)){
-            if(next!=null&&!next.local&&!next.track.local()&&!Offline.localSource(next.track)){
+            // A completed prefix has closed its socket and owns no decoder.
+            // Keep it through a temporary loss of Wi-Fi, but cancel pending
+            // network work even if the download index changed in the meantime.
+            if(next!=null&&!next.local&&!next.track.local()
+                    &&(next.prefixOnly()?!next.hasPrefix():!Offline.localSource(next.track))){
                 next.close();next=null;
             }
             if(continuation!=null&&continuation.refusal==null){
@@ -242,10 +260,15 @@ public final class Playback extends Service {
     private long monitoredAt;
     private final Runnable checkpoint=new Runnable(){public void run(){
         if(ready()&&wants){
-            int pos=elapsed();
-            if(on("resume"))put("elapsed",String.valueOf(pos));
-            if(listen!=null)listen.interval(pos);
-            if(Journal.elapsed(monitoredAt)>=60000){monitoredAt=Journal.now();Journal.resources("playback_position",pos);}
+            // Settings can change mid-track. Keep the next check armed,
+            // but skip the media clock query when nobody uses its result.
+            boolean save=on("resume");
+            if(save||listen!=null||Journal.enabled()){
+                int pos=elapsed();
+                if(save)put("elapsed",String.valueOf(pos));
+                if(listen!=null)listen.interval(pos);
+                if(Journal.elapsed(monitoredAt)>=60000){monitoredAt=Journal.now();Journal.resources("playback_position",pos);}
+            }
             h.postDelayed(this,15000);
         }
     }};
@@ -327,6 +350,8 @@ public final class Playback extends Service {
         if(released)return;
         Journal.event("audio_focus",change);
         if(change==AudioManager.AUDIOFOCUS_GAIN){
+            // A transient interruption must not resume past a sleep deadline.
+            if(regain&&sleepAt>0&&!schedule(true))return;
             // GAIN is already a grant. A second request here can be denied
             // by Android's background rules, especially after a long call.
             focusHeld=wants||regain;
@@ -354,9 +379,23 @@ public final class Playback extends Service {
         Journal.event("audio_focus_blocked",1,new TraceLine().n("retained",ready()?1:0));
         state();
     }
-    void schedule(){
+    static void syncSleepTimer(){
+        if(sleepAt<=0)return;
+        if(self!=null)self.schedule();
+        else if(sleepAt<=SystemClock.elapsedRealtime())sleepAt=0;
+    }
+    void schedule(){schedule(wants||regain);}
+    // Handler delays use uptime, which stops in deep sleep. Re-arm from
+    // elapsed time on return and before playback, without waking the device.
+    // An expired deadline stops an existing session, never a new Play from pause.
+    private boolean schedule(boolean enforce){
         h.removeCallbacks(alarm);
-        if(sleepAt>0)h.postDelayed(alarm,Math.max(0,sleepAt-SystemClock.elapsedRealtime()));
+        if(sleepAt<=0)return true;
+        long remaining=sleepAt-SystemClock.elapsedRealtime();
+        if(remaining>0)h.postDelayed(alarm,remaining);
+        else if(enforce){alarm.run();return false;}
+        else sleepAt=0;
+        return true;
     }
     AudioAttributes attrs(){
         return new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
@@ -578,7 +617,7 @@ public final class Playback extends Service {
         }else if(decision.equals("next")){
             // Timed excerpts advance from prime(), without a skip intent.
             if(!ended)timing.request("auto",Journal.now());
-            report("skip");index++;put("index",Integer.toString(index));loadTrack(0);
+            report("skip");index++;loadTrack(0);
         }else{
             sleepEnd=false;previewRevision=-1;pause();
         }
@@ -600,6 +639,14 @@ public final class Playback extends Service {
         if("offline".equals(source)||source.isEmpty()&&pending.opening()&&!pending.prefixOnly()){
             player.next=null;pending.close();player.considerNext();
         }
+    }
+    // Snapshot on the main looper. A queued download must not hold an old
+    // decoder or keep its read window alive after a skip.
+    static java.lang.ref.WeakReference<StreamCache> streaming(String id){
+        Deck active=self==null?null:self.front;
+        if(active==null||!active.ready||active.cache==null||active.local||active.track!=current()
+                ||active.epoch!=Net.epoch||!active.track.id.equals(id))return null;
+        return new java.lang.ref.WeakReference<>(active.cache);
     }
     static void downloaded(String id){
         Playback player=self;
@@ -656,9 +703,12 @@ public final class Playback extends Service {
         boolean tailBatch=pos<0&&continuation==null&&mayWarmWave();
         if(pos<0&&!tailBatch)return;
         Track t=tailBatch?null:queue.get(pos);
-        if(next!=null&&next.track!=t){next.close();next=null;}
         boolean saved=t!=null&&Offline.localSource(t);
-        boolean metered=lastNetwork==1;
+        if(next!=null&&(next.track!=t||next.prefixOnly()&&(saved||!next.currentPrefix()))){next.close();next=null;}
+        // A signed-out listener may still play local songs. Do not keep
+        // scheduling a prefix that the next pass would immediately reject.
+        if(!saved&&!Net.signed())return;
+        boolean metered=PrefetchNetwork.metered(lastNetwork);
         String cmd=call("transition","playing",1,"autonext",get("autonext"),"repeat",get("repeat"),
             "position",elapsed(),"duration",duration(),"next",1,"nextLen",tailBatch?0:t.ms,"episode",current().spoken()?1:0,
             "tailBatch",tailBatch?1:0,"nextEpisode",t!=null&&t.spoken()?1:0,"sleepEnd",sleepEnd?1:0,"speed",speed(),"eco",get("eco"),
@@ -671,7 +721,7 @@ public final class Playback extends Service {
             int network=prefetchNetwork();
             if(!allowedNetwork(network))return;
             next=new Deck(this,t,0);
-            int budget=network==2&&!on("eco")?2*RangeFile.BLOCK:RangeFile.BLOCK;
+            int budget=PrefetchNetwork.prefix(network,on("wifi"),on("eco"),2*RangeFile.BLOCK);
             next.prefetch(budget);
             // Re-evaluate only once to arm the full decoder deadline.
             considerNext();
@@ -679,12 +729,12 @@ public final class Playback extends Service {
             if(!saved){
                 int network=prefetchNetwork();
                 if(!allowedNetwork(network)){
-                    if(next!=null){next.close();next=null;}
+                    if(next!=null&&!next.hasPrefix()){next.close();next=null;}
                     return;
                 }
                 // A short track can reach the decoder window before there
                 // was a reason to query the network at all.
-                if(!tailBatch&&!metered&&network==1){h.post(prime);return;}
+                if(!tailBatch&&!metered&&PrefetchNetwork.metered(network)){h.post(prime);return;}
             }
             if(tailBatch){
                 continuation=new WaveBatch(false);
@@ -707,11 +757,11 @@ public final class Playback extends Service {
         boolean manual=false;
         if(ms>0){
             try{
-                successor.curve(ms,true);front.curve(ms,false);successor.media.start();
+                successor.curve(ms,true);front.curve(ms,false);successor.start();
             }catch(RuntimeException unsupported){
                 successor.unshape();front.unshape();
                 try{
-                    successor.volume(0);successor.media.start();manual=true;
+                    successor.volume(0);successor.start();manual=true;
                     Journal.event("fade_software",ms);
                 }catch(RuntimeException refused){
                     successor.close();next=null;failedPrime=true;
@@ -727,7 +777,7 @@ public final class Playback extends Service {
         if(ms>0){tail=front;h.postDelayed(fadeComplete,ms+75);}
         else front.close();
         front=successor;next=null;failedPrime=false;seeking=false;
-        index=to;put("index",Integer.toString(to));put("elapsed","0");actualFormat=front.label;remember(front);
+        index=to;rememberSelection(0);actualFormat=front.label;remember(front);
         lastOverlapMs=ms;Journal.event("transition_ms",ms);
         applyFx();readyTrack();
         if(manual){manualStart=SystemClock.uptimeMillis();manualFade.run();}
@@ -816,7 +866,7 @@ public final class Playback extends Service {
         if(previewing()){
             if(end||action.equals("next")||action.equals("prev"))timing.request(kind,issued,received);
             if(end||action.equals("next")){excerpt(true);return;}
-            if(action.equals("prev")){index=Math.max(0,index-1);put("index",Integer.toString(index));loadTrack(0);return;}
+            if(action.equals("prev")){index=Math.max(0,index-1);loadTrack(0);return;}
             previewRevision=-1;
         }
         if(end&&(sleepEnd||!on("autonext"))){sleepEnd=false;finishTrack();return;}
@@ -861,7 +911,7 @@ public final class Playback extends Service {
             handOver(selected,0);return;
         }
         report(end?"finish":"dislike".equals(action)?"dislike":"skip");
-        index=selected;put("index",Integer.toString(index));loadTrack(0);
+        index=selected;loadTrack(0);
     }
     /** One request can move from speculative to demanded without racing
      * two calls to the same station. Playback state belongs to this looper. */
@@ -917,7 +967,7 @@ public final class Playback extends Service {
                     failed(on("offline")?"Включён офлайн-режим":"Очередь изменилась");
                 return;
             }
-            if(!requested&&(!wants||!mayWarmWave()||!allowedNetwork(Net.transport())))return;
+            if(!requested&&(!wants||!mayWarmWave()||!allowedNetwork(Net.prefetchTransport())))return;
             if(freshWave){
                 prefs.edit().putString("station","").putString("session",page.session).putString("wave","1")
                     .putString("origin",call("origin","radio",1)).apply();
@@ -949,6 +999,7 @@ public final class Playback extends Service {
     void more(){more(false);}
     void more(boolean freshWave){
         if(waitingMore)return;
+        if(!wants&&sleepAt>0)schedule(false);
         WaveBatch pending=!freshWave&&continuation!=null&&continuation.matches()?continuation:null;
         if(pending!=null)continuation=null;
         drop();wants=true;waitingMore=true;state();
@@ -964,8 +1015,9 @@ public final class Playback extends Service {
     void finishTrack(){
         report("finish");pause();seek(0);put("elapsed","0");
     }
-    void drop(){
-        report("skip");cancelTransition();generation++;waitingMore=false;failedPrime=false;seeking=false;
+    void drop(){report("skip");releaseTrack();}
+    private void releaseTrack(){
+        cancelTransition();generation++;waitingMore=false;failedPrime=false;seeking=false;
         pendingReplay=null;h.removeCallbacks(reopen);
         if(continuation!=null){continuation.request.cancel();continuation=null;}
         if(front!=null){front.close();front=null;}
@@ -973,26 +1025,40 @@ public final class Playback extends Service {
     }
     private boolean skipExplicit(boolean play){
         int to=QueueOrder.playable(queue,index+1,1,!on("wave")&&"all".equals(get("repeat")),true,on("offline"));
-        discardSeek();put("elapsed","0");
+        discardSeek();
+        if(to>=0){index=to;playRevision++;}
+        // A timed preview may already have advanced the queue. Persist that
+        // selection even when the last excerpt is blocked and loading stops.
+        rememberSelection(0);
         if(to<0){
             if(play&&on("wave")&&!on("offline")&&Net.signed())more();
             else failed("Нет доступных треков. Включено скрытие контента 18+");
             return false;
         }
-        index=to;playRevision++;put("index",Integer.toString(to));
         return true;
     }
     private void restartTrack(){
         // Previous / repeat takes precedence over a scrub made before the
         // service existed, and over the stored bookmark of an episode.
         discardSeek();
+        Net.Stream fallback=null;
         if(front!=null&&front.track==current()&&activeRevision==playRevision&&!waitingMore){
-            seek(0);
-            resume();
-        }else loadTrack(0,true);
+            fallback=front.restartFallback();
+            if(fallback==null){seek(0);resume();return;}
+        }
+        loadTrack(0,true,fallback);
     }
-    void loadTrack(int from){loadTrack(from,false);}
-    private void loadTrack(int from,boolean restart){
+    // Persist the index and its own offset in one edit. An explicit queue
+    // selection already did this in Core, and must not rewrite the prefs.
+    private void rememberSelection(int from){
+        String offset=on("resume")?Integer.toString(from):"0";
+        String selected=Integer.toString(index);
+        if(selected.equals(get("index"))&&offset.equals(get("elapsed")))return;
+        prefs.edit().putString("index",selected).putString("elapsed",offset).apply();
+    }
+    void loadTrack(int from){loadTrack(from,false,null);}
+    private void loadTrack(int from,boolean restart,Net.Stream fallback){
+        if(!wants&&sleepAt>0)schedule(false);
         // A skip may arrive while the next decoder is still preparing.
         // Transfer ownership *before* drop() so the callback can finish on
         // the new front deck. Never adopt a stale account, format or seek.
@@ -1003,7 +1069,14 @@ public final class Playback extends Service {
             prepared=next;next=null;
         }
         h.removeCallbacks(finishInterruption);
-        drop();wants=true;regain=false;error="";lastOverlapMs=0;
+        // An explicit rewind that swaps a network deck for the saved file
+        // is still the same listen. Do not send a skip or a new trackStarted.
+        // On natural completion report("finish") already ended the listen.
+        if(restart&&fallback!=null&&listen!=null&&listen.track==current()
+                &&(!on("family")||!listen.track.explicit)){
+            listen.buffering();listen.seek(0);releaseTrack();
+        }else drop();
+        wants=true;regain=false;error="";lastOverlapMs=0;
         Track t=current();if(t==null){stopSelf();return;}
         if(on("family")&&t.explicit){
             if(!skipExplicit(true))return;
@@ -1016,7 +1089,7 @@ public final class Playback extends Service {
             else from=number(Listening.positionKey(t),0);
         }
         discardSeek();
-        put("elapsed",on("resume")?String.valueOf(from):"0");
+        rememberSelection(from);
         measurement=null;actualFormat=t.format;signalRevision++;
         if(!timing.pending())timing.request("select",Journal.now());
         front=prepared!=null?prepared:new Deck(this,t,from);
@@ -1029,8 +1102,11 @@ public final class Playback extends Service {
             if(front.ready)prepared(front);else progressChanged();
         }else{
             Artwork.audioStarting(front,t);
-            // Resolve the source in parallel with publishing the notification.
-            front.open(null);progressChanged();
+            // Recheck the new download on the opening worker. The original
+            // URL is a one-shot fallback if that copy vanished or is broken.
+            if(restart&&fallback!=null){front.label=fallback.label;front.open(fallback.url);}
+            else front.open(null);
+            progressChanged();
         }
     }
     void decoderError(Deck deck,int what,int extra){
@@ -1093,6 +1169,7 @@ public final class Playback extends Service {
         h.removeCallbacks(finishInterruption);
         regain=false;
         if(released||current()==null)return;
+        if(sleepAt>0&&!schedule(wants))return;
         if(!timing.pending()&&!wants)timing.request("resume",Journal.now());
         if(waitingMore){wants=true;state();return;}
         if(on("family")&&current().explicit){loadTrack(0);return;}
@@ -1119,7 +1196,7 @@ public final class Playback extends Service {
         // isPlaying() may lag an asynchronous pause, especially for a
         // network stream. A rapid focus gain must still enqueue start().
         // The only deck already started here is our overlapping successor.
-        try{gain();if(tail==null)front.media.start();front.resetClock();}
+        try{gain();if(tail==null)front.start();else front.resetClock();}
         catch(IllegalStateException e){Journal.error("media_start_error",e);failed("Не удалось запустить звук");return;}
         if(tail==null)timing.started(front,before);
         if(front.appliedSpeed!=speed()){
@@ -1156,9 +1233,9 @@ public final class Playback extends Service {
             int flow=front.flow;
             try{
                 long call=Journal.now();
-                front.media.pause();
+                front.pause();
                 long paused=Journal.now();
-                front.resetClock();int at=elapsed();
+                int at=elapsed();
                 if(Journal.enabled())Journal.event("pause_ms",paused-begin,new TraceLine()
                     .n("flow",flow).n("dispatch_ms",received-begin).n("command_ms",paused-call)
                     .n("abandon",abandon?1:0).n("index",index).n("position",at));
@@ -1213,7 +1290,10 @@ public final class Playback extends Service {
                 publish(false);
                 break;
             case "speed":tempo();return;
-            case "fade":case "autonext":case "shuffle":case "repeat":case "preload":case "eco":case "savePrefetch":case "quality":break;
+            case "fade":
+                if(on("preload")&&unchangedSuccessor()){considerNext();return;}
+                break;
+            case "autonext":case "shuffle":case "repeat":case "preload":case "eco":case "savePrefetch":case "quality":break;
             default:return;
         }
         replan();

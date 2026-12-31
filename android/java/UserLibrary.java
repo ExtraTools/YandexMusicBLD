@@ -7,6 +7,12 @@ import static app.local.yandexmusicbld.Core.*;
 /** Resume a collection without carrying an account's queue into another one.
  * Local documents are device-wide, remote metadata stays inside its namespace. */
 final class UserLibrary {
+    private static volatile SharedPreferences favoritesFile;
+    static String owner(){return Net.signed()?Net.uid():"device";}
+    static void openFavorites(){
+        favoritesFile=LargePreferences.split(prefs,app.getSharedPreferences("bld-favorites",0),true,owner());
+    }
+    static SharedPreferences favorites(){return favoritesFile!=null?favoritesFile:prefs;}
     private static final String[] RESUME={"origin","index","elapsed","session","station","wave","waveOptions","lessAi"};
     private static String key(String name,String owner){return "resume."+owner+"."+name;}
     private static void remember(String owner){
@@ -34,7 +40,7 @@ final class UserLibrary {
             Set<String> remote=new HashSet<>();
             Store.read("library."+uid,songs);
             songs.removeIf(t->t.local()||!remote.add(t.id));
-            for(String id:get("savedLikes."+uid).split(","))if(remote.contains(id))favorites.add(id);
+            for(String id:UserLibrary.favorites().getString("savedLikes."+uid,"").split(","))if(remote.contains(id))favorites.add(id);
             Store.read("history."+uid,recent);
             Store.read("queue."+uid,order);
         }
@@ -75,7 +81,8 @@ final class UserLibrary {
             json=all.append(']').toString();remote=cloud.toString();
         }
         void save(){
-            SharedPreferences.Editor state=prefs.edit().putString("likedOrder",json).remove("likes");
+            SharedPreferences.Editor state=favorites().edit().putString("likedOrder",json)
+                .putString(LargePreferences.OWNER,owner()).remove("likes");
             if(Net.signed())state.putString(Store.userKey("savedLikes"),remote);
             state.apply();
         }
@@ -84,7 +91,7 @@ final class UserLibrary {
         if(!Net.signed())return;
         StringJoiner order=new StringJoiner(",");
         for(String id:likes)if(Store.trackKey(id))order.add(id);
-        put(Store.userKey("savedLikes"),order.toString());
+        favorites().edit().putString(Store.userKey("savedLikes"),order.toString()).apply();
     }
     static void signedIn(Snapshot account){
         String owner=Net.uid();
@@ -99,7 +106,7 @@ final class UserLibrary {
         else history.removeIf(t->!t.local());
         if(Playback.self==null)restoreQueue(owner,account.order);
         else Store.writeUser("queue",queue);
-        FirstWave.invalidate();Transfers.initQueue();Artwork.invalidate();Offline.refresh();StreamCache.trim();
+        FirstWave.invalidate();Transfers.initQueue();Artwork.invalidate();Offline.refresh();StreamCache.trimDuringScan();
     }
     private static List<Track> deviceHistory(){
         List<Track> recent=new ArrayList<>();Store.read("history.device",recent);
@@ -114,7 +121,7 @@ final class UserLibrary {
         library.removeIf(t->!t.local());library.forgetIndex();likes.removeIf(id->!id.startsWith("content:"));
         history.clear();history.addAll(deviceHistory());
         prefs.edit().remove("uid").remove("login").remove("profileName").remove("profileIcon").remove("queue").remove("access").remove("refreshToken")
-            .remove("likedOrder").remove("likes").remove(StationSnapshot.KEY).apply();
+            .remove(StationSnapshot.KEY).apply();
         restoreQueue("device",null);persistLikes();
         FirstWave.invalidate();Transfers.initQueue();Artwork.invalidate();Offline.refresh();
     }

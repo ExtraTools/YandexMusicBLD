@@ -27,10 +27,13 @@ case "$suite" in
     device) shots=(device-all device-zero device-result device-wide);;
     focus) shots=(focus-devices focus-queue focus-inline focus-full focus-related focus-prompt);;
     fade) shots=(playback);;
+    live-save) shots=();;
     release-art|controls-art|parity|narrow|landscape|tablet|phone|sections) shots=();;
-    file-handoff|cancel-io|likes-return|search-big|wave-perf|wave-preload|performance|cold-service|wave-controls|pulse-audio|pulse-stream|pulse-eco|remove-downloads|smart-preload|transport|screen-off|ui-cost|remote|library|news|catalog|actions) shots=();;
+    upgrade-check|wave-tiles|prefs-io|file-handoff|cancel-io|likes-return|search-big|wave-perf|wave-preload|performance|cold-service|wave-controls|pulse-audio|pulse-stream|pulse-eco|remove-downloads|smart-preload|transport|screen-off|screen-off-player|ui-cost|remote|library|news|catalog|actions) shots=();;
     logs) shots=(journal journal-issues journal-crash);;
-    beta-history) shots=(history-installed history-all history-cbt10 history-cbt6);;
+    settings-rebind) shots=(profile-return profile-light);;
+    player-rebind) shots=(bind-remote bind-local);;
+    beta-history) shots=(history-installed history-all history-stable1 history-stable0);;
     wave) shots=(home-390-842-wave-wait home-390-842-wave-ready home-320-414-wave-ready home-320-680-wave-bell
         home-360-760-wave-ready home-412-915-wave-ready-oled home-539-344-wave-ready home-720-340-wave home-390-842-wave home-390-842-long);;
     search) shots=(cloud-likes cloud-search);;

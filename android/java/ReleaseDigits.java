@@ -30,7 +30,7 @@ final class ReleaseDigits {
     static int mask(String observed,String current,int prior){
         String before=base(observed),now=base(current);
         if(now.isEmpty())return 0;
-        if(before.isEmpty())return "0.1.1".equals(now)?4:0;
+        if(before.isEmpty())return "0.1.1".equals(now)||"0.1.2".equals(now)?4:0;
         return before.equals(now)?prior&7:changes(before,now);
     }
     static int[] tiles(String numeric,int changed,boolean pending){

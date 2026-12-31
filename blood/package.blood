@@ -1,5 +1,5 @@
 Package {
     name: "bld"
-    version: "0.1.1"
+    version: "0.1.2"
     ffi: Ffi { symbols: ["bld_dispatch", "bld_catalog", "bld_order"] }
 }

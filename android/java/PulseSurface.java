@@ -37,6 +37,7 @@ final class PulseSurface extends TextureView implements TextureView.SurfaceTextu
 
     boolean available(){return !failed&&driver!=null;}
     boolean presented(){return delivered&&getAlpha()>=1f;}
+    boolean canRest(){return presented()&&driver!=null&&!driver.sleeping&&!driver.resized&&!driver.busy;}
     int frames(){return driver==null?0:driver.frames;}
     void submit(String program,float tick,ProfileAudio sound){
         Driver d=driver;

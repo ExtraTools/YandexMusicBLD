@@ -19,6 +19,7 @@ final class Startup {
     private final LinkedHashSet<String> liked=new LinkedHashSet<>();
     private int pos=-1;
     private Startup(){
+        UserLibrary.openFavorites();
         RsResources.read(Core.app);
         if(!RsResources.hasFonts())RsFonts.restore(Core.app);
         if(!Store.read("device",songs)){
@@ -32,12 +33,21 @@ final class Startup {
         if(!Store.read(Store.userKey("history"),recent))load(recent,"history");
         if(!Store.read(Store.userKey("queue"),order))load(order,"queue");
         pos=number("index",-1);
-        String orderText=get("likedOrder");
-        if(orderText.isEmpty())liked.addAll(prefs.getStringSet("likes",Collections.emptySet()));
+        android.content.SharedPreferences favorites=UserLibrary.favorites();
+        String orderText=favorites.getString("likedOrder","");
+        if(orderText.isEmpty())liked.addAll(favorites.getStringSet("likes",Collections.emptySet()));
         else try{
             JSONArray json=new JSONArray(orderText);
             for(int i=0;i<json.length();i++)liked.add(json.getString(i));
-        }catch(JSONException missing){liked.addAll(prefs.getStringSet("likes",Collections.emptySet()));}
+        }catch(JSONException missing){liked.addAll(favorites.getStringSet("likes",Collections.emptySet()));}
+        if(!LargePreferences.belongs(favorites,UserLibrary.owner())){
+            // A process death between changing account and saving its view
+            // may leave another owner's order on disk. Local documents are
+            // device-wide, but remote IDs must come from this account.
+            liked.removeIf(id->!id.startsWith("content:")||songs.lookup(id)==null);
+            if(Net.signed())for(String id:favorites.getString(Store.userKey("savedLikes"),"").split(","))
+                if(Store.trackKey(id)&&songs.lookup(id)!=null)liked.add(id);
+        }
         if(!Net.signed()){
             order.removeIf(t->!t.local());recent.removeIf(t->!t.local());
             liked.removeIf(id->!id.startsWith("content:"));
@@ -78,7 +88,9 @@ final class Startup {
             Journal.event("library_error",1);
         }
         task=null;ready=true;
-        if(Net.signed()){Transfers.initQueue();StreamCache.trim();}
+        // A service may be the first entry point. Share its initial inventory
+        // with the Activity and only repeat it if trimming actually evicts data.
+        if(Net.signed()){Transfers.initQueue();Offline.foreground();StreamCache.trimDuringScan();}
         ArrayList<Runnable> todo=new ArrayList<>(waiting);waiting.clear();
         for(Runnable action:todo)action.run();
     }

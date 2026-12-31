@@ -49,7 +49,7 @@ final class NowPlaying {
         m.hit(name,"openSource","Открыть источник · "+title);
         TextView quality=m.add(label,m.one(fmt,12,780,MARK),F,21);quality.setGravity(Gravity.CENTER);
         quality.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        SignalCapsule.bind(m,quality,quality,current());
+        SignalCapsule.bind(m,quality,quality);
         m.add(row,m.icon("devices","devices","Устройства",PAPER,21),side,48);
         m.add(row,m.icon("queue","queue","Очередь",PAPER,22),side,48);
     }
@@ -78,11 +78,16 @@ final class NowPlaying {
         if(!current().artistId.isEmpty()&&!on("offline"))m.hit(by,"currentArtist","Исполнитель · "+artist);
         m.add(about,m.icon("menu","menu","Ещё",PAPER,26),44,48);
     }
+    static final String TIMER_LABEL="Таймер сна";
+    static boolean timerActive(){
+        return Playback.sleepEnd||Playback.sleepAt>0&&Playback.sleepAt>android.os.SystemClock.elapsedRealtime();
+    }
+    static String controlHint(String label,boolean active){return label+(active?", включено":"");}
     Art control(String action){
         String label,glyph=action;
         boolean active=false;
         switch(action){
-            case "timer":label="Таймер сна";active=Playback.sleepAt>0||Playback.sleepEnd;break;
+            case "timer":label=TIMER_LABEL;active=timerActive();break;
             case "signalInfo":label="Качество звука";glyph="quality";break;
             case "lyricsOff":label="Текст песни недоступен";glyph="lyrics";break;
             case "dislikeOff":label="Недоступно без рекомендаций";glyph="dislike";break;
@@ -96,7 +101,7 @@ final class NowPlaying {
             case "dislike":label="Больше не рекомендовать";break;
             default:throw new IllegalArgumentException("Unrecognized player control");
         }
-        Art v=m.icon(glyph,action,label+(active?", включено":""),active?MARK:PAPER,22);
+        Art v=m.icon(glyph,action,controlHint(label,active),active?MARK:PAPER,22);
         if(action.endsWith("Off")){
             v.setEnabled(false);v.setClickable(false);v.setAlpha(.43f);
         }

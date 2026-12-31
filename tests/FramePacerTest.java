@@ -2,7 +2,32 @@ package app.local.yandexmusicbld;
 
 /** Simulates postOnAnimationDelayed on steady 60–144 Hz displays. */
 public final class FramePacerTest {
+    private static void profilePause(){
+        FramePacer pacer=new FramePacer(30);
+        for(int i=0;i<100;i++){
+            long start=i*100000L;
+            if(!pacer.animate(start,true,true))throw new AssertionError("resume");
+            int drawn=0;
+            for(int frame=0;frame<1800;frame++){
+                long now=start+1000+frame*1000L/30;
+                if(!pacer.animate(now,false,true))break;
+                pacer.delayMillis(now*1000000,now*1000000);
+                drawn++;
+            }
+            if(drawn!=120||pacer.animate(start+60000,false,true))throw new AssertionError("idle redraw");
+            if(!pacer.animate(start+61000,false,false))throw new AssertionError("missing texture update");
+            if(pacer.animate(start+62000,false,true))throw new AssertionError("resize restarted animation");
+            if(!pacer.animate(start+63000,true,true))throw new AssertionError("playback did not wake");
+            long now=(start+63000)*1000000;
+            if(pacer.delayMillis(now,now)!=25)throw new AssertionError("stale frame deadline");
+            if(!pacer.animate(start+64000,false,true)||!pacer.animate(start+65000,true,true))
+                throw new AssertionError("short pause");
+            if(!pacer.animate(start+66000,false,true)||!pacer.animate(start+69999,false,true))
+                throw new AssertionError("premature freeze");
+        }
+    }
     public static void main(String[] args){
+        profilePause();
         int checks=0;
         for(int hz:new int[]{60,90,120,144})for(int fps:new int[]{15,30,45,60,90,120,144}){
             FramePacer pacer=new FramePacer(fps);
@@ -24,6 +49,6 @@ public final class FramePacerTest {
             if(pacer.delayMillis(late+100_000_000,late+101_000_000)>67)throw new AssertionError("lost phase");
             checks++;
         }
-        System.out.println("PASS "+checks+" display/rate combinations");
+        System.out.println("PASS "+checks+" display/rate combinations, 100 pause/resize/resume cycles");
     }
 }

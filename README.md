@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/cover-0.1.1.webp" width="100%" alt="YandexMusicBLD · Alpha 0.1.1">
+  <img src="docs/brand/cover-0.1.2.webp" width="100%" alt="YandexMusicBLD · Alpha 0.1.2">
 </p>
 
 <p align="center">
@@ -8,24 +8,26 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.1-build14/YandexMusicBLD-0.1.1-arm64-v8a.apk"><img src="docs/brand/android-0.1.1.webp" width="100%" alt="Скачать APK 0.1.1 · Android 8+ · ARM64 · 4,6 МБ"></a>
+  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.2-build15/YandexMusicBLD-0.1.2-arm64-v8a.apk"><img src="docs/brand/android-0.1.2.webp" width="100%" alt="Скачать APK 0.1.2 · Android 8+ · ARM64 · 4,6 МБ"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14">Релиз 0.1.1</a> ·
+  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2-build15">Релиз 0.1.2</a> ·
   <a href="docs/ANDROID.md">Установка</a> ·
   <a href="CHANGELOG.md">История версий</a>
 </p>
 
-**Переход с 0.1.0 или любой беты.** Открой APK в «Загрузках» Android и нажми «Обновить». Сборку 14 можно установить сразу поверх BLD. Удалять приложение не нужно.
+**Обновление с 0.1.1, 0.1.0 и всех CBT.** Открой «Обновления» → «Проверить обновления» или скачай APK и нажми «Обновить» в системном окне Android. Сборку 15 можно установить сразу поверх прежней версии.
 
-## Что нового в 0.1.1
+## Что нового в 0.1.2
 
-**Качество звука.** Нажми кнопку качества в плеере и выбери AUTO, FLAC, BALANCE или ECONOM. Настройка начнёт действовать со следующего трека. Удерживай кнопку, чтобы открыть подробности.
+**Меньше повторных загрузок.** Перемотка использует уже загруженные фрагменты. После временного сбоя приложение продолжит скачивание с места обрыва, если источник и файл остались прежними.
 
-**Загрузки.** Плеер ищет скачанную копию на телефоне и заранее готовит следующий трек. Можно удалить один скачанный трек или сразу все. Лайки сохранятся.
+**Плеер и обложки.** При смене песни плеер сохраняет кнопки и шкалу времени. Для обложек разных размеров клиент повторно использует готовые изображения.
 
-**Моя волна.** Крестик рядом с названием подборки вернёт тебя к обычной волне и сбросит фильтры. В профиле хромированный баннер движется в ритме музыки.
+**Скачанная музыка.** Если во время прослушивания ты скачал точную копию потока, плеер продолжит с телефона. При повторе песни он снова проверит наличие файла на устройстве.
+
+[Сравнение с 0.1.1 и условия замеров](docs/RESULTS.md) · [Все изменения](CHANGELOG.md)
 
 <p align="center">
   <a href="docs/screens/home.png"><img src="docs/screens/home.png" width="31%" alt="Моя волна"></a>
@@ -44,9 +46,9 @@
 <details>
 <summary><b>Бета-версии и архив</b></summary>
 
-В [истории версий](CHANGELOG.md) собраны все десять тестовых сборок от CBT1 до [CBT10 P1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10p1-build13). После CBT4 вышла сразу CBT6. В приложении открой «Обновления» и нажми номер сборки. История доступна без сети.
+В [истории версий](CHANGELOG.md) собраны все десять тестовых сборок от CBT1 до [CBT10 P1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10p1-build13). После CBT4 вышла сразу CBT6. В приложении без сети доступна история основных выпусков.
 
-[Выпуск 0.1.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases)
+[Выпуск 0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14) · [Выпуск 0.1.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases)
 
 </details>
 
