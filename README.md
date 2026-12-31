@@ -1,10 +1,12 @@
-# Яндекс Музыка BLD 0.1.1 · Android
+# Яндекс Музыка BLD 0.1.2 · Android
 
-[Скачать APK для ARM64](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.1.1-arm64-v8a.apk) · [Исходники](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.1.1-source.zip) · [Что изменилось](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14)
+[Скачать APK для ARM64](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.1.2-arm64-v8a.apk) · [Исходники](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.1.2-source.zip) · [Что изменилось](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2-build15)
 
-**Сборка 14 для Android 8 и новее.** Откройте полный APK через «Загрузки» Android и нажмите «Обновить». Для перехода с 0.1.0 или с любой CBT, в том числе с CBT7, не нужно удалять приложение или ставить промежуточные версии.
+**Сборка 15 для Android 8 и новее.** Для обновления с 0.1.1, 0.1.0 или любой CBT открой полный APK в «Загрузках» Android и нажми «Обновить». Удалять прежнюю версию не нужно.
 
-[Патч с CBT10 P1](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/patches/YandexMusicBLD-13-to-14.ympatch) предназначен только для сборки 13. Для ручной установки используйте полный APK. [Контрольные суммы](SHA256SUMS).
+[Патч с 0.1.1](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/patches/YandexMusicBLD-14-to-15.ympatch) подходит только для сборки 14. При ручной установке используй полный APK. [Контрольные суммы](SHA256SUMS).
+
+[Предыдущий выпуск 0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14) · [APK 0.1.1](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.1.1-arm64-v8a.apk) · [Исходники 0.1.1](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.1.1-source.zip)
 
 ## Архив бета-версий 0.1.1
 
