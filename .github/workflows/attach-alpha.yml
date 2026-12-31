@@ -1,0 +1,57 @@
+# Однократная ручная команда для переноса проверенных файлов в существующий выпуск.
+# Перенесена из ExtraTools/YandexMusicRS, attach-apks.yml. Существующие файлы остаются на месте.
+name: Прикрепить файлы Alpha 0.1.2 без замены
+on:
+  workflow_dispatch:
+    inputs:
+      archive:
+        description: Полный SHA коммита ветки releases
+        type: string
+        required: true
+permissions:
+  contents: write
+jobs:
+  attach:
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1516132565'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Проверить ветку с подписанным APK и исходниками
+        env:
+          ARCHIVE: ${{ inputs.archive }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $ARCHIVE =~ ^[0-9a-f]{40}$ ]]
+          test "$ARCHIVE" = "2b8db9e06542de9795dc7f335c4b451db6612b3f"
+          git init -q
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/releases
+          test "$(git rev-parse FETCH_HEAD)" = "$ARCHIVE"
+          git checkout -q --detach FETCH_HEAD
+          test "$(sha256sum SHA256SUMS | cut -d' ' -f1)" = "99d9b9ef5ad0eb59a44cb029f3b659658f9ede493e7fd90f5e141878696c3918"
+          sha256sum --strict --check SHA256SUMS
+
+      - name: Перенести проверенные файлы в черновик
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/releases/504882339"
+          tag=v0.1.2-build15
+          for file in apk/YandexMusicBLD-0.1.2-arm64-v8a.apk sources/YandexMusicBLD-0.1.2-source.zip patches/YandexMusicBLD-14-to-15.ympatch; do
+            [[ -f "$file" && ! -L "$file" ]]
+            sha=$(sha256sum "$file" | cut -d' ' -f1)
+            grep -Fxq "$sha  $file" SHA256SUMS
+            name="${file##*/}"
+            release=$(gh api "$endpoint")
+            jq -e --arg tag "$tag" '(.draft == true) and (.immutable | not) and .target_commitish == "724d856cb9890055698a9507bddab3c6e42d2c21" and .id == 504882339 and (.prerelease | not) and .tag_name == $tag' <<< "$release" >/dev/null
+            if ! jq -e --arg n "$name" 'any(.assets[]; .name == $n)' <<< "$release" >/dev/null; then
+              curl --fail --silent --show-error --retry 2 -H "Authorization: Bearer $GH_TOKEN" \
+                -H 'Content-Type: application/octet-stream' --data-binary "@$file" \
+                "https://uploads.github.com/$endpoint/assets?name=$name" >/dev/null
+            fi
+            gh api "$endpoint" | jq -e --arg n "$name" --arg digest "sha256:$sha" \
+              '(.draft == true) and (.immutable | not) and .target_commitish == "724d856cb9890055698a9507bddab3c6e42d2c21" and .id == 504882339 and any(.assets[]; .name == $n and .state == "uploaded" and .digest == $digest)' >/dev/null
+            echo "OK $name $sha"
+          done
