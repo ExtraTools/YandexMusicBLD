@@ -7,7 +7,7 @@ import java.io.*;
  * materialized. Range validation, disk budget, cancellation and live handoff
  * still operate on the original encoded resource at its original offsets. */
 final class FlacMp4 extends MediaDataSource {
-    private static native long[] layout(byte[] moov,long first,long end,byte[] header);
+    private static native long[] layout(byte[] moov,long first,long end,byte[][] header);
     private final MediaDataSource raw;
     private final byte[] header;
     private final long[] ends;
@@ -57,11 +57,11 @@ final class FlacMp4 extends MediaDataSource {
             }
             pos+=len;
             if(moov!=null&&first!=0){
-                byte[] prefix=new byte[42];
+                byte[][] prefix=new byte[1][];
                 long[] spans=layout(moov,first,end,prefix);
                 if(spans==null||spans.length==0)return null;
-                FlacMp4 flac=new FlacMp4(source,prefix,spans);
-                read(flac,42,box,2);
+                FlacMp4 flac=new FlacMp4(source,prefix[0],spans);
+                read(flac,flac.header.length,box,2);
                 if((box[0]&255)!=255||(box[1]&254)!=248)throw new IOException("FLAC frame");
                 return flac;
             }
@@ -69,6 +69,7 @@ final class FlacMp4 extends MediaDataSource {
         return null;
     }
     @Override public long getSize(){return length;}
+    int seekPoints(){return (header.length-42)/18;}
     @Override public int readAt(long at,byte[] buffer,int offset,int size)throws IOException{
         if(at<0||offset<0||size<0||offset>buffer.length-size)throw new IOException("bounds");
         if(size==0)return 0;

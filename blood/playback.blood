@@ -7,7 +7,9 @@ fn transition(s:Map<str,str>) -> str {
     if !yes(s,"playing") || !yes(s,"autonext") || yes(s,"seeking") || yes(s,"buffering") { return "" }
     if yes(s,"sleepEnd") || yes(s,"episode") || val(s,"repeat")=="one" { return "" }
     if !yes(s,"next") || yes(s,"nextEpisode") || n(s,"speed")!=100 { return "" }
-    if yes(s,"eco") && !yes(s,"savePrefetch") { return "" }
+    // Saving power suppresses speculative work. An explicitly requested
+    // overlap still needs one decoder just before the transition.
+    let limited=yes(s,"eco") && !yes(s,"savePrefetch")
     let duration=n(s,"duration")
     let nextLen=n(s,"nextLen")
     let pos=n(s,"position")
@@ -19,19 +21,27 @@ fn transition(s:Map<str,str>) -> str {
     let requested=std.num.min(n(s,"fade"),12)*1000
     let half=if nextLen>0 { std.num.min(duration,nextLen)/2 } else { duration/2 }
     let fade=std.num.min(requested,half)
-    if fade==0 && !yes(s,"preload") { return "" }
+    if fade==0 && (limited || !yes(s,"preload")) { return "" }
     if !yes(s,"local") && (yes(s,"offline") || !yes(s,"preload")) { return "" }
     // Allow time for one more request on the final item in a wave batch.
     // Once its metadata arrives, use the normal one-decoder lookahead.
     let cost=std.num.min(n(s,"prepareMs"),24000)
-    let guard=if yes(s,"tailBatch") { std.num.max(20000,cost+12000) }
+    // No early prefix in restricted mode. Account for the last measured
+    // stream open, and allow a separate interval for a radio page lookup.
+    let lead=std.num.max(5000,cost+2500)
+    let guard=if limited {
+                  if yes(s,"tailBatch") { lead+6000 }
+                  else if yes(s,"local") { 2500u64 }
+                  else { lead }
+              }
+              else if yes(s,"tailBatch") { std.num.max(20000,cost+12000) }
               else if yes(s,"local") { if fade>=5000 { 9000u64 } else { 4500u64 } }
               // On mobile keep the small prefix for longer. Avoid a full
               // decoder and its read-ahead for most of a short song. Leave
               // the requested overlap intact even with a slow last open.
               else if yes(s,"metered") {
                   if yes(s,"prefixReady") { std.num.min(8000,3000+cost/3) }
-                  else { std.num.max(5000,cost+2500) }
+                  else { lead }
               }
               else { std.num.max(14000,cost+8000) }
     if !yes(s,"primed") {
@@ -40,7 +50,7 @@ fn transition(s:Map<str,str>) -> str {
         let delay=remaining-fade-guard
         // Do not chase skipped items or spend bytes fighting a rebuffer.
         // On very long entries wait until the URL will still be fresh.
-        if yes(s,"early") && yes(s,"preload") && !yes(s,"tailBatch") && delay>1000 {
+        if !limited && yes(s,"early") && yes(s,"preload") && !yes(s,"tailBatch") && delay>1000 {
             let stable=if yes(s,"local") { 900u64 } else { 1800+std.num.min(cost/3,3000) }
             let wait=if pos<stable { stable-pos } else { 0u64 }
             let expiry=if remaining>240000 && !yes(s,"local") { remaining-240000 } else { 0u64 }
@@ -61,9 +71,12 @@ fn playbackOptions(s:Map<str,str>) -> str {
     let ui=head("Воспроизведение","back","")
     ui.push(group("Очередь"))
     ui.push(opt(s,"preload","Предзагрузка треков","download"))
-    if yes(s,"preload") { ui.push(text("BLD заранее готовит начало следующего трека. Если музыка уже скачана, она играет с устройства.")) }
     if !yes(s,"preload") { ui.push(text("Без предзагрузки плавный переход доступен для файлов на устройстве.")) }
-    if yes(s,"eco") && !yes(s,"savePrefetch") { ui.push(text("Предзагрузка приостановлена для экономии заряда.")) }
+    else if yes(s,"eco") && !yes(s,"savePrefetch") {
+        if yes(s,"fadeOn") && yes(s,"autonext") {
+            ui.push(text("Для плавного перехода BLD готовит следующий трек только к концу текущего."))
+        } else { ui.push(text("Предзагрузка приостановлена для экономии заряда.")) }
+    } else { ui.push(text("BLD заранее готовит начало следующего трека. Если музыка уже скачана, она играет с устройства.")) }
     ui.push(opt(s,"autonext","Играть следующий трек","next"))
     if yes(s,"autonext") { ui.push(opt(s,"autowave","После очереди включать Мою волну","wave")) }
     ui.push(group("Управление"))
@@ -129,10 +142,42 @@ test "fade waits for the next prepared song and protects podcasts" {
     assert dispatch("$start\npreload\t1\npending\t1\n")==""
     assert dispatch("$start\npreload\t1\nprimed\t1\nepisode\t1\n")==""
     assert dispatch("$start\npreload\t1\nprimed\t1\nsleepEnd\t1\n")==""
-    assert dispatch("$start\npreload\t1\nprimed\t1\neco\t1\n")==""
+    assert dispatch("$start\npreload\t1\nprimed\t1\neco\t1\n")=="blend\t6000"
     assert dispatch("$start\npreload\t1\nprimed\t1\noffline\t1\n")==""
     assert dispatch("$start\npreload\t1\nprimed\t1\nnextLen\t6000\n")=="alarm\t3000"
     assert dispatch("$start\npreload\t1\nprimed\t1\nposition\t131902\n")==""
+}
+test "power saving schedules only the requested overlap, even without the prefetch exception" {
+    let restricted="op\ttransition\nplaying\t1\nautonext\t1\nspeed\t100\nnext\t1\nfade\t6\nduration\t132000\nposition\t30000\neco\t1\nsavePrefetch\t0\nearly\t1\n"
+    let local="${restricted}local\t1\noffline\t1\n"
+    assert dispatch(local)=="alarm\t93500"
+    assert dispatch("${local}position\t123500")=="prime"
+    assert dispatch("${local}primed\t1\nposition\t126000")=="blend\t6000"
+    assert dispatch("${local}fade\t0")==""
+    assert dispatch(restricted)==""
+    let stream="${restricted}preload\t1\n"
+    assert dispatch(stream)=="alarm\t91000"
+    assert dispatch("${stream}metered\t1")=="alarm\t91000"
+    assert dispatch("${stream}prepareMs\t8000")=="alarm\t85500"
+    assert dispatch("${stream}tailBatch\t1")=="alarm\t85000"
+    assert dispatch("${stream}position\t121000")=="prime"
+    assert dispatch("${stream}position\t121000\npending\t1")==""
+    assert dispatch("${stream}primed\t1\nposition\t123000")=="alarm\t3000"
+    let ready="${stream}primed\t1\nposition\t126000\n"
+    assert dispatch(ready)=="blend\t6000"
+    assert dispatch("${ready}nextLen\t5000")=="alarm\t3500"
+    assert dispatch("${ready}position\t128750")=="blend\t3250"
+    assert dispatch("${ready}timed\t1\nsleepLeft\t6000")==""
+    assert dispatch("${ready}sleepEnd\t1")==""
+    assert dispatch("${ready}autonext\t0")==""
+    assert dispatch("${ready}speed\t120")==""
+    assert dispatch("${ready}repeat\tone")==""
+    assert dispatch("${ready}nextEpisode\t1")==""
+    assert dispatch("${ready}offline\t1")==""
+    assert dispatch("${ready}buffering\t1")==""
+    assert dispatch("${stream}fade\t0")==""
+    assert dispatch("${stream}savePrefetch\t1")=="prefix"
+    assert dispatch("${stream}eco\t0")=="prefix"
 }
 // A decoder or read failure gets one retry. A missing output can outlive
 // the first retry while Android restarts audioserver. Allow one longer

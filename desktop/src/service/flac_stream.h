@@ -47,7 +47,7 @@ static int flac_payload(FlacWriter *w,const uint8_t *p,size_t n) {
 }
 
 static int flac_begin(FlacWriter *w,const uint8_t *moov) {
-    if (!bld_flac_layout(&w->map,moov,w->moovSize,w->first,w->end)) return BLD_FORMAT;
+    if (!bld_flac_layout(&w->map,moov,w->moovSize,w->first,w->end,NULL)) return BLD_FORMAT;
     w->mode=F_FAST;
     return flac_emit(w,w->map.head,BLD_FLAC_HEAD);
 }

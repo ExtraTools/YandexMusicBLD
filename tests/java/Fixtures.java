@@ -46,6 +46,7 @@ final class Fixtures {
     // Only the transport suite enables this gate. Other suites (including
     // the timed run) never stall the source lookup.
     static volatile String blockedStream="";
+    static volatile String dnsFailure="";
     static final List<String> streamLookups=Collections.synchronizedList(new ArrayList<>());
     static final java.util.concurrent.atomic.AtomicInteger blockedStreamReads=new java.util.concurrent.atomic.AtomicInteger();
     static final java.util.concurrent.atomic.AtomicInteger cancelledStreamReads=new java.util.concurrent.atomic.AtomicInteger();
@@ -358,6 +359,8 @@ final class Fixtures {
         }else if(path.equals("/get-file-info")){
             android.net.Uri request=android.net.Uri.parse(address);
             streamLookups.add(request.getQueryParameter("trackId"));
+            if(!dnsFailure.isEmpty()&&dnsFailure.equals(request.getQueryParameter("trackId")))
+                throw new java.net.UnknownHostException("test.invalid");
             streamQuality=request.getQueryParameter("quality");
             String gate=blockedStream;
             if(!gate.isEmpty()&&dest.getQuery().contains("trackId="+gate+"&")){

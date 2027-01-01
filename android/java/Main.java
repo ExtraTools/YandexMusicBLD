@@ -623,6 +623,8 @@ public final class Main extends Activity {
                     "left",Transfers.left(),"errors",Transfers.errors(),"total",Transfers.total());
             case "soundPrefs":
                 return call("ui","page",page,"qualityLabel",qualityLabel(),"equalizer",get("equalizer"),"preset",ToneControls.label(),
+                    "speed",number("speed",100),"autonext",get("autonext"),"preload",get("preload"),
+                    "eco",get("eco"),"savePrefetch",get("savePrefetch"),"wifi",get("wifi"),"offline",get("offline"),
                     "fadeOn",number("fade",0)>0?1:0,"timerLabel",RsPreferences.timerText());
             case "equalizer":
                 return call("ui","page",page,"width",contentWidth(),"eqArea",Math.max(1,layoutHeight-56-pageInset()),
@@ -631,6 +633,7 @@ public final class Main extends Activity {
                 return call("ui","page",page,"quality",get("quality"),"saveLabel",call("saveLabel","quality",get("downloadQuality")));
             case "playback":
                 return call("ui","page",page,"preload",get("preload"),"savePrefetch",get("savePrefetch"),"eco",get("eco"),
+                    "fadeOn",number("fade",0)>0?1:0,
                     "autonext",get("autonext"),"autowave",get("autowave"),"resume",get("resume"),
                     "plainLyrics",get("plainLyrics"),"private",get("private"),
                     "speedLabel",Playback.speedLabel());

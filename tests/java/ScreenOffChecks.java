@@ -57,7 +57,7 @@ final class ScreenOffChecks {
         });
         return p.get();
     }
-    void run(boolean player)throws Exception{
+    private PowerManager prepare(){
         PowerManager power=host.getSystemService(PowerManager.class);
         require(("ranchu".equals(Build.HARDWARE)||"goldfish".equals(Build.HARDWARE))&&
             (host.getApplicationInfo().flags&ApplicationInfo.FLAG_TEST_ONLY)!=0&&
@@ -65,6 +65,23 @@ final class ScreenOffChecks {
             !host.getSystemService(KeyguardManager.class).isDeviceSecure()&&power.isInteractive(),
             "Use an isolated, awake AVD without a screen lock");
         shell=test.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+        return power;
+    }
+    void whileAsleep(Runnable exercise)throws Exception{
+        PowerManager power=prepare();
+        try{
+            command("input keyevent KEYCODE_SLEEP");
+            until("screen off",()->!power.isInteractive()&&!host.active);
+            exercise.run();
+            require(!power.isInteractive(),"screen woke during test");
+        }finally{
+            command("input keyevent KEYCODE_WAKEUP");
+            command("wm dismiss-keyguard");
+        }
+        until("screen restored",()->power.isInteractive()&&host.active);
+    }
+    void run(boolean player)throws Exception{
+        PowerManager power=prepare();
         String uri="content://app.local.yandexmusicbld.qa/flac";
         Track song=new Track(uri,"Тест сна","FLAC",uri,"","FLAC",45000);
         test.runOnMainSync(()->{

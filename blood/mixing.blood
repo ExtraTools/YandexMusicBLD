@@ -24,9 +24,11 @@ fn mixingHint(s:Map<str,str>,speed:bool,value:u64) -> str {
     }
     if value==0 { return "Следующий трек начнётся после окончания текущего." }
     if !yes(s,"autonext") { return "Для перехода включи автопереход к следующему треку." }
-    if yes(s,"eco") && !yes(s,"savePrefetch") { return "Экономия заряда приостановила предзагрузку." }
     if n(s,"speed")!=100 { return "Переход сработает на скорости 1,00×." }
-    if !yes(s,"preload") || yes(s,"offline") { return "Без предзагрузки переход работает со скачанными треками." }
+    if yes(s,"offline") { return "Офлайн переход работает с треками на устройстве." }
+    if !yes(s,"preload") { return "Без предзагрузки переход работает со скачанными треками." }
+    if yes(s,"wifi") { return "Для перехода между треками из сети нужен Wi-Fi." }
+    if yes(s,"eco") && !yes(s,"savePrefetch") { return "В режиме экономии BLD готовит следующий трек к концу текущего." }
     "В конце трека громкость плавно перетекает в следующий."
 }
 fn mixingPlan(s:Map<str,str>) -> str {
@@ -74,5 +76,10 @@ test "mixing preserves disabled choice and describes crossfade limits" {
     assert dispatch("$req\nvalue\t6\nspeed\t125").contains("Переход сработает на скорости 1,00×.")
     assert dispatch("$req\nvalue\t12\ncmd\tup\nspeed\t100").starts_with("12\t12\t12\t12 с")
     assert dispatch("$req\nvalue\t7\ncmd\tdown\nspeed\t100").contains("со скачанными треками.")
+    let eco="$req\nvalue\t6\nspeed\t100\neco\t1\npreload\t1\n"
+    assert dispatch(eco).contains("к концу текущего")
+    assert dispatch("${eco}wifi\t1").contains("нужен Wi-Fi")
+    assert dispatch("${eco}offline\t1").contains("на устройстве")
+    assert !dispatch("${eco}savePrefetch\t1").contains("режиме экономии")
     assert dispatch("$req\nvalue\t8\ncmd\treset").starts_with("0\t0\t12\tВыкл")
 }

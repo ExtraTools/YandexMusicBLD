@@ -199,10 +199,23 @@ final class Deck {
                             Net.Stream src=lead==null?null:lead.take();
                             boolean reused=src!=null;
                             if(!reused)src=resolved;
-                            if(src==null)src=link==null?Net.source(track,quality):link.get();
+                            File fallback=null;
+                            if(src==null){
+                                try{src=link==null?Net.source(track,quality):link.get();}
+                                catch(Exception unavailable){
+                                    if(closed||epoch!=Net.epoch||!resolving.get())return;
+                                    fallback=StreamCache.networkCopy(track,owner,unavailable);
+                                    if(fallback==null)throw unavailable;
+                                }
+                            }
                             if(!resolving.compareAndSet(true,false))return;
-                            if(resolved==null)Journal.event("stream_resolved_ms",Journal.elapsed(began),new TraceLine().n("flow",flow).n("lead",reused?1:0));
-                            File fallback=StreamCache.fallback(track,quality,src);
+                            if(closed||epoch!=Net.epoch)return;
+                            if(fallback!=null){
+                                Journal.event("audio_cache_recovery",Journal.elapsed(began),new TraceLine().n("flow",flow));
+                            }else{
+                                if(resolved==null)Journal.event("stream_resolved_ms",Journal.elapsed(began),new TraceLine().n("flow",flow).n("lead",reused?1:0));
+                                fallback=StreamCache.fallback(track,quality,src);
+                            }
                             if(fallback!=null){
                                 if(lead!=null)lead.cancel();
                                 fallback.setLastModified(System.currentTimeMillis());

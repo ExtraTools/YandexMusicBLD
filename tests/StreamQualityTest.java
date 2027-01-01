@@ -22,6 +22,18 @@ final class StreamQualityTest {
             barrier();
             check(!lossless.exists()&&high.isFile()&&StreamCache.find(song)==null);
             check(high.equals(StreamCache.fallback(song,"lossless",lower)));
+            Exception dns=new java.net.UnknownHostException();
+            check(high.equals(StreamCache.networkCopy(song,"47",dns)));
+            check(high.equals(StreamCache.networkCopy(song,"47",new java.net.SocketTimeoutException())));
+            check(high.equals(StreamCache.networkCopy(song,"47",new java.net.ConnectException())));
+            check(StreamCache.networkCopy(song,"48",dns)==null);
+            check(StreamCache.networkCopy(song,"47",new Net.Status(403))==null);
+            check(StreamCache.networkCopy(song,"47",new Net.Status(451))==null);
+            check(StreamCache.networkCopy(song,"47",new javax.net.ssl.SSLException("test"))==null);
+            check(StreamCache.networkCopy(song,"47",new java.io.InterruptedIOException())==null);
+            Core.cache=false;check(StreamCache.networkCopy(song,"47",dns)==null);Core.cache=true;
+            check(high.setLastModified(1)&&StreamCache.networkCopy(song,"47",dns)==null);
+            check(high.setLastModified(System.currentTimeMillis()));
             Net.Stream different=new Net.Stream();
             different.label="MP3 · 320 кбит/с";different.tier="high";
             check(StreamCache.fallback(song,"lossless",different)==null);

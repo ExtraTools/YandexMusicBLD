@@ -244,7 +244,7 @@ final class Journal {
             case "play_move_ms":case "stream_resolved_ms":case "stream_open_ms":case "stream_range_ms":
             case "art_ready_ms":case "screen_ready_ms":case "frames_slow":case "seek_ms":case "buffer_end":
             case "audio_ready":case "download_bytes":case "api_success_ms":case "next_prefix":case "prefix_reused":
-            case "clock_resumed":case "library_ms":case "api_response":case "wave_start_ms":
+            case "transition_ms":case "fade_prepare":case "clock_resumed":case "library_ms":case "api_response":case "wave_start_ms":
                 return true;
             default:return false;
         }
@@ -303,7 +303,8 @@ final class Journal {
         return tag.startsWith("audio_")||tag.startsWith("play_")||tag.startsWith("buffer_")
             ||tag.startsWith("signal_")||tag.startsWith("stream_")||tag.startsWith("clock_")
             ||tag.startsWith("fade_")||tag.startsWith("decoder_")||tag.startsWith("route_")
-            ||tag.startsWith("seek_")||tag.startsWith("pause")||tag.equals("prefix_reused");
+            ||tag.startsWith("seek_")||tag.startsWith("pause")||tag.equals("prefix_reused")
+            ||tag.equals("flac_seek_points")||tag.equals("transition_ms");
     }
     private static String issuesIn(String text){
         // Keep individual native calls below the dispatch limit.

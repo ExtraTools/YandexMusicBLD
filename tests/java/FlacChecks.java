@@ -55,6 +55,7 @@ final class FlacChecks {
                 check(cache!=null&&cache.persistent(),"stream");
                 MediaDataSource audio=cache.decoder();
                 check(audio instanceof FlacMp4,"FLAC mapping");
+                check(((FlacMp4)audio).seekPoints()>0,"FLAC frame seek index");
                 AudioHeader first=cache.audio();
                 check(first!=null&&"FLAC".equals(first.codec)&&first.hz>0&&first.bits==bits&&first.channels>0,"signal before playback");
                 note.accept("early-signal-"+bits);

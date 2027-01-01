@@ -652,10 +652,10 @@ public final class Smoke extends Instrumentation {
         note("manual-check-newest-compatible");
         ui(()->{main.act("profile");main.act("updates");});
         await("history-hero",()->main.alpha!=null&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-        List<String> versions=Arrays.asList("0.2.1","0.2.0.2","0.2.0.1","0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
+        List<String> versions=Arrays.asList("0.2.1.1","0.2.1","0.2.0.2","0.2.0.1","0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
         ui(()->{
             expect(Updates.next==null&&Updates.entries.size()==versions.size(),"offline release count");
-            expect(Updates.name().equals("0.2.1")&&Updates.build()==21,"technical version and build");
+            expect(Updates.name().equals("0.2.1.1")&&Updates.build()==22,"technical version and build");
             expect(main.alpha.displayVersion().equals("0.2.1")&&main.alpha.version.equals("0.2.1")&&
                 main.alpha.getContentDescription().toString().contains("0.2.1"),"numeric header and accessible label");
             int previous=Integer.MAX_VALUE;
@@ -665,8 +665,8 @@ public final class Smoke extends Instrumentation {
                 previous=item.code;
                 View row=releaseRow(item.version);
                 expect(row!=null&&row.isSelected()==(i==0),"row for "+item.version);
-                String label=i==0||i==2?"Общее":i==3?"Только ПК":"Только Android";
-                expect(item.platform.equals(i==0||i==2?"all":i==3?"pc":"android")&&includes(row,label)&&
+                String label=i==1||i==3?"Общее":i==4?"Только ПК":"Только Android";
+                expect(item.platform.equals(i==1||i==3?"all":i==4?"pc":"android")&&includes(row,label)&&
                     row.getContentDescription().toString().contains(label),"platform badge for "+item.version);
             }
             expect(releaseRow("0.1.1cbt5")==null,"unpublished build");
@@ -695,10 +695,10 @@ public final class Smoke extends Instrumentation {
         note("offline-stable-releases-in-order-no-false-update");
     }
     private void platformHistoryCheck()throws IOException {
-        String tag="v0.2.1F2-build22";
+        String tag="v0.2.2F2-build23";
         String digest=String.format(Locale.ROOT,"%064d",0);
         String feed="[{\"draft\":false,\"tag_name\":\""+tag+"\",\"html_url\":\"https://github.com/ExtraTools/YandexMusicBLD/releases/tag/"+tag+
-            "\",\"body\":\"<!-- bld:pc -->\\n- Первый запуск\\n<!-- /bld:pc -->\",\"assets\":[{\"name\":\"YandexMusicBLD-0.2.1F2-arm64-v8a.apk\","+
+            "\",\"body\":\"<!-- bld:pc -->\\n- Первый запуск\\n<!-- /bld:pc -->\",\"assets\":[{\"name\":\"YandexMusicBLD-0.2.2F2-arm64-v8a.apk\","+
             "\"size\":12345,\"digest\":\"sha256:"+digest+"\"}]}]";
         for(String scope:new String[]{"pc","android","all"}){
             List<Updates.Release> rows=Updates.parse(feed.replace("bld:pc","bld:"+scope));
@@ -717,14 +717,15 @@ public final class Smoke extends Instrumentation {
         try{
             int installed=Updates.build();
             String name=Updates.name(),base=ReleaseDigits.base(name);
+            String header=ReleaseDigits.titleNumber(name);
             for(String value:new String[]{"0.1.0",base+"cbt9",name}){
                 if(value.endsWith("cbt9")&&!name.equals(base))continue;
                 prefs.edit().putString("verifiedDigest",String.format(Locale.ROOT,"%064d",0))
                     .putString("verifiedCode",String.valueOf(installed+1)).putString("verifiedVersion",value).apply();
                 Updates.restorePrepared();
                 if(value.equals(name)){
-                    expect(Updates.ready()&&name.equals(Updates.verifiedVersion)&&
-                        Arrays.equals(Updates.titleTiles(base,true),Updates.titleTiles(base,false)),
+                    expect(Updates.ready()&&name.equals(Updates.verifiedVersion),"newer build restored");
+                    expect(!header.isEmpty()&&Arrays.equals(Updates.titleTiles(header,true),Updates.titleTiles(header,false)),
                         "a newer build of the same version keeps its chrome");
                     put("verifiedCode",String.valueOf(installed));
                     Updates.restorePrepared();
@@ -2750,6 +2751,119 @@ public final class Smoke extends Instrumentation {
             foreign.getParentFile().delete();
             ui(()->{likes.remove(first.id);likes.remove(second.id);put("offline","0");Offline.refresh();});
         }
+    }
+    private void cacheRecovery()throws Exception{
+        java.lang.reflect.Field front=Playback.class.getDeclaredField("front");
+        java.lang.reflect.Field tail=Playback.class.getDeclaredField("tail");
+        front.setAccessible(true);tail.setAccessible(true);
+        long seed=910000000L+System.currentTimeMillis()%70000000L;
+        Track saved=new Track(String.valueOf(seed),"Один","Тест","remote:","","",45000);
+        Track second=new Track(String.valueOf(seed+1),"Два","Тест","remote:","","",45000);
+        Track third=new Track(String.valueOf(seed+2),"Три","Тест","remote:","","",45000);
+        File copy=StreamCache.file(saved,"high");
+        expect(copy.getParentFile().isDirectory()||copy.getParentFile().mkdirs(),"test cache");
+        expect(copy.createNewFile(),"new test id");
+        try{
+            try(InputStream in=app.getAssets().open("test.mp3");OutputStream out=new FileOutputStream(copy)){
+                byte[] buf=new byte[32768];
+                for(int n;(n=in.read(buf))>0;)out.write(buf,0,n);
+            }
+            Fixtures.dnsFailure=saved.id;
+            Fixtures.network=2;
+            ui(()->{
+                put("quality","lossless");put("musicCache","1");put("preload","1");put("wifi","0");
+                put("eco","1");put("savePrefetch","0");put("private","1");put("fade","6");
+                put("offline","0");put("autonext","1");put("shuffle","0");put("repeat","off");
+                Core.select(Arrays.asList(saved,second,third),0,false);
+            });
+            await("dns-cache-ready",()->Playback.playing()&&!Playback.waiting()&&current()==saved&&Playback.elapsed()>150);
+            ui(()->{
+                expect(Fixtures.streamLookups.contains(saved.id)&&deck(front).local&&"cache".equals(deck(front).medium),
+                    "expected network lookup before cache recovery");
+                expect(deck(front).label.startsWith("MP3")&&"lossless".equals(get("quality")),"cache quality and preference");
+                Playback.seek(34500);
+            });
+            await("eco-cache-to-stream",()->current()==second&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            ui(()->{
+                expect(deck(tail)!=null&&deck(front).label.startsWith("FLAC")&&!deck(front).local,"follow-up quality");
+                Playback.seek(34500);
+            });
+            await("eco-stream-to-stream",()->current()==third&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            ui(()->{
+                Deck a=deck(tail),b=deck(front);
+                expect(a!=null&&!a.local&&!b.local&&a.media.isPlaying()&&b.media.isPlaying(),"two stream decoders");
+            });
+            note("dns-cache-actual-quality-then-flac-overlap");
+        }finally{
+            Fixtures.dnsFailure="";
+            copy.delete();StreamCache.forget(copy);
+        }
+    }
+    private void ecoFade()throws Exception{
+        java.lang.reflect.Field next=Playback.class.getDeclaredField("next");
+        java.lang.reflect.Field front=Playback.class.getDeclaredField("front");
+        java.lang.reflect.Field tail=Playback.class.getDeclaredField("tail");
+        next.setAccessible(true);front.setAccessible(true);tail.setAccessible(true);
+        String base="content://app.local.yandexmusicbld.qa/";
+        Track a=new Track(base+"1","Раз","Тест",base+"1","","WAV",150000);
+        Track b=new Track(base+"2","Два","Тест",base+"2","","WAV",150000);
+        Track c=new Track(String.valueOf(910000000L+System.currentTimeMillis()%70000000L),
+            "Три","Тест","remote:","","",45000);
+        ui(()->{
+            put("eco","1");put("savePrefetch","0");put("private","1");put("preload","0");
+            put("fade","6");put("speed","100");put("autonext","1");put("shuffle","0");
+            put("repeat","off");put("offline","1");put("wifi","1");put("musicCache","0");
+            put("quality","high");Core.select(Arrays.asList(a,b),0,false);
+        });
+        await("eco-local-start",()->current()==a&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>2100);
+        ui(()->{
+            expect(deck(next)==null,"early local decoder");
+            Playback.seek(142000);
+        });
+        await("eco-local-overlap",()->current()==b&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+        ui(()->{
+            expect(deck(tail)!=null&&deck(tail).track==a&&deck(front).track==b&&Playback.self.lastOverlapMs>0,
+                "local fallback to hard cut");
+            expect(deck(front).media.isPlaying()&&deck(tail).media.isPlaying(),"silent local overlap");
+        });
+        await("eco-tail-released",()->deck(tail)==null&&Playback.playing()&&current()==b);
+        Fixtures.network=1;Fixtures.ramFormat="mp3";
+        int initial=callsTo("/get-file-info");
+        try{
+            ui(()->{
+                put("preload","1");put("offline","0");
+                Core.select(Arrays.asList(b,c),0,false);
+            });
+            await("eco-mobile-start",()->current()==b&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>2300);
+            ui(()->{
+                expect(deck(next)==null&&callsTo("/get-file-info")==initial,"early mobile read");
+                Playback.seek(139500);
+            });
+            await("eco-mobile-wifi-only",()->!Playback.waiting()&&Playback.elapsed()>140200);
+            ui(()->{
+                expect(deck(next)==null&&callsTo("/get-file-info")==initial,"preload despite wifi-only");
+                put("wifi","0");Playback.self.option("wifi");
+            });
+            await("eco-next-prepared",()->deck(next)!=null&&deck(next).ready);
+            ui(()->{
+                put("fade","0");Playback.self.option("fade");
+                expect(deck(next)==null,"disabled fade kept its decoder");
+                Playback.seek(131000);
+                put("fade","6");Playback.self.option("fade");
+            });
+            await("eco-rearmed",()->!Playback.waiting()&&Playback.elapsed()<138000);
+            new ScreenOffChecks(this,main,this::note).whileAsleep(()->{
+                ui(()->Playback.seek(139000));
+                await("eco-screen-off-overlap",()->current()==c&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+                ui(()->{
+                    expect(Playback.self.lastOverlapMs>0&&deck(tail)!=null&&deck(tail).track==b&&deck(front).track==c,
+                        "stream fell back to hard cut");
+                    expect(!deck(front).local&&deck(front).media.isPlaying()&&deck(tail).media.isPlaying(),"silent network overlap");
+                    expect(deck(front).label.startsWith("MP3")&&on("eco")&&!on("savePrefetch"),"wrong test conditions");
+                });
+            });
+            note("eco-mp3-both-decoders-playing-in-background");
+        }finally{Fixtures.network=2;Fixtures.ramFormat="";}
     }
     private void smartPreload()throws Exception{
         String testUrl="https://audio.invalid/test.flac";
@@ -4829,12 +4943,14 @@ public final class Smoke extends Instrumentation {
     }
     private boolean slowDocuments;
     private boolean musicCheck,liveSaveCheck,fileHandoff,likesReturn,waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, screenOffPlayer, hardware, uiAudit;
-    private boolean flacCache;
+    private boolean flacCache,ecoFade,cacheRecovery;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         String mode=b==null?"smoke":b.getString("mode","smoke");
         runId=b==null?"":b.getString("runId","");
         flacCache="flac-cache".equals(mode);
+        ecoFade="eco-fade".equals(mode);
+        cacheRecovery="cache-recovery".equals(mode);
         notificationCheck="cold-service".equals(mode);
         upgradeCheck="upgrade-check".equals(mode);waveTiles="wave-tiles".equals(mode);preferencesIo="prefs-io".equals(mode);preferenceBinding="settings-rebind".equals(mode);playerBinding="player-rebind".equals(mode);
         largeSearch="search-big".equals(mode);
@@ -4894,6 +5010,12 @@ public final class Smoke extends Instrumentation {
                 queue.clear();index=-1;library.clear();history.clear();likes.clear();
                 put("fade","0");put("speed","100");put("limit","0");put("motion","0");put("eco","0");put("offline","0");main.switchTab("home");
             });
+            if(ecoFade||cacheRecovery){
+                ui(()->main.login());
+                await("test-login",()->Net.signed()&&Net.uid().equals(Fixtures.user));
+                if(ecoFade)ecoFade();else cacheRecovery();
+                note("PASS");success=true;return;
+            }
             if(flacCache){
                 ui(()->{put("quality","lossless");put("musicCache","1");put("audioMB","128");
                     put("wifi","0");put("preload","0");main.login();});

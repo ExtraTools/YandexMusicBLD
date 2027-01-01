@@ -1,8 +1,12 @@
 # Яндекс Музыка BLD для ПК
 
-[![Яндекс Музыка BLD 0.2.1](../docs/brand/sound-0.2.1.webp)](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.1-build21)
+[![Яндекс Музыка BLD 0.2.1](../docs/brand/sound-0.2.1.webp)](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.1.1-build22)
 
-## 0.2.1 · Сборка 21
+## 0.2.1 FIX · Сборка 22
+
+В этом выпуске на ПК обновились номер сборки и история версий. Исправления плавного перехода и перемотки относятся к Android.
+
+## Возможности 0.2.1
 
 Нажми на проценты в плеере, чтобы открыть микшер. Кнопки задают 25, 50, 75 или 100 %. Колесо меняет громкость на 2 процентных пункта, стрелки влево и вправо на 1, вверх и вниз на 5. Повторное нажатие на динамик возвращает прежнюю громкость. Громкость системы остаётся прежней.
 
@@ -20,16 +24,16 @@
 
 **Диагностика.** В настройках открой журнал, при необходимости оставь на экране только ошибки. Экспорт TXT включает весь сохранённый журнал. Отправка начинается после подтверждения. Её можно отменить, пока идёт передача. Уже принятый сервером отчёт при этом может сохраниться. После успешной отправки доступен номер отчёта.
 
-## Опубликованные файлы 0.2.1
+## Опубликованные файлы 0.2.1 FIX
 
 | Система | Установка | Без установки |
 |---|---|---|
-| Windows 10 и 11, x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.1-build21/YandexMusicBLD-0.2.1-Windows-x64-Setup.exe) | [Архив ZIP](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/2a35550ec24e5cd91a6ded14edecdb65eef680af/desktop/YandexMusicBLD-0.2.1-Windows-x64-Portable.zip) |
-| Linux x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.1-build21/yamusic-bld_0.2.1-21_amd64.deb) | [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/2a35550ec24e5cd91a6ded14edecdb65eef680af/desktop/YandexMusicBLD-0.2.1-Linux-x86_64.tar.gz) |
+| Windows 10 и 11, x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.1.1-build22/YandexMusicBLD-0.2.1.1-Windows-x64-Setup.exe) | [Архив ZIP](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/6b95291818b80a7e2b9c170e02d82dff63c046da/desktop/YandexMusicBLD-0.2.1.1-Windows-x64-Portable.zip) |
+| Linux x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.1.1-build22/yamusic-bld_0.2.1.1-22_amd64.deb) | [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/6b95291818b80a7e2b9c170e02d82dff63c046da/desktop/YandexMusicBLD-0.2.1.1-Linux-x86_64.tar.gz) |
 
-**На Windows** установщик добавляет приложение в профиль текущего пользователя. Если выбрал ZIP, распакуй его целиком и запусти `YandexMusicBLD.exe`. Папки `assets` и `licenses` должны оставаться рядом с ним. В этом выпуске у EXE нет подписи Authenticode. Сверить SHA-256 можно командой `Get-FileHash .\YandexMusicBLD-0.2.1-Windows-x64-Setup.exe` и по списку контрольных сумм на странице выпуска.
+**На Windows** установщик добавляет приложение в профиль текущего пользователя. Если выбрал ZIP, распакуй его целиком и запусти `YandexMusicBLD.exe`. Папки `assets` и `licenses` должны оставаться рядом с ним. В этом выпуске у EXE нет подписи Authenticode. Сверить SHA-256 можно командой `Get-FileHash .\YandexMusicBLD-0.2.1.1-Windows-x64-Setup.exe` и по списку контрольных сумм на странице выпуска.
 
-**На Linux** открой каталог с пакетом и выполни `sudo apt install ./yamusic-bld_0.2.1-21_amd64.deb`. Для переносимой версии распакуй архив и запусти `./yamusic-bld`. Нужны glibc 2.34+, X11 или XWayland, libcurl с OpenSSL, OpenSSL 3 и PulseAudio, PipeWire с поддержкой PulseAudio или ALSA. Для входа нужен работающий Secret Service и libsecret. [Зависимости и ярлык](packaging/linux/README.md).
+**На Linux** открой каталог с пакетом и выполни `sudo apt install ./yamusic-bld_0.2.1.1-22_amd64.deb`. Для переносимой версии распакуй архив и запусти `./yamusic-bld`. Нужны glibc 2.34+, X11 или XWayland, libcurl с OpenSSL, OpenSSL 3 и PulseAudio, PipeWire с поддержкой PulseAudio или ALSA. Для входа нужен работающий Secret Service и libsecret. [Зависимости и ярлык](packaging/linux/README.md).
 
 ## Первое прослушивание
 
@@ -82,11 +86,11 @@ cd desktop
 python3 build.py linux --check
 python3 build.py linux --test
 python3 build.py linux
-python3 packaging/linux/package.py 0.2.1 21 "$BLD_OUT/linux/dist" "$BLD_OUT/packages" --smoke
+python3 packaging/linux/package.py 0.2.1.1 22 "$BLD_OUT/linux/dist" "$BLD_OUT/packages" --smoke
 
 export SDK=/path/to/xwin
 python3 build.py windows
-python3 packaging/windows/package.py 0.2.1 21 "$BLD_OUT/windows/dist" "$BLD_OUT/packages" "$BLD_OUT/windows/rc"
+python3 packaging/windows/package.py 0.2.1.1 22 "$BLD_OUT/windows/dist" "$BLD_OUT/packages" "$BLD_OUT/windows/rc"
 ```
 
 Исполняемые файлы появятся в `$BLD_OUT/{linux,windows}/dist`, пакеты в `$BLD_OUT/packages`. Для сборки со своим зеркалом до компиляции задай `BLD_MIRROR_ORIGIN` с HTTPS и `BLD_MIRROR_CERT` с путём к открытому PEM-сертификату сервера. Для IP-адреса сертификат обязателен.

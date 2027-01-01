@@ -12,6 +12,8 @@
 #define BLD_CHUNK_LIMIT 65536u
 #define BLD_FLAC_HEAD 42u
 typedef struct { const uint8_t *p; size_t len; } BldBox;
+/* Optional borrowed tables. Valid only while the caller owns moov. */
+typedef struct { BldBox table; uint32_t timescale; } BldAudioIndex;
 typedef struct { uint32_t offset, size; } BldSpan;
 typedef struct {
     uint8_t head[BLD_FLAC_HEAD]; /* marker + final STREAMINFO */
@@ -58,7 +60,7 @@ static BldBox bld_skip_box(BldBox box, size_t n) {
 
 /* Only a clear, single-description audio track is supported. Exclude
  * auxiliary tracks, mixed descriptions and movie fragments. */
-static BldBox bld_flac_table(BldBox moov, uint8_t *head) {
+static BldBox bld_flac_table(BldBox moov, uint8_t *head, BldAudioIndex *index) {
     BldBox track;
     while (moov.len>=8) {
         const uint8_t *kind=moov.p+4;
@@ -83,6 +85,13 @@ static BldBox bld_flac_table(BldBox moov, uint8_t *head) {
         memcpy(head,"fLaC",4);
         memcpy(head+4,dfla.p+4,38);
         head[4]=0x80;
+        if (index) {
+            BldBox mdhd=bld_child(mdia,"mdhd");
+            index->table=stbl;
+            index->timescale=0;
+            if (mdhd.len>=16 && mdhd.p[0]==0) index->timescale=bld_be32(mdhd.p+12);
+            if (mdhd.len>=24 && mdhd.p[0]==1) index->timescale=bld_be32(mdhd.p+20);
+        }
         return stbl;
     }
     return (BldBox){0};
@@ -98,9 +107,9 @@ static int bld_table_count(BldBox box, uint32_t stride, uint32_t *count) {
  * Every byte exposed to either player must lie in the declared mdat.
  * On success the caller owns map->spans. */
 static int bld_flac_layout(BldFlacMap *map, const uint8_t *moov, size_t length,
-                           uint32_t first, uint32_t end) {
+                           uint32_t first, uint32_t end, BldAudioIndex *index) {
     if (!moov || length>BLD_MOOV_LIMIT || !first || first>=end) return 0;
-    BldBox stbl=bld_flac_table((BldBox){moov,length},map->head);
+    BldBox stbl=bld_flac_table((BldBox){moov,length},map->head,index);
     BldBox sz=bld_child(stbl,"stsz"), sc=bld_child(stbl,"stsc"), off=bld_child(stbl,"stco");
     uint32_t stride=4, chunks, runs;
     if (!off.p) { off=bld_child(stbl,"co64"); stride=8; }

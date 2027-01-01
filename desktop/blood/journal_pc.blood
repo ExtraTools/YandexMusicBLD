@@ -85,7 +85,7 @@ fn journalDialogPc(s:PcState,x:i32,y:i32,w:i32) needs { Host } {
         button(s,"sendReport","Отправить","",x+w/2+6,y+252,w/2-6,48,true)
         return
     }
-    put("BLD 0.2.1   /   ${pcPlatform(s)}   ·   Записей ${s.logCount}",x,y+76,w-211,15,1,s.c.quiet)
+    put("BLD 0.2.1 FIX   /   ${pcPlatform(s)}   ·   Записей ${s.logCount}",x,y+76,w-211,15,1,s.c.quiet)
     let filter=if s.logIssues {"Все события"} else {"Ошибки · ${s.logErrors}"}
     button(s,"filterLog",filter,"",x+w-193,y+76,145,34,s.logIssues)
     circleBtn(s,"refreshLog","refresh",x+w-19,y+76,34,19,4)

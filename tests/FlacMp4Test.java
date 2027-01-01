@@ -3,12 +3,46 @@ package app.local.yandexmusicbld;
 import android.media.MediaDataSource;
 import java.io.*;
 import java.nio.file.*;
+import java.nio.ByteBuffer;
 import java.util.*;
 
 /** Host JNI regression. Split physical reads at arbitrary offsets as well as
  * at RangeFile block boundaries, then seek through the logical FLAC stream. */
 public final class FlacMp4Test {
     private static void check(boolean ok){if(!ok)throw new AssertionError();}
+    private static void checkPoints(byte[] data,int count){
+        check(count>0&&count<=4096&&data[4]==0&&data[42]==(byte)0x83);
+        ByteBuffer b=ByteBuffer.wrap(data);
+        check((b.getInt(42)&0xffffff)==count*18);
+        long prevSample=-1,prevOffset=-1;
+        int start=46+count*18;
+        for(int i=0;i<count;i++){
+            int at=46+i*18;
+            long sample=b.getLong(at),offset=b.getLong(at+8);
+            int size=Short.toUnsignedInt(b.getShort(at+16));
+            check(i!=0||sample==0&&offset==0);
+            check(sample>prevSample&&offset>prevOffset&&size>0);
+            check(offset<data.length-start-1);
+            check((b.getShort(start+(int)offset)&0xfffe)==0xfff8);
+            prevSample=sample;prevOffset=offset;
+        }
+    }
+    private static int find(byte[] data,String box){
+        int kind=ByteBuffer.wrap(box.getBytes(java.nio.charset.StandardCharsets.US_ASCII)).getInt();
+        ByteBuffer input=ByteBuffer.wrap(data);
+        for(int i=4;i<data.length-20;i++)if(input.getInt(i)==kind)return i;
+        throw new AssertionError(box);
+    }
+    private static void fallback(byte[] source,String key,int offset,int value)throws Exception{
+        byte[] broken=source.clone();
+        ByteBuffer.wrap(broken).putInt(find(broken,key)+offset,value);
+        try(FlacMp4 flac=FlacMp4.open(new Source(broken))){
+            check(flac!=null&&flac.seekPoints()==0);
+            byte[] head=new byte[44];
+            check(flac.readAt(0,head,0,44)==44&&head[4]==(byte)0x80);
+            check((head[42]&255)==255&&(head[43]&254)==248);
+        }
+    }
     private static final class Source extends MediaDataSource {
         final byte[] data;
         boolean closed;
@@ -51,6 +85,13 @@ public final class FlacMp4Test {
                 }
             }
             check(!raw.closed);
+            if(args.length>3){
+                checkPoints(expected,flac.seekPoints());
+                fallback(raw.data,"stts",8,0);
+                fallback(raw.data,"stts",12,Integer.MAX_VALUE);
+                fallback(raw.data,"stts",16,0);
+                fallback(raw.data,"mdhd",16,0);
+            }
             Files.write(Paths.get(args[2]),expected);
         }
         check(raw.closed);

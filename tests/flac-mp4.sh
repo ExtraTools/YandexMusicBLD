@@ -19,7 +19,7 @@ pcm() {
     ffmpeg -nostdin -loglevel error -xerror -i "$1" -map 0:a:0 -c:a pcm_s32le -f hash -hash sha256 -
 }
 compare_flac() {
-    java -cp "$dest" app.local.yandexmusicbld.FlacMp4Test "$dest/flac.so" "$1" "$dest/audio.flac"
+    java -cp "$dest" app.local.yandexmusicbld.FlacMp4Test "$dest/flac.so" "$1" "$dest/audio.flac" "${@:2}"
     pcm "$1" > "$dest/input.hash"
     pcm "$dest/audio.flac" > "$dest/output.hash"
     cmp "$dest/input.hash" "$dest/output.hash"
@@ -31,7 +31,7 @@ for encoding in 16 24; do
     ffmpeg -nostdin -v error -y -f lavfi -i 'sine=frequency=445:sample_rate=44100:duration=6' \
         -f lavfi -i 'sine=frequency=220:sample_rate=44100:duration=6' -map 0:a -map 1:a -ac 2 \
         -c:a flac "${opts[@]}" -bits_per_raw_sample "$encoding" -strict experimental "$dest/input.mp4"
-    compare_flac "$dest/input.mp4"
+    compare_flac "$dest/input.mp4" check-points
     echo "PASS: $encoding-bit FLAC, short reads, random seeks, truncation and identical decoded PCM"
 done
 for track in "$@"; do compare_flac "$track"; echo 'PASS: additional track'; done

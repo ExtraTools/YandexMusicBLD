@@ -291,7 +291,7 @@ static int mirror_request(MirrorTLS *t,const HttpRequest *req){
     const char *path=req->url+strlen(svc_mirror);
     int post=req->audience==REPORT;
     int n=post?snprintf(headers,sizeof headers,
-        "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/gzip\r\nX-BLD-Version: 0.2.1-windows-21\r\n"
+        "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/gzip\r\nX-BLD-Version: 0.2.1.1-windows-22\r\n"
         "Content-Length: %lu\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",path,svc_mirror+8,(unsigned long)req->upload_len):
         snprintf(headers,sizeof headers,"GET %s HTTP/1.1\r\nHost: %s\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",path,svc_mirror+8);
     if(n<=0||(size_t)n>=sizeof headers||!mirror_records(t,&sizes,(const unsigned char*)headers,(size_t)n))return 0;
@@ -563,7 +563,7 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res){
     wchar_t *path=wcschr(url+8,L'/');
     if(!path)goto done;
     *path=0;
-    session=WinHttpOpen(L"YandexMusicBLD/0.2.1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,WINHTTP_FLAG_ASYNC);
+    session=WinHttpOpen(L"YandexMusicBLD/0.2.1.1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,WINHTTP_FLAG_ASYNC);
     if(!session||!WinHttpSetTimeouts(session,5000,7000,8000,req->audience==AUDIO?12000:10000)) goto done;
     INTERNET_PORT port=INTERNET_DEFAULT_HTTPS_PORT;
     if(req->audience==MIRROR) {

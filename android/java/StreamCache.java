@@ -86,6 +86,27 @@ final class StreamCache extends MediaDataSource {
         try{return "FLAC".equals(AudioHeader.inspect(file).codec);}
         catch(IOException missing){return false;}
     }
+    // An online quality upgrade may have skipped a playable cached copy.
+    // Use it only after a transport failure resolving the source. Never
+    // reinterpret a service refusal, TLS error or user cancellation as offline.
+    static File networkCopy(Track track,String owner,Exception failure){
+        if(!(failure instanceof java.net.UnknownHostException||failure instanceof java.net.ConnectException||
+                failure instanceof java.net.NoRouteToHostException||failure instanceof java.net.SocketTimeoutException))return null;
+        if(!on("musicCache")||!Net.signed()||!owner.equals(Net.uid())||track.local()||cleared!=epoch)return null;
+        int snapshot=epoch;
+        File dir=folder(owner);
+        long now=System.currentTimeMillis();
+        for(String quality:QUALITIES){
+            File candidate=new File(dir,key(track,quality)+".audio");
+            if(!CacheFiles.fresh(candidate,now))continue;
+            try{
+                AudioHeader.inspect(candidate);
+                if(epoch!=snapshot||!owner.equals(Net.uid())||!on("musicCache"))return null;
+                return candidate;
+            }catch(IOException unreadable){/* Try the next complete representation. */}
+        }
+        return null;
+    }
     static File fallback(Track track,String wanted,Net.Stream src){
         if(!"lossless".equals(wanted)||!on("musicCache")||!Net.signed()||cleared!=epoch
                 ||src.tier.isEmpty()||"lossless".equals(src.tier)||src.label.startsWith("FLAC"))return null;
@@ -392,6 +413,7 @@ final class StreamCache extends MediaDataSource {
         if(view.readAt(0,prefix,0,prefix.length)==prefix.length)
             mappedHeader=AudioHeader.read(prefix,prefix.length);
         mapped=view;
+        Journal.event("flac_seek_points",view.seekPoints(),new TraceLine().n("flow",flow));
         return view;
     }
     MediaDataSource bufferedView(){

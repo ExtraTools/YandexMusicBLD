@@ -104,7 +104,7 @@ final class MixPanel {
     private void show(String cmd,int tick){
         String[] result=call("mixing","kind",key,"cmd",cmd,"value",value,"tick",tick,
             "speed",number("speed",100),"autonext",get("autonext"),"fade",get("fade"),"offline",get("offline"),
-            "eco",get("eco"),"preload",get("preload"),"savePrefetch",get("savePrefetch"),
+            "eco",get("eco"),"preload",get("preload"),"savePrefetch",get("savePrefetch"),"wifi",get("wifi"),
             "remaining",Math.max(0,Playback.duration()-Playback.elapsed())).split("\n");
         String[] model=result[0].split("\t");
         value=Integer.parseInt(model[0]);

@@ -76,7 +76,9 @@ fn soundPrefs(s:Map<str,str>) -> str {
     ui.push(item("equalizer","Эквалайзер",if yes(s,"equalizer") { val(s,"preset") } else { "Выключен" },"settings"))
     ui.push(item("devices","Устройства","Где слушать музыку","devices"))
     ui.push(group("Плеер"))
-    ui.push(item("fadeSwitch","Плавный переход","Следующий трек начнётся, пока затихает предыдущий","music"))
+    let hint=if yes(s,"fadeOn") && val(s,"autonext")!="" { mixingHint(s,false,1) }
+             else { "Следующий трек начнётся, пока затихает предыдущий" }
+    ui.push(item("fadeSwitch","Плавный переход",hint,"music"))
     if yes(s,"fadeOn") { ui.push("fadeChoices\n") }
     ui.push(item("playback","Воспроизведение","Скорость, очередь и предзагрузка","play"))
     ui.push(item("timer","Таймер сна",val(s,"timerLabel"),"clock"))
@@ -125,7 +127,7 @@ fn rsOpt(s:Map<str,str>) -> str {
     ui.push(item("storage","Кэш обложек",info,"picture"))
     ui.push(item("toggle:eco","Режим экономии","Ограничивает обложки, предзагрузку и анимацию","speed"))
     if yes(s,"eco") {
-        ui.push(item("toggle:savePrefetch","Не ограничивать предзагрузку","Если она включена в настройках воспроизведения","download"))
+        ui.push(item("toggle:savePrefetch","Не ограничивать предзагрузку","Загружать начало трека заранее. Для плавного перехода это не обязательно","download"))
         ui.push(item("toggle:saveArt","Показывать обложки","Уменьшенные изображения и одна загрузка списка за раз","picture"))
         if !yes(s,"amoled") { ui.push(item("toggle:saveMotion","Оставить анимацию","Волна и хром работают до 15 кадров в секунду","wave")) }
     }

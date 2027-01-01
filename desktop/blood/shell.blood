@@ -130,8 +130,8 @@ fn welcome(s:PcState) needs { Host } {
     button(s,"sign","Войти через Яндекс","",left,mid+42,bw,54,true)
     button(s,"folderPick","Музыка с компьютера","folder",left,mid+109,bw,54,false)
     button(s,"saved","Скачанные","download",left,mid+171,bw,42,false)
-    put("BLD   /   0.2.1",left+2,h-48,120,14,1,s.c.faded)
-    let more=left+2+measure("BLD   /   0.2.1",14,1)+18
+    put("BLD   /   0.2.1 FIX",left+2,h-48,148,14,1,s.c.faded)
+    let more=left+2+measure("BLD   /   0.2.1 FIX",14,1)+18
     let color=if Host.hot("updates")>0 {s.c.text} else {s.c.quiet}
     put("Что нового",more,h-48,106,14,1,color)
     glyph("right",more+92,h-48,16,color)

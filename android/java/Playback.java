@@ -257,10 +257,10 @@ public final class Playback extends Service {
         d.open(null);
     }
     int lastOverlapMs;
-    private long manualStart;
+    private long manualStart=-1;
     private final Runnable manualFade=new Runnable(){
         public void run(){
-            if(front==null||tail==null||lastOverlapMs<=0)return;
+            if(front==null||tail==null||manualStart<0||lastOverlapMs<=0)return;
             double f=Math.min(1,(SystemClock.uptimeMillis()-manualStart)/(double)lastOverlapMs);
             float gain=duck?.25f:1f;
             front.volume((float)Math.sin(f*Math.PI*.5)*gain);
@@ -441,6 +441,11 @@ public final class Playback extends Service {
         if(!pos.isEmpty())seek(Integer.parseInt(pos));
     }
     private void gain(){
+        // A software fade owns both gains, including the first resume and
+        // any duck / focus changes. Never briefly set both decks to 100%.
+        if(manualStart>=0&&tail!=null){
+            h.removeCallbacks(manualFade);manualFade.run();return;
+        }
         float value=duck?.25f:1f;
         if(front!=null)front.volume(value);
         if(tail!=null)tail.volume(value);
@@ -604,6 +609,7 @@ public final class Playback extends Service {
     }
     private void endOverlap(){
         h.removeCallbacks(fadeComplete);h.removeCallbacks(manualFade);
+        manualStart=-1;
         if(tail!=null){tail.close();tail=null;}
         if(front!=null){front.unshape();front.volume(duck?.25f:1f);}
     }
@@ -797,6 +803,7 @@ public final class Playback extends Service {
             if(!saved){
                 int network=prefetchNetwork();
                 if(!allowedNetwork(network)){
+                    if(fade>0)Journal.event("fade_deferred",network,new TraceLine().n("flow",front.flow).n("wifi",on("wifi")?1:0));
                     if(next!=null&&!next.hasPrefix()){next.close();next=null;}
                     return;
                 }
@@ -804,6 +811,8 @@ public final class Playback extends Service {
                 // was a reason to query the network at all.
                 if(!tailBatch&&!metered&&PrefetchNetwork.metered(network)){h.post(prime);return;}
             }
+            if(fade>0)Journal.event("fade_prepare",length-now,new TraceLine().n("flow",front.flow)
+                .n("local",saved?1:0).n("wave_page",tailBatch?1:0).n("requested_ms",fade*1000));
             if(tailBatch){
                 continuation=new WaveBatch(false);
                 continuation.fetch();
@@ -831,6 +840,7 @@ public final class Playback extends Service {
         timing.attach(successor);
         boolean manual=false;
         if(ms>0){
+            successor.volume(duck?.25f:1f);
             try{
                 successor.curve(ms,true);front.curve(ms,false);successor.start();
             }catch(RuntimeException unsupported){
@@ -853,9 +863,10 @@ public final class Playback extends Service {
         else front.close();
         front=successor;next=null;failedPrime=false;seeking=false;
         index=to;rememberSelection(0);actualFormat=front.label;remember(front);
-        lastOverlapMs=ms;Journal.event("transition_ms",ms);
+        manualStart=manual?SystemClock.uptimeMillis():-1;
+        lastOverlapMs=ms;Journal.event("transition_ms",ms,new TraceLine().n("flow",front.flow)
+            .n("requested_ms",number("fade",0)*1000).n("software",manual?1:0).n("local",front.local?1:0));
         applyFx();readyTrack();
-        if(manual){manualStart=SystemClock.uptimeMillis();manualFade.run();}
     }
     void prepared(Deck deck){
         if(deck==next){considerNext();return;}
@@ -1298,7 +1309,9 @@ public final class Playback extends Service {
         h.removeCallbacks(checkpoint);h.postDelayed(checkpoint,15000);progressChanged();
         if(!wants)return;
         Deck owner=front;
-        Journal.event("playing",speed(),new TraceLine().n("flow",owner.flow).n("index",index).n("position",elapsed()).n("duration",duration()));
+        Journal.event("playing",speed(),new TraceLine().n("flow",owner.flow).n("index",index).n("position",elapsed()).n("duration",duration())
+            .n("fade_s",number("fade",0)).n("eco",on("eco")?1:0).n("save_prefetch",on("savePrefetch")?1:0)
+            .n("preload",on("preload")?1:0).n("wifi",on("wifi")?1:0).n("autonext",on("autonext")?1:0));
         // This can synchronously hand over to the next track, or stop.
         considerNext();
         if(ownsSignal(owner))owner.completeSignal();
@@ -1378,6 +1391,10 @@ public final class Playback extends Service {
                 break;
             case "speed":tempo();return;
             case "fade":
+                // In restricted mode the second decoder is reserved for
+                // crossfade. Disabling it must also cancel a pending wave
+                // request, or the leftover deck will still run at EOF.
+                if(on("eco")&&!on("savePrefetch")&&number("fade",0)==0)break;
                 if(on("preload")&&unchangedSuccessor()){considerNext();return;}
                 break;
             case "autonext":case "shuffle":case "repeat":case "preload":case "eco":case "savePrefetch":case "quality":break;

@@ -40,6 +40,15 @@ fn journalRows(lines:str) -> str {
     for row in lines.lines() {
         let fields=row.split(" ")
         if fields.len()<3 { continue }
+        // A 120 Hz screen can miss an 8 ms deadline without a long frame.
+        // Keep the measurements and the full export, including older logs.
+        if fields[1]=="frames_slow" && row.contains(" over_100ms=0 ") {
+            let peak=0u64
+            for f in fields {
+                if f.starts_with("peak_ms=") { peak=std.num.parse_u64(f.split("=")[1]) ?? 0 }
+            }
+            if peak>0 && peak<16 { continue }
+        }
         if journalFailure(fields[1]) {
             output.push(row)
             output.push("\n")
@@ -51,6 +60,8 @@ test "journal failures include decoder recovery and system failures" {
     let rows=dispatch("op\tissues\n1700000000000 playing 100\n1700000000001 api_error track 403\n1700000000002 crash 4\n1700000000003 save_failed 1\n1700000000004 decoder_retry 1\n")
     assert rows.contains("api_error") && rows.contains("decoder_retry") && rows.contains("crash") && rows.contains("save_failed")
     assert !rows.contains("playing")
+    let frames=dispatch("op\tissues\n1700000000000 frames_slow updates 15 peak_ms=9 over_budget=7 over_100ms=0 lost=0\n1700000000001 frames_slow player 3 peak_ms=131 over_100ms=1 lost=0\n")
+    assert !frames.contains("updates") && frames.contains("player")
 }
 
 // The on-device page uses short localized descriptions. The complete technical
@@ -143,6 +154,7 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "player_start" => "Плеер · Запуск",
         "audio_source" => "Источник · $name",
         "audio_ready" => "Подготовка трека · $value мс",
+        "audio_cache_recovery" => "Сеть недоступна · Трек из кэша",
         "signal_flac" => "Определён FLAC · $value мс",
         "signal_alac" => "Определён ALAC · $value мс",
         "signal_mpeg" => "Определён MP3 · $value мс",
@@ -161,7 +173,8 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "play_start_ms" => "Команда плееру · $value мс",
         "play_move_ms" => "$name · $value мс",
         "play_slow" => "Задержка · $name · $value мс",
-        "play_stalled" | "clock_stalled" => "Звук остановился · $value мс",
+        "play_stalled" => "Ожидание запуска · $name · $value мс",
+        "clock_stalled" => "Воспроизведение остановилось · $value мс",
         "clock_resumed" => "Звук восстановлен · $value мс",
         "play_interrupted" => "Запуск отменён · $value мс",
         "seek_ms" => "Перемотка · $value мс",
@@ -199,7 +212,12 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "audio_unplug" => "Звук · Устройство отключено",
         "audio_focus" => "Звук · Аудиофокус $value",
         "timer_minutes" => if value=="-1" {"Таймер · До конца трека"} else if value=="0" {"Таймер · Выключен"} else {"Таймер · $value мин"},
-        "transition_ms" => "Переход · $value мс",
+        "transition_ms" => if value=="0" { "Переход без наложения" } else { "Плавный переход · $value мс" },
+        "fade_prepare" => "Подготовка перехода · Осталось $value мс",
+        "fade_deferred" => "Переход отложен · Проверь сеть и настройки Wi-Fi",
+        "fade_software" => "Программный плавный переход · $value мс",
+        "fade_unavailable" => "Не удалось запустить плавный переход",
+        "flac_seek_points" => if value=="0" { "FLAC · Перемотка без индекса" } else { "FLAC · Точек перемотки $value" },
         "session_end" => "Плеер · Остановлен",
         "session_stop" => "Плеер · Команда остановки от системы",
         "media_stale" => "Плеер · Команда предыдущего сеанса пропущена",
@@ -248,6 +266,8 @@ fn journalLabels(raw:str) -> str {
     out
 }
 test "journal screen and localized events preserve errors without raw arguments" {
+    let fade=dispatch("op\tlogLabels\n18:33:59 transition_ms 5970\n18:34:00 play_stalled resume 3507\n")
+    assert fade.contains("Плавный переход · 5970 мс") && fade.contains("Ожидание запуска")
     assert dispatch("op\tlogLabels\n18:33:59 signal_flac 38\n18:34:00 audio_header stream 96000\n").contains("Определён FLAC · 38 мс")
     let labels=dispatch("op\tlogLabels\n18:34:12 api_error tracks 403\n18:34:51 paused 1\n18:35:12 timer_minutes -1\n")
     assert labels.contains("18:34:12   Сеть · Треки · HTTP 403") && labels.contains("Плеер · Пауза")

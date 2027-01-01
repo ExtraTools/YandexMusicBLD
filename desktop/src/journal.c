@@ -124,7 +124,7 @@ static char *text_report(void){
     char *text=malloc(cap);
     if(!text)return NULL;
     int n=snprintf(text,cap,"# YandexMusicBLD · Журнал событий · МСК (UTC+03:00)\n"
-        "# BLD 0.2.1 / 21 · " SYSTEM_LABEL " · %u\n",(unsigned)frozen.count);
+        "# BLD 0.2.1 FIX / 22 · " SYSTEM_LABEL " · %u\n",(unsigned)frozen.count);
     if(n<=0||(size_t)n>=cap){free(text);return NULL;}
     for(unsigned i=0;i<frozen.count;i++){
         int used=row(text+n,cap-(size_t)n,&frozen.entries[i],0);
