@@ -55,3 +55,12 @@ fd2d989c7a586cd1342a1703917a4afb65d9637586b78c4865fcb20a9b5b00ca  desktop/Yandex
 16b79772a6c250eee3f839313cb269b7189f8a57999120ddf40ef989b4623e82  desktop/yamusic-bld_0.2.0.2-20_amd64.deb
 0d6944c1492fe82ec65bc55d547ebec388a2f6768969d1f3df65e362c23e5386  sources/YandexMusicBLD-0.2.0.2-artwork-source.zip
 82a71e30d493214455e00f8ee75ee78e610d778fc112db056caee2396f60985f  sources/YandexMusicBLD-0.2.0.2-source.zip
+e925f98309742a4a574d5299eeeba85b49a55932b3981c1bae95a1e106d6ce8a  apk/YandexMusicBLD-0.2.1-arm64-v8a.apk
+1f28b9ad10ceb3525725645a9c7e53295bc68072fdb35b39c9331bb6c3f13ddc  checksums/0.2.1/SHA256SUMS
+3b856e7b8c2ea360580175a072548a28dd9f8882ef23bf6201d8b28652932395  desktop/YandexMusicBLD-0.2.1-Linux-x86_64.tar.gz
+b2ebdaa9df01f01b64899bbebae912f7ec2090b8a927d8de5e1fea1020854295  desktop/YandexMusicBLD-0.2.1-Windows-x64-Portable.zip
+2a5f23389ae59b187412dfcac1d7f8c07b9758898375e112f11eae6804fb8f28  desktop/YandexMusicBLD-0.2.1-Windows-x64-Setup.exe
+11b6bbf3ffc097f5e2f0e63036d644955c7b704ef93f22e9f35fae7784816cdb  desktop/yamusic-bld_0.2.1-21_amd64.deb
+c5228027719c65f2b993b1151511022730674a83c6b9e40588a31e28f42ac973  patches/YandexMusicBLD-20-to-21.ympatch
+a2bca1170b70602bf69bdb6df9bec8a5ba0bca04a23c559233fa007c010fb1d3  sources/YandexMusicBLD-0.2.1-artwork-source.zip
+993320711cb170d54717b3a068a66becffc179da475393106a47ed6c8d9a97be  sources/YandexMusicBLD-0.2.1-source.zip

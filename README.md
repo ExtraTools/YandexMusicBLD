@@ -1,4 +1,16 @@
-# Яндекс Музыка BLD 0.2.0 FIX2 · Windows, Linux и Android
+# Яндекс Музыка BLD 0.2.1 · Windows, Linux и Android
+
+**Сборка 21.** Формат трека в мини-плеере, FLAC в MP4 и настройки экономии. На ПК появились микшер, сохранение очереди, скачивания и журнал. Патч Android подходит только для сборки 20.
+
+| Платформа | Файлы |
+|---|---|
+| Windows 10 и 11 · x64 | [Установщик](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/desktop/YandexMusicBLD-0.2.1-Windows-x64-Setup.exe) · [Переносимая версия](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/desktop/YandexMusicBLD-0.2.1-Windows-x64-Portable.zip) |
+| Linux · x86_64 | [Пакет DEB](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/desktop/yamusic-bld_0.2.1-21_amd64.deb) · [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/desktop/YandexMusicBLD-0.2.1-Linux-x86_64.tar.gz) |
+| Android 8+ · ARM64 | [APK](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.2.1-arm64-v8a.apk) · [Патч с FIX2](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/patches/YandexMusicBLD-20-to-21.ympatch) |
+
+[Описание и установка](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.1-build21) · [Исходники](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.2.1-source.zip) · [Исходники заставки](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.2.1-artwork-source.zip) · [Контрольные суммы выпуска](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/checksums/0.2.1/SHA256SUMS) · [Суммы всех версий](SHA256SUMS)
+
+## Яндекс Музыка BLD 0.2.0 FIX2 · Windows, Linux и Android
 
 **Сборка 20.** На Android изменились настройки и оформление обновлений. Для ПК изменился только номер. В имени файла и свойствах пакета указана версия 0.2.0.2.
 
