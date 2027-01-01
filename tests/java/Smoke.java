@@ -239,11 +239,11 @@ public final class Smoke extends Instrumentation {
         String prefix="content://app.local.yandexmusicbld.qa/";
         for(int i=1;i<=53;i++){
             String url=prefix+(1+(i%2));
-            group.add(new Track(url,"Часть "+i,"Дорога",url,"","WAV",150000));
+            group.add(new Track(url,"Часть "+i,"Дорога",url,"","WAV",150000,"","","","",-1,i==28?1:0));
         }
         ui(()->{
             Core.add(group.get(0));Core.add(group.get(1));saveLibrary();
-            put("shuffle","0");put("preload","0");Core.select(group,24,false);
+            put("family","0");put("resume","1");put("shuffle","0");put("preload","0");Core.select(group,24,false);
         });
         await("controller-start",()->Playback.playing()&&Playback.self.ready()&&index==24);
         AtomicReference<android.media.session.MediaSession.Token> ref=new AtomicReference<>();
@@ -261,15 +261,26 @@ public final class Smoke extends Instrumentation {
         expect(identifiers.size()==25,"distinct ids for duplicates");
         controls.pause();
         await("controller-pause",()->!Playback.playing());
+        expect(remotePlayer.getMetadata().getLong(android.media.MediaMetadata.METADATA_KEY_TRACK_NUMBER)==25&&
+            remotePlayer.getMetadata().getLong(android.media.MediaMetadata.METADATA_KEY_NUM_TRACKS)==53,"controller position and queue size");
+        ui(()->{put("family","1");Core.jumpTo(27);expect(index==24,"restricted in-app occurrence");});
+        controls.skipToQueueItem(list.get(11).getQueueId());
+        controls.playFromMediaId(list.get(11).getDescription().getMediaId(),null);
+        controls.playFromMediaId("https://example.invalid/audio",null);
         controls.seekTo(24000L);
-        await("controller-seek",()->!Playback.waiting()&&Math.abs(Playback.elapsed()-24000)<2500);
+        await("controller-seek",()->index==24&&!Playback.playing()&&!Playback.waiting()&&Math.abs(Playback.elapsed()-24000)<2500);
+        ui(()->{
+            put("family","0");put("elapsed","0");
+            Playback.self.onTaskRemoved(new Intent());
+            expect(number("index",0)==24&&Math.abs(number("elapsed",0)-24000)<2500,"task removal position");
+        });
         if(Build.VERSION.SDK_INT>=29){
             controls.setPlaybackSpeed(1.25f);
             await("controller-rate",()->number("speed",100)==125&&!Playback.playing());
             controls.setPlaybackSpeed(1f);
             await("controller-reset-rate",()->number("speed",0)==100&&!Playback.playing());
         }
-        controls.skipToQueueItem(list.get(12).getQueueId());
+        controls.playFromMediaId(list.get(12).getDescription().getMediaId(),null);
         await("controller-selected",()->index==28&&Playback.playing()&&Playback.self.ready()&&current()==group.get(28));
         controls.pause();await("controller-paused-again",()->!Playback.playing());
         long old=remotePlayer.getPlaybackState().getActiveQueueItemId();
@@ -364,7 +375,7 @@ public final class Smoke extends Instrumentation {
             SystemClock.sleep(12000);
             ui(()->{
                 expect(current()==blocked&&!Playback.playing()&&Playback.error.contains("18+"),"filtered queue resumed");
-                if(Build.VERSION.SDK_INT>=29)expect(Playback.self.getForegroundServiceType()==0,"blocked foreground player");
+                expect(!ScreenOffChecks.foreground(Playback.self),"blocked foreground player");
             });
         }finally{
             ui(()->{
@@ -630,14 +641,23 @@ public final class Smoke extends Instrumentation {
         return described(main.body,"Версия "+ReleaseDigits.label(version)+",");
     }
     private void betaHistory()throws IOException{
+        Updates.Release first=new Updates.Release("0.2.1.1",22,"FIX");
+        Updates.Release second=new Updates.Release("0.2.1.2",23,"FIX2");
+        first.available=second.available=true;
+        UpdateMirror.Feed<List<Updates.Release>> a=new UpdateMirror.Feed<>("vps",Collections.singletonList(first),1);
+        UpdateMirror.Feed<List<Updates.Release>> b=new UpdateMirror.Feed<>("github",Collections.singletonList(second),1);
+        expect(!Updates.keepMirror(a,b)&&Updates.keepMirror(b,a)&&Updates.keepMirror(a,a),"latest valid whole release feed");
+        second.available=false;
+        expect(Updates.keepMirror(a,b),"keep available mirror ahead of ineligible channel");
+        note("manual-check-newest-compatible");
         ui(()->{main.act("profile");main.act("updates");});
         await("history-hero",()->main.alpha!=null&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-        List<String> versions=Arrays.asList("0.2.0.2","0.2.0.1","0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
+        List<String> versions=Arrays.asList("0.2.1","0.2.0.2","0.2.0.1","0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
         ui(()->{
             expect(Updates.next==null&&Updates.entries.size()==versions.size(),"offline release count");
-            expect(Updates.name().equals("0.2.0.2")&&Updates.build()==20,"technical version and build");
-            expect(main.alpha.displayVersion().equals("0.2.0")&&main.alpha.version.equals("0.2.0")&&
-                main.alpha.getContentDescription().toString().contains("0.2.0 FIX2"),"numeric header and accessible FIX2 label");
+            expect(Updates.name().equals("0.2.1")&&Updates.build()==21,"technical version and build");
+            expect(main.alpha.displayVersion().equals("0.2.1")&&main.alpha.version.equals("0.2.1")&&
+                main.alpha.getContentDescription().toString().contains("0.2.1"),"numeric header and accessible label");
             int previous=Integer.MAX_VALUE;
             for(int i=0;i<versions.size();i++){
                 Updates.Release item=Updates.entries.get(i);
@@ -645,8 +665,8 @@ public final class Smoke extends Instrumentation {
                 previous=item.code;
                 View row=releaseRow(item.version);
                 expect(row!=null&&row.isSelected()==(i==0),"row for "+item.version);
-                String label=i==1?"Общее":i==2?"Только ПК":"Только Android";
-                expect(item.platform.equals(i==1?"all":i==2?"pc":"android")&&includes(row,label)&&
+                String label=i==0||i==2?"Общее":i==3?"Только ПК":"Только Android";
+                expect(item.platform.equals(i==0||i==2?"all":i==3?"pc":"android")&&includes(row,label)&&
                     row.getContentDescription().toString().contains(label),"platform badge for "+item.version);
             }
             expect(releaseRow("0.1.1cbt5")==null,"unpublished build");
@@ -661,7 +681,7 @@ public final class Smoke extends Instrumentation {
             String name="0.1."+n;
             ui(()->releaseRow(name).performClick());
             await("history-open-"+n,()->releaseRow(name).isSelected()&&
-                includes(main.body,n==1?"при возврате к лайкам":"Интерфейс RS."));
+                includes(main.body,n==1?"при возврате в «Мне нравится»":"главную, поиск, коллекцию и настройки"));
             ui(()->{
                 int[] anchor=new int[2],edge=new int[2];
                 releaseRow(name).getLocationInWindow(anchor);
@@ -675,10 +695,10 @@ public final class Smoke extends Instrumentation {
         note("offline-stable-releases-in-order-no-false-update");
     }
     private void platformHistoryCheck()throws IOException {
-        String tag="v0.2.0.2F2-build21";
+        String tag="v0.2.1F2-build22";
         String digest=String.format(Locale.ROOT,"%064d",0);
         String feed="[{\"draft\":false,\"tag_name\":\""+tag+"\",\"html_url\":\"https://github.com/ExtraTools/YandexMusicBLD/releases/tag/"+tag+
-            "\",\"body\":\"<!-- bld:pc -->\\n- Первый запуск\\n<!-- /bld:pc -->\",\"assets\":[{\"name\":\"YandexMusicBLD-0.2.0.2F2-arm64-v8a.apk\","+
+            "\",\"body\":\"<!-- bld:pc -->\\n- Первый запуск\\n<!-- /bld:pc -->\",\"assets\":[{\"name\":\"YandexMusicBLD-0.2.1F2-arm64-v8a.apk\","+
             "\"size\":12345,\"digest\":\"sha256:"+digest+"\"}]}]";
         for(String scope:new String[]{"pc","android","all"}){
             List<Updates.Release> rows=Updates.parse(feed.replace("bld:pc","bld:"+scope));
@@ -741,7 +761,12 @@ public final class Smoke extends Instrumentation {
             shot("login-wide");
             recreate(observer,"challenge-return",()->main.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
             await("challenge-restored",()->main.signIn==pending&&main.signIn.ready()&&request==Net.epoch);
-            ui(()->main.signIn.dialog.cancel());
+            ui(()->{
+                expect((pending.dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0,"secure login window");
+                pending.code("LOCAL-QA",SystemClock.elapsedRealtime()-1);
+                expect(!pending.ready(),"do not copy expired challenge");
+                main.signIn.dialog.cancel();
+            });
             await("challenge-cancelled",()->main.signIn==null&&request!=Net.epoch&&!Net.signed());
             Fixtures.holdLogin=false;
             ui(()->{main.act("profile");expect(main.page.equals("profile"),"profile");});
@@ -764,9 +789,25 @@ public final class Smoke extends Instrumentation {
             shot("storage");
             ui(()->{main.onBackPressed();main.act("updates");});
             await("rs-update",()->main.alpha instanceof RsUpdateHero&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-            ui(()->expect(Updates.entries.stream().filter(r->r.version.equals(Updates.version)).count()==1&&
-                Updates.entries.stream().anyMatch(r->r.version.equals("0.1.0")&&r.code==2)&&
-                includes(main.body,"Новости приходят в открытое приложение")&&!includes(main.body,"тема Blood")&&Updates.next==null,"bundled release"));
+            ui(()->{
+                // Only the expanded release has notes bound. Check the actual bundled
+                // build rather than a sentence from the previous FIX changelog.
+                expect(Updates.entries.stream().filter(r->r.version.equals(Updates.version)).count()==1&&
+                    Updates.entries.stream().anyMatch(r->r.version.equals("0.1.0")&&r.code==2)&&
+                    !includes(main.body,"тема Blood")&&Updates.next==null,"bundled release");
+                Updates.Release current=Updates.entries.get(0);
+                expect(current.version.equals(Updates.name())&&current.code==Updates.build()&&
+                    releaseRow(current.version).isSelected(),"installed release expanded");
+                int noteCount=0;
+                for(String part:current.notes.split("•")){
+                    String line=part.trim();
+                    if(!line.isEmpty()){
+                        expect(includes(main.body,line),"visible note of bundled release "+current.version);
+                        noteCount++;
+                    }
+                }
+                expect(noteCount>0,"installed release has notes");
+            });
             note("offline-version-history");
             preparedVersionCheck();
             shot("updates-dark");
@@ -954,7 +995,8 @@ public final class Smoke extends Instrumentation {
             &&library.lookup(opaque)==privateSong.get(0),"new local and remote choices retained");
         org.json.JSONArray persisted=new org.json.JSONArray(UserLibrary.favorites().getString("likedOrder",""));
         expect(persisted.length()==7&&document.equals(persisted.getString(0))
-            &&get(Store.userKey("savedLikes")).equals(saved),"account order or URI escaping");
+            &&UserLibrary.favorites().getString(Store.userKey("savedLikes"),"").equals(saved)
+            &&!prefs.contains(Store.userKey("savedLikes")),"account order, preferences split or URI escaping");
         Track duplicate=file.atRank(3);
         expect(duplicate!=file&&duplicate.sameSong(file)&&duplicate.localBytes==3176&&duplicate.queueRank==3,
             "independent queue rank keeps local size");
@@ -1289,7 +1331,7 @@ public final class Smoke extends Instrumentation {
             "[]".equals(main.getSharedPreferences("bld-releases",0).getString("releaseRows","")),"large preferences not separated");
         ui(()->{
             expect(library.size()==6&&index==1&&queue.size()==3&&current()!=null&&"1".equals(current().id)&&
-                "3".equals(queue.get(0).id)&&"2".equals(queue.get(2).id),"queue and library");
+                "3".equals(queue.get(0).id)&&"2".equals(queue.get(2).id),"queue and library · library="+library.size()+" queue="+queue.size()+" index="+index+" saved="+number("index",-1)+" position="+Playback.elapsed());
             expect(on("resume")&&on("offline")&&Playback.elapsed()==17345,"resume checkpoint");
         });
         expect(main.deleteSharedPreferences("qa-upgrade"),"fixture cleanup");
@@ -1630,6 +1672,12 @@ public final class Smoke extends Instrumentation {
         expect(Collections.frequency(Fixtures.events,"/rotor/session/new")==1,"one wave request");
         expect(callsTo("/get-file-info")==1,"one source request");
         note("shared-first-request");
+        Net.Batch fresh=new Net.Batch();
+        Track recent=new Track("800","Ранее","","ym:800","","",0),latest=new Track("801","Сейчас","","ym:801","","",0);
+        Track novel=new Track("802","Далее","","ym:802","","",0);
+        fresh.tracks.addAll(Arrays.asList(latest,recent,novel,novel,latest));
+        FirstWave.preferFresh(fresh,"800,801");
+        expect(fresh.tracks.equals(Arrays.asList(novel,recent,latest)),"station orders unseen first and deduplicates");
         try{
             for(int status:new int[]{429,451,503}){
                 Fixtures.waveError=status;
@@ -1649,6 +1697,25 @@ public final class Smoke extends Instrumentation {
         ui(()->{Playback.self.pause();Playback.seek(12000);});
         await("stream-seek",()->Playback.self.ready()&&Math.abs(Playback.elapsed()-12000)<2500);
         expect(Playback.signal(current()).contains("44,1 кГц")&&Playback.signal(current()).contains("Стерео"),"stream header read");
+        ui(()->{
+            Track song=current();
+            Deck retry=new Deck(null,song,0);
+            try{
+                retry.routeAttempts=1;
+                String rebound=Playback.signal(song,"signalCard",retry);
+                expect(rebound.contains("44,1 кГц")&&rebound.contains("Стерео")&&rebound.contains("Без потерь"),"output retry retains measured source");
+                retry.routeAttempts=0;
+                expect(!Playback.signal(song,"signalCard",retry).contains("Стерео"),"ordinary opens must wait for their own header");
+                retry.routeAttempts=1;retry.medium="stream";retry.pendingLabel="MP3";
+                String selected=Playback.signal(song,"signalCard",retry);
+                expect(selected.contains("MP3")&&!selected.contains("Стерео")&&!selected.contains("Без потерь"),"new selection replaces the last observation");
+                retry.pendingLabel="FLAC · 48 кГц";
+                retry.pendingHeader=new AudioHeader("flac","audio/flac","FLAC",48000,2,24);
+                String early=Playback.signal(song,"signalCard",retry);
+                expect(early.contains("48 кГц")&&early.contains("24 бит")&&early.contains("Стерео")&&early.contains("Без потерь"),"header metrics visible before prepare");
+                expect(!Playback.signal(recent,"signalCard",retry).contains("24 бит"),"header belongs to just one track");
+            }finally{retry.close();}
+        });
         note("stream-metadata");
         shot("cloud-player");
         ui(()->main.stopService(new Intent(main,Playback.class)));
@@ -1690,6 +1757,12 @@ public final class Smoke extends Instrumentation {
             contains(signalDecor(),"Качество для следующих треков")&&contains(signalDecor(),"Превосходное"));
         shot("cloud-signal");
         ui(()->{
+            RsMini.Overlay dock=new RsMini.Overlay();
+            RsMini.build(main,268,false,null,dock);
+            expect(dock.badge!=null&&"FLAC".contentEquals(dock.badge.getText())
+                &&dock.badge.getVisibility()==View.VISIBLE&&dock.target.getContentDescription().toString().contains("FLAC"),
+                "narrow dock signal");
+            if(Artwork.visible())expect(dock.artist==null,"narrow badge preserves artist");
             View root=main.body,choice=described(signalDecor(),"Оптимальное");
             choice.performClick();
             expect(main.body==root&&choice==described(signalDecor(),"Оптимальное"),
@@ -1763,8 +1836,11 @@ public final class Smoke extends Instrumentation {
         expect(!Transfers.cacheMatches("normal",mp3,"MP3 · 44,1 кГц"),"cache unknown rate");
         note("quality-bounds");
         Track sample=pl.tracks.get(1);
+        expect(main.checkSelfPermission("android.permission.INTERNET")!=0&&Fixtures.user.equals(Net.uid()),"fixture account");
+        // Another offline suite can already have exported this exact fixture to
+        // MediaStore. Removing only its private .data leaves it correctly saved.
+        expect(MusicFiles.erase(Fixtures.user,sample.id),"remove previous synthetic MediaStore sample");
         ui(()->{
-            expect(Fixtures.user.equals(Net.uid()),"fixture account");
             Transfers.file(sample).delete();Offline.refresh();
             put("offline","1");put("downloadQuality","lossless");
         });
@@ -1803,6 +1879,14 @@ public final class Smoke extends Instrumentation {
             Track more=pl.tracks.get(2);
             Transfers.enqueue(Collections.singletonList(more),"lossless","likes");
             expect(Transfers.self==null&&Transfers.left()==2&&Transfers.pending(more)&&Transfers.status.equals("На паузе"),"auto-like respects pause");
+            Track second=Transfers.queueSnapshot(false).get(1);
+            expect(Transfers.prioritize(second)&&Transfers.queueSnapshot(false).get(0)==second&&Transfers.paused(),"priority keeps explicit pause");
+            expect(!Transfers.prioritize(second.atRank(0)),"stale priority snapshot ignored");
+        });
+        DownloadStore.State ordered=DownloadStore.read(Net.uid()).get(30,java.util.concurrent.TimeUnit.SECONDS);
+        expect(ordered.pending.size()==2&&ordered.pending.values().iterator().next().id.equals(pl.tracks.get(2).id),"priority survives store reload");
+        ui(()->{
+            Track more=pl.tracks.get(2);
             expect(Transfers.remove(more,false)&&Transfers.left()==1&&Transfers.pending(sample),"cancel second item");
             described(main.root,"Продолжить скачивание").performClick();
         });
@@ -1888,6 +1972,11 @@ public final class Smoke extends Instrumentation {
         expect(RsShelves.date("bad")==null&&RsShelves.date("2025-02-29")==null,"invalid concert dates");
         searchResults();
         String sealed=get("access");
+        expect("local-qa-session".equals(SessionSecrets.open("token",sealed))&&
+            "local-qa-refresh".equals(SessionSecrets.open("refresh",get("refreshToken"))),"open original session slots");
+        expect(SessionSecrets.open("refresh",sealed)==null&&SessionSecrets.open("token",get("refreshToken"))==null&&
+            SessionSecrets.open("token","v1:token:bad:bad")==null,"reject crossed and malformed session slots");
+        note("keystore-slot-isolation");
         String activeId=current().id;
         ui(()->{
             Net.invalidate();
@@ -1899,7 +1988,7 @@ public final class Smoke extends Instrumentation {
         Net.revokeAfterLogout(Net.epoch-1,sealed);
         expect(!Fixtures.events.contains("revoked-local-grant"),"stale request rejected");
         Net.revokeAfterLogout(Net.epoch,sealed);
-        expect(Collections.frequency(Fixtures.events,"revoked-local-grant")==1&&SessionSecrets.open(sealed)==null,"revoke and forget local key");
+        expect(Collections.frequency(Fixtures.events,"revoked-local-grant")==1&&SessionSecrets.open("token",sealed)==null,"revoke and forget local key");
         note("device-grant-revoked");
         ui(()->main.login());
         await("returning-session",()->Net.signed()&&likes.size()==6&&current()!=null&&current().id.equals(activeId));
@@ -3673,6 +3762,11 @@ public final class Smoke extends Instrumentation {
         ui(()->main.switchTab("home"));
     }
     private void importAndTimer()throws Exception{
+        expect(LocalMusic.candidate("application/octet-stream","音楽.FLAC")&&
+            !LocalMusic.candidate("application/octet-stream","документ.pdf")&&
+            !LocalMusic.candidate("text/plain","скрытый.mp3"),"check media before decoding");
+        expect(LocalMusic.duration("80000")==80000&&LocalMusic.duration("bad")==0&&LocalMusic.duration("-1")==0
+            &&LocalMusic.duration("4294967296")==0&&LocalMusic.duration(null)==0,"unreliable provider duration");
         pickOptions();
         verifyLargeLibrary();
         verifyShuffle();
@@ -4051,7 +4145,7 @@ public final class Smoke extends Instrumentation {
             float size=((android.widget.TextView)described(main.root,"Все события")).getTextSize();
             for(String label:new String[]{"Замеры","Проблемы"})
                 expect(size==((android.widget.TextView)described(main.root,label)).getTextSize(),"journal filter typography");
-            for(String label:new String[]{"Сохранить TXT","Отправить журнал","Очистить","Все события","Замеры","Проблемы","Обновить список"}){
+            for(String label:new String[]{"Сохранить TXT","Отправить журнал","Очистить","Все события","Замеры","Проблемы","Звук","Обновить список"}){
                 android.widget.TextView button=(android.widget.TextView)described(main.root,label);
                 expect(button!=null&&button.getLayout()!=null&&button.getLayout().getEllipsisCount(0)==0,
                     "clipped journal button "+label);
@@ -4115,6 +4209,15 @@ public final class Smoke extends Instrumentation {
             android.widget.TextView rows=main.root.findViewWithTag("rs-journal-preview");
             String events=rows.getText().toString();
             return events.contains("509 мс")&&events.contains("131 мс")&&!events.contains("HTTP 429");
+        });
+        Journal.audioFormat("FLAC · 96 кГц",48,123,24,2,true);
+        Journal.audioFormat(canary,73,125,0,0,true);
+        ui(()->described(main.root,"Звук").performClick());
+        await("logs-audio",()->{
+            android.widget.TextView rows=main.root.findViewWithTag("rs-journal-preview");
+            String events=rows.getText().toString();
+            return events.contains("Определён FLAC · 48 мс")&&events.contains("формат · 73 мс")&&
+                !events.contains("HTTP 429")&&!events.contains(canary)&&!events.contains("131 мс");
         });
         ClassCastException crash=new ClassCastException("https://example.invalid/"+canary);
         crash.setStackTrace(new StackTraceElement[]{
@@ -4693,6 +4796,7 @@ public final class Smoke extends Instrumentation {
             expect(Playback.self==active.service&&Playback.audible()==active&&current()==latest&&
                 Playback.elapsed()>position.get()+3000,"latest cold selection did not keep playing");
             expect(Tones.opened.get()==opened,"stale document opened");
+            expect(ScreenOffChecks.foreground(active.service),"not in foreground");
             if(Build.VERSION.SDK_INT>=29)expect((active.service.getForegroundServiceType()&
                 android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)!=0,"missing playback foreground service");
         });
@@ -4725,10 +4829,12 @@ public final class Smoke extends Instrumentation {
     }
     private boolean slowDocuments;
     private boolean musicCheck,liveSaveCheck,fileHandoff,likesReturn,waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, screenOffPlayer, hardware, uiAudit;
+    private boolean flacCache;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         String mode=b==null?"smoke":b.getString("mode","smoke");
         runId=b==null?"":b.getString("runId","");
+        flacCache="flac-cache".equals(mode);
         notificationCheck="cold-service".equals(mode);
         upgradeCheck="upgrade-check".equals(mode);waveTiles="wave-tiles".equals(mode);preferencesIo="prefs-io".equals(mode);preferenceBinding="settings-rebind".equals(mode);playerBinding="player-rebind".equals(mode);
         largeSearch="search-big".equals(mode);
@@ -4788,6 +4894,13 @@ public final class Smoke extends Instrumentation {
                 queue.clear();index=-1;library.clear();history.clear();likes.clear();
                 put("fade","0");put("speed","100");put("limit","0");put("motion","0");put("eco","0");put("offline","0");main.switchTab("home");
             });
+            if(flacCache){
+                ui(()->{put("quality","lossless");put("musicCache","1");put("audioMB","128");
+                    put("wifi","0");put("preload","0");main.login();});
+                await("test-login",()->Net.signed()&&Net.uid().equals(Fixtures.user));
+                FlacChecks.run(this::note);
+                note("PASS");success=true;return;
+            }
             if(betaHistory){betaHistory();note("PASS");success=true;return;}
             if(visual){appearance();note("PASS");success=true;return;}
             if(fixture){cloud();note("PASS");success=true;return;}

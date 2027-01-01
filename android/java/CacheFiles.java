@@ -7,6 +7,16 @@ import java.util.function.Consumer;
 
 /** Maintenance of transient files only. Permanent audio is stored elsewhere. */
 final class CacheFiles {
+    static final long RESERVE=96000000L, RECOVERY=128000000L;
+    static boolean canStage(long usable,long size){
+        return size>=0&&usable>=RESERVE&&size<=usable-RESERVE;
+    }
+    // Restore some headroom on real storage pressure. Never purge the
+    // cache because of an unavailable volume (getUsableSpace returns 0).
+    static long budget(long requested,long bytes,long usable){
+        if(usable<=0||usable>=RESERVE)return Math.max(0,requested);
+        return Math.max(0,Math.min(requested,bytes-(RECOVERY-usable)));
+    }
     private static final long STREAM_AGE=TimeUnit.DAYS.toMillis(7);
     private static final long PART_AGE=TimeUnit.DAYS.toMillis(1);
     static boolean fresh(File file,long now){
@@ -44,6 +54,7 @@ final class CacheFiles {
             }
             bytes+=e.size;remaining.add(e);
         }
+        maximum=budget(maximum,bytes,dir.getUsableSpace());
         if(bytes<=maximum)return changed;
         Collections.sort(remaining);
         for(Entry e:remaining){
@@ -84,6 +95,7 @@ final class CacheFiles {
             if(maximum<=0||image.length>maximum||image.length==0)return false;
             File dir=dest.getParentFile();
             if(dir==null||!dir.isDirectory()&&!dir.mkdirs())return false;
+            if(!canStage(dir.getUsableSpace(),image.length))return false;
             if(bytes<0)inventory(dir);
             long previous=dest.length();
             File temp=File.createTempFile("img",".tmp",dir);

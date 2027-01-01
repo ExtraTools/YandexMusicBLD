@@ -44,6 +44,23 @@ static int asset(BldService *s,const HttpRequest *r,HttpResult *out,const char *
     int b=snprintf(full,sizeof full,"%s/%s",path,name);
     if(a<0||a>=(int)sizeof name||b<0||b>=(int)sizeof full)return BLD_INVALID;
     trace(name);
+    static int held;
+    if(r->audience==AUDIO && i==2 && (mode("save-queue")||(mode("save-retry")&&!held))){
+        held=1;
+        /* Hold the first save until the UI cancels it. Reordering the
+         * remaining two items must never touch this request. */
+        // A visible, valid prefix must never be published as a full download.
+        unsigned char prefix[8192];
+        FILE *begin=fopen(full,"rb");
+        if(!begin)return BLD_IO;
+        size_t used=fread(prefix,1,sizeof prefix,begin);
+        fclose(begin);
+        if(used!=sizeof prefix||recv_bytes(r,out,prefix,used)!=0)return BLD_IO;
+        trace("save-running");
+        for(int j=0;j<800&&!interrupted(s);j++)sleep_ms(50);
+        if(interrupted(s)){trace("save-stopped");return BLD_CANCELLED;}
+        return BLD_TIMEOUT;
+    }
     FILE *f=fopen(full,"rb");
     if(!f)return BLD_UNAVAILABLE;
     int rc=0;
@@ -173,6 +190,12 @@ int platform_http(BldService *s,const HttpRequest *r,HttpResult *out){
     if(interrupted(s))return BLD_CANCELLED;
     if(!allowed_url(r->audience,url))return BLD_INVALID;
     if(r->audience!=MUSIC && (r->token||r->client||r->device))return BLD_INVALID;
+    if(r->audience==REPORT){
+        if(!r->upload||r->upload_len<18||r->upload[0]!=31||r->upload[1]!=139||r->body)return BLD_INVALID;
+        trace("report");
+        if(mode("offline"))return BLD_NETWORK;
+        out->code=201;return recv_bytes(r,out,"0011223344556677",16);
+    }
     out->code=200;
     if(r->audience==WATCH)return watch_fixture(s,r,out);
     if(r->audience==PUBLIC||r->audience==MIRROR){

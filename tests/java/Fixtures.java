@@ -381,7 +381,7 @@ final class Fixtures {
             }else if(!stallTrack.isEmpty()&&dest.getQuery().contains("trackId="+stallTrack+"&")){
                 obj.put("downloadInfo",new JSONObject().put("codec","flac").put("url","https://audio.invalid/stalled-"+stallPhase));
             }else if(!ramFormat.isEmpty()){
-                obj.put("downloadInfo",new JSONObject().put("codec","m4a".equals(ramFormat)?"aac-mp4":ramFormat)
+                obj.put("downloadInfo",new JSONObject().put("codec","m4a".equals(ramFormat)?"aac-mp4":ramFormat.startsWith("flac-mp4-")?"flac-mp4":ramFormat)
                     .put("url","https://audio.invalid/window/test."+ramFormat));
             }else if(dest.getQuery().contains("trackId=44088&")){
                 String query=dest.getQuery();
@@ -443,7 +443,7 @@ final class Fixtures {
         if(savedWave!=0)audioOpens.incrementAndGet();
         if(url.getPath().startsWith("/window/")){
             String name=url.getPath().substring("/window/".length());
-            if(!name.matches("test[.](?:mp3|m4a|flac)"))throw new Net.Status(404);
+            if(!name.matches("test[.](?:mp3|m4a|flac|flac-mp4-(?:16|24))"))throw new Net.Status(404);
             if(!name.equals(ramAsset)){
                 try(InputStream is=app.getAssets().open(name);ByteArrayOutputStream buf=new ByteArrayOutputStream()){
                     byte[] b=new byte[32768];int n;

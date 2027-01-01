@@ -9,6 +9,11 @@ import static app.local.yandexmusicbld.Core.*;
 final class QueueOrder {
     // Never edit the user's queue when an item is temporarily unavailable.
     // Once the filter is off, the same IDs and positions are usable again.
+    static boolean canJump(int target){
+        if(target<0||target>=queue.size())return false;
+        Track t=queue.get(target);
+        return (!on("family")||!t.explicit)&&(!on("offline")||Offline.playable(t));
+    }
     static int playable(List<Track> items,int from,int direction,boolean wrap,boolean family,boolean offline){
         int n=items.size(),at=from;
         for(int visited=0;visited<n;visited++,at+=direction){

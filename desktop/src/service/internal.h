@@ -33,8 +33,9 @@ struct BldService {
     int in_job;
     int status;
     void *platform;
+    struct CacheIndex *index[2];
 };
-typedef enum { AUTH, MUSIC, AUDIO, IMAGE, LYRICS, PUBLIC, MIRROR, WATCH } Audience;
+typedef enum { AUTH, MUSIC, AUDIO, IMAGE, LYRICS, PUBLIC, MIRROR, WATCH, REPORT } Audience;
 typedef struct {
     Audience audience;
     const char *url;
@@ -42,10 +43,14 @@ typedef struct {
     const char *client;
     const char *device;
     const char *body;
+    const unsigned char *upload;
+    size_t upload_len;
     int json;
     size_t max;
     FILE *sink;
     const BldProgress *progress;
+    int (*filter)(void *state,const void *bytes,size_t n);
+    void *filter_state;
 } HttpRequest;
 typedef struct {
     BldText body, location;
@@ -88,6 +93,7 @@ int random_bytes(uint8_t *dst,size_t n);
 int digest_bytes(const char *key,const void *data,size_t n,uint8_t out[32]);
 uint64_t clock_ms(void);
 void sleep_ms(unsigned ms);
+uint64_t cache_available(const char *dir);
 FILE *private_create(const char *path);
 FILE *private_open(const char *path);
 int remove_file(const char *path);

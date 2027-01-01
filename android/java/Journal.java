@@ -76,6 +76,24 @@ final class Journal {
     static long elapsed(long at){return Math.max(0,now()-at);}
     static TraceLine span(long at){return new TraceLine().n("ms",elapsed(at));}
     static void event(String tag,long value){write(tag,"",value,null);}
+    // The label can come from an external document. Record only a fixed
+    // codec and numeric timing, never a path, title, URL or the label itself.
+    static void audioFormat(String label,long elapsed,int flow,int bits,int channels,boolean finalSource){
+        if(!enabled())return;
+        int split=label.indexOf(" · ");
+        String codec=split<0?label:label.substring(0,split);
+        String tag;
+        switch(codec){
+            case "FLAC":tag="signal_flac";break;
+            case "ALAC":tag="signal_alac";break;
+            case "MP3":tag="signal_mpeg";break;
+            case "AAC":case "M4A":tag="signal_aac";break;
+            case "WAV":case "PCM":tag="signal_pcm";break;
+            case "OGG":case "OPUS":case "Opus":tag="signal_ogg";break;
+            default:if(!finalSource)return;tag="signal_unknown";
+        }
+        event(tag,elapsed,new TraceLine().n("flow",flow).n("bits",bits).n("channels",channels).n("ready",finalSource?1:0));
+    }
     static void event(String tag,long value,TraceLine info){write(tag,"",value,info);}
     static void operation(String tag,String verb,long value){operation(tag,verb,value,null);}
     static void operation(String tag,String verb,long value,TraceLine info){
@@ -220,6 +238,7 @@ final class Journal {
         preview(issues,false,false,(size,text)->cb.accept(text));
     }
     private static boolean measurement(String tag){
+        if(tag.startsWith("signal_"))return true;
         switch(tag){
             case "play_source":case "play_start_ms":case "pause_ms":case "document_open_ms":
             case "play_move_ms":case "stream_resolved_ms":case "stream_open_ms":case "stream_range_ms":
@@ -231,12 +250,15 @@ final class Journal {
         }
     }
     static void preview(boolean issues,boolean timings,boolean localized,java.util.function.BiConsumer<Long,String> cb){
+        preview(issues,timings,false,localized,cb);
+    }
+    static void preview(boolean issues,boolean timings,boolean audio,boolean localized,java.util.function.BiConsumer<Long,String> cb){
         worker.execute(()->{
             StringBuilder rows=new StringBuilder();int count=0;long size=files.size();
             DateTimeFormatter fmt=localized?LogEvent.SHORT:LogEvent.FULL;
             for(int i=0;i<LogStore.PARTS&&count<100;i++){
                 try{
-                    String text=files.tail(i,issues||timings?98304:32768);
+                    String text=files.tail(i,issues||timings||audio?98304:32768);
                     if(text.isEmpty())continue;
                     if(issues)text=issuesIn(text);
                     String[] lines=text.split("\n");
@@ -253,6 +275,7 @@ final class Journal {
                             if(localized){
                                 String[] parts=row.split(" ",4);
                                 if(parts.length<2||timings&&!measurement(parts[0]))continue;
+                                if(audio&&!audioEntry(parts[0]))continue;
                                 int last=TraceLine.verb(parts[1])?2:1;
                                 if(parts.length<=last)continue;
                                 switch(parts[0]){
@@ -270,11 +293,17 @@ final class Journal {
                 }catch(Exception ignored){}
             }
             String used=size==0?"0 КБ":size<1000000?Math.max(1,size/1000)+" КБ":size/1000000+" МБ";
-            String preview=count==0?(issues?"В недавних записях проблем нет":timings?"Замеров пока нет":"Событий пока нет"):
+            String preview=count==0?(issues?"В недавних записях проблем нет":timings?"Замеров пока нет":audio?"Событий плеера пока нет":"Событий пока нет"):
                 localized?journalLabels(rows.toString()):rows.toString();
             String text=localized?preview:used+" из 100 МБ\n\n"+preview;
             Net.ui.post(()->cb.accept(size,text));
         });
+    }
+    private static boolean audioEntry(String tag){
+        return tag.startsWith("audio_")||tag.startsWith("play_")||tag.startsWith("buffer_")
+            ||tag.startsWith("signal_")||tag.startsWith("stream_")||tag.startsWith("clock_")
+            ||tag.startsWith("fade_")||tag.startsWith("decoder_")||tag.startsWith("route_")
+            ||tag.startsWith("seek_")||tag.startsWith("pause")||tag.equals("prefix_reused");
     }
     private static String issuesIn(String text){
         // Keep individual native calls below the dispatch limit.

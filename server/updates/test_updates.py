@@ -77,6 +77,22 @@ class Suite(unittest.TestCase):
         self.stage(code,desktop)
         return self.store.publish(self.meta,self.source,self.news,desktop)
 
+    def test_fix_tags_rank_and_keep_original_paths(self):
+        for suffix,number in [('fix',1),('FiX1',1),('FIX2',2),('fix999',999)]:
+            ver='0.2.1'+suffix
+            self.assertEqual(b.version(ver), b.version('0.2.1.'+str(number)))
+            self.assertNotEqual(b.version(ver), b.version('0.2.1f1'))
+        for value in ('0.2.1fix0','0.2.1fix00','0.2.1fix1000','0.0.0fix','0.2.1.1fix','0.2.1fix/1'):
+            with self.assertRaises(ValueError):
+                b.version(value)
+        row=self.stage(22,True)
+        for a in row['assets']:
+            name=a['name']
+            (self.source/name).rename(self.source/name.replace('0.1.22','0.2.1FiX2'))
+        self.meta.write_text(json.dumps(row).replace('0.1.22','0.2.1FiX2'))
+        self.store.publish(self.meta,self.source,self.news,True)
+        self.assertIn('v0.2.1FiX2-build22', (self.store.current()/b.PUBLIC/b.RELEASES).read_text())
+
     def test_full_install_on_managed_site(self):
         etc = self.work/'etc'
         etc.mkdir()

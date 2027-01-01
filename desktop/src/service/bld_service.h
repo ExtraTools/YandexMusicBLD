@@ -49,10 +49,14 @@ int bld_forget_local(BldService *s);
 int bld_fetch(BldService *s, const char *kind, const char *id, const char *q, BldText *rows);
 int bld_like(BldService *s, const char *id, int add);
 int bld_cache(BldService *s, const char *track_id, const char *quality, BldText *local_path);
+void bld_discard_cover(BldService *s,const char *path);
 int bld_cover(BldService *s, const char *link, BldText *local_path);
 int bld_mirror(BldService *s, const char *kind, BldText *json);
 /* previous is the last verified, unmodified feed, or "" on first contact.
  * A successful empty reply means no change. Never falls back to another origin. */
+/* A caller-confirmed diagnostic archive. Strictly the paired receiver, no
+ * account headers, no redirection and no fallback to another host. */
+int bld_report(BldService *s,const unsigned char *gzip,size_t length,BldText *receipt);
 int bld_watch(BldService *s, const char *previous, BldText *json);
 int bld_public(BldService *s, const char *kind, BldText *json);
 

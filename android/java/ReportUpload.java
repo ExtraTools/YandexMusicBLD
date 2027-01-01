@@ -173,7 +173,7 @@ final class ReportUpload {
     private volatile ScheduledExecutorService timer;
     private volatile HttpsURLConnection connection;
     volatile String receipt="";
-    volatile int status;
+    volatile int status,wireBytes;
     volatile boolean timedOut,tooLarge,prepared,certificateError,bodySent;
 
     ReportUpload(String host,String version,File cache,Opener opener){
@@ -206,7 +206,7 @@ final class ReportUpload {
     }
     boolean send(Body body,IntConsumer progress)throws IOException{
         if(!started.compareAndSet(false,true)||stopped()||endpoint==null||cache==null||!cache.isDirectory()||version==null||
-                version.length()>40||!version.matches("[0-9]{1,4}(?:[.][0-9]{1,4}){2}(?:cbt[1-9][0-9]?(?:p[1-9][0-9]?)?|(?:[.][0-9]{1,4})?(?:[A-Za-z](?:[1-9][0-9]{0,2})?)?)"))return false;
+                version.length()>40||!version.matches("[0-9]{1,4}(?:[.][0-9]{1,4}){2}(?:cbt[1-9][0-9]?(?:p[1-9][0-9]?)?|[Ff][Ii][Xx](?:[1-9][0-9]{0,2})?|(?:[.][0-9]{1,4})?(?:[A-Za-z](?:[1-9][0-9]{0,2})?)?)"))return false;
         SSLSocketFactory sockets=null;
         if(endpoint.der!=null){
             try{sockets=endpoint.pinnedSockets();}
@@ -235,9 +235,10 @@ final class ReportUpload {
                 body.writeTo(bounded,this::stopped);
             }
             check();
+            wireBytes=(int)spool.length();
             prepared=true;
             spool.seek(0);
-            try{return post(spool,(int)spool.length(),progress,sockets);}
+            try{return post(spool,wireBytes,progress,sockets);}
             catch(SSLHandshakeException|SSLPeerUnverifiedException rejected){certificateError=true;return false;}
         }finally{
             if(temp.exists())temp.delete();

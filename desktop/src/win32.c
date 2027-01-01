@@ -360,6 +360,8 @@ static LRESULT CALLBACK window_proc(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         case APPCOMMAND_MEDIA_NEXTTRACK:host_event("next",NULL);return TRUE;
         case APPCOMMAND_MEDIA_PREVIOUSTRACK:host_event("prev",NULL);return TRUE;
         case APPCOMMAND_MEDIA_STOP:host_event("stop",NULL);return TRUE;
+        case APPCOMMAND_MEDIA_FAST_FORWARD:host_event("seekStep","forward");return TRUE;
+        case APPCOMMAND_MEDIA_REWIND:host_event("seekStep","back");return TRUE;
         default:break;
         }
         break;

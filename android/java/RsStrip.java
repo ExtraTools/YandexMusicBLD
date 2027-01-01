@@ -12,6 +12,7 @@ final class RsStrip implements View.OnTouchListener {
     static final PathInterpolator EASE=RsMotion.MOVE;
     private final Main host;
     private final View card;
+    private final Runnable hold;
     private final Track before;
     private final Gestures guard;
     private final int slop;
@@ -26,6 +27,15 @@ final class RsStrip implements View.OnTouchListener {
     RsStrip(Main m,View target,View moving,Track song){
         host=m;card=moving;before=song;guard=new Gestures(m);
         slop=ViewConfiguration.get(m).getScaledTouchSlop();
+        target.setOnLongClickListener(v->{
+            if(current()!=before||!host.active||!v.isShown()||!v.isAttachedToWindow())return false;
+            host.now.signal();return true;
+        });
+        hold=()->{
+            if(!blocked&&!horizontal&&target.isPressed()&&target.hasWindowFocus()&&target.performLongClick()){
+                blocked=true;target.setPressed(false);
+            }
+        };
         target.setOnTouchListener(this);
     }
     @Override public boolean onTouch(View view,MotionEvent event){
@@ -36,11 +46,15 @@ final class RsStrip implements View.OnTouchListener {
             blocked=horizontal=false;
             card.animate().cancel();card.setAlpha(1f);origin=card.getTranslationX();
             view.setPressed(true);
+            view.removeCallbacks(hold);
+            view.postDelayed(hold,ViewConfiguration.getLongPressTimeout());
             return true;
         }
         float dx=event.getRawX()-downX,dy=event.getRawY()-downY;
         float ax=Math.abs(dx),ay=Math.abs(dy);
         if(event.getPointerCount()>1)blocked=true;
+        if(blocked||kind==MotionEvent.ACTION_UP||kind==MotionEvent.ACTION_CANCEL||Math.max(ax,ay)>slop)
+            view.removeCallbacks(hold);
         if(!horizontal&&!blocked&&Math.max(ax,ay)>slop){
             horizontal=ax>ay;blocked=!horizontal;
             if(horizontal&&view.getParent()!=null)view.getParent().requestDisallowInterceptTouchEvent(true);

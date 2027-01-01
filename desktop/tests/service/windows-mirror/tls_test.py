@@ -34,6 +34,13 @@ def server(name,sock,ctx,status,body,header):
                 piece=tls.recv(2048)
                 if not piece:return
                 data+=piece
+            if data.startswith(b'POST '):
+                pending=50000-len(data.split(b'\r\n\r\n',1)[1])
+                while pending>0:
+                    piece=tls.recv(pending)
+                    if not piece:return
+                    data+=piece
+                    pending-=len(piece)
             seen[name]=data
             tls.sendall(f'HTTP/1.1 {status}\r\nConnection: close\r\n'.encode()+header+b'\r\n')
             for i in range(0,len(body),9031):tls.sendall(body[i:i+9031])
@@ -53,6 +60,10 @@ def case(name,peer='valid',anchor=None,host='127.0.0.1',kind='updates',expect=0,
         digest='0'*64 if kind=='watch0' else hashlib.sha256(b'{"enabled":false}\n').hexdigest()
         route='watch/'+digest
     req=f'GET /v1/updates/{route} HTTP/1.1\r\nHost: {origin[8:]}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n'.encode()
+    if kind=='report':
+        req=(f'POST /v1/diagnostics HTTP/1.1\r\nHost: {origin[8:]}\r\nContent-Type: application/gzip\r\n'
+             'X-BLD-Version: 0.2.1-windows-21\r\nContent-Length: 50000\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n').encode()
+        req+=b'\x1f\x8b\x08'+bytes(i%256 for i in range(3,50000))
     planned[name]=(expect,len(body) if not expect else 0,req if send else None)
 with tempfile.TemporaryDirectory(dir=str(Path('runtime').resolve())) as tmp:
     os.chdir(tmp)
@@ -83,6 +94,11 @@ with tempfile.TemporaryDirectory(dir=str(Path('runtime').resolve())) as tmp:
     case('wrong-length',kind='watch',status='204 No Content',expect=3)
     case('wrong-server',kind='watch',peer='other',anchor='valid',expect=14,send=False)
     case('no-anchor',kind='watch',anchor='unpaired',expect=11,send=False)
+    case('upload',kind='report',status='201 Created',body=b'0123456789abcdef')
+    case('bad-receipt',kind='report',status='201 Created',body=b'bad',expect=6)
+    case('upload-redirect',kind='report',status='302 Found',expect=3)
+    case('upload-unauthorized-peer',kind='report',peer='other',anchor='valid',expect=14,send=False)
+    case('upload-rate',kind='report',status='429 Too Many Requests',expect=15)
     case('dns',host='localhost',kind='news',body=b'{"enabled":false}')
     case('large',body=b'["'+b'x'*680000+b'"]')
     for cert in ['expired','future','ipmismatch','dnsmismatch','cnonly','client','noeku','root']:

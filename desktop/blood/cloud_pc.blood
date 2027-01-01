@@ -22,7 +22,10 @@ fn requestNews(mut s:PcState) needs { Host } {
 }
 fn pcCheck(mut s:PcState) needs { Host } {
     if s.checking {return}
-    s.checking=Host.send("job.updates","0\t")>0
+    let id=serialPc(mut s)
+    s.mirrorOffer=""
+    s.checking=Host.send("job.updates","$id\t")>0
+    if s.checking {s.updateId=id}
     s.updateState=if s.checking {"Проверяем обновления…"} else {"Проверка сейчас недоступна"}
 }
 // A mixed queue may contain songs from both the library and the account.
@@ -40,10 +43,12 @@ fn forgetCloudPc(mut s:PcState) {
         }
         for k in s.sequence {if s.songs[k].local {sequence.push(k)}}
     }
+    s.slots=Vec.new<u64>()
     s.order=move order
     s.sequence=move sequence
     s.at=position
     s.keys=Map.new<str,u64>()
+    s.artOwners=Map.new<str,u64>()
     for i in 0..s.songs.len() {
         if s.songs[i].local {s.keys.insert(s.songs[i].path.clone(),i)}
         else {s.songs[i]=Song {}}
@@ -54,18 +59,29 @@ fn forgetCloudPc(mut s:PcState) {
     s.batch=""
 }
 fn logoutPc(mut s:PcState) needs { Host } {
+    clearResumePc(mut s)
     if hasSong(s) && !s.songs[s.order[s.at]].local {
         pcResetSong(mut s)
         emit("title","Яндекс Музыка BLD")
     }
+    forgetPreloadPc(mut s)
     forgetCloudPc(mut s)
     s.playId=0
     s.catalogId=0
     s.cloudLoading=false
+    s.saveTrackId=0
+    s.saveQueue=Vec.new<SaveEntryPc>()
+    s.savePage=0
+    s.cancelSaving=false
     s.uid=""
     s.name=""
     s.user=""
     s.code=""
+    s.authPending=false
+    s.authUntil=0
+    s.authId=0
+    s.restoreId=0
+    s.likesId=0
     s.avatar=""
     s.wave=""
     s.station=""
@@ -81,7 +97,8 @@ fn logoutPc(mut s:PcState) needs { Host } {
     s.likesPending=false
     s.checking=false
     s.updateState=""
-    s.mirrorValid=false
+    s.mirrorOffer=""
+    s.updateId=0
     s.extendId=0
     s.extendWave=false
     s.preloadId=0
@@ -89,6 +106,7 @@ fn logoutPc(mut s:PcState) needs { Host } {
     s.overlay=""
     if s.folder!="" {showPage(mut s,"library")} else {showPage(mut s,"welcome")}
     s.visits=Vec.new<Visit>()
+    s.forward=Vec.new<Visit>()
     savePc(s)
 }
 fn queryPc(mut s:PcState) needs { Host } {
@@ -122,16 +140,21 @@ fn clearCatalog(mut s:PcState) {
 fn cloudAction(mut s:PcState,a:str,b:str) needs { Host } {
     match a {
         "sign"=>{
-            if s.authPending {return}
+            if s.authPending || s.uid!="" {return}
+            if s.restoreId>0 {notifyPc(mut s,"Восстанавливаем вход в Яндекс ID")
+                return}
             s.overlay="sign"
             s.code=""
             s.authProblem=""
-            s.authPending=Host.send("job.login","0\t")>0
+            let id=serialPc(mut s)
+            s.authUntil=0
+            s.authPending=Host.send("job.login","$id\t")>0
+            if s.authPending {s.authId=id}
             if !s.authPending {s.authProblem="Не удалось начать вход"}
         },
-        "copyCode"=>if s.code!="" {emit("copy",s.code)
+        "copyCode"=>if usableCodePc(s) {emit("copy",s.code)
             notifyPc(mut s,"Код скопирован")},
-        "openCode"=>if s.code!="" {emit("copy",s.code)
+        "openCode"=>if usableCodePc(s) {emit("copy",s.code)
             if Host.send("job.device","")==0 {notifyPc(mut s,"Откройте ya.ru/device и вставьте код")}},
         "signout"=>s.overlay="logout",
         "logoff"=>{
@@ -151,6 +174,10 @@ fn cloudAction(mut s:PcState,a:str,b:str) needs { Host } {
         },
         "wave" | "freshWave" | "trackWave" | "favWave"=>{
             let seed=if a=="trackWave" && s.menuItem<s.songs.len() {s.songs[s.menuItem].id.clone()} else if a=="favWave" {"favorites"} else {""}
+            if s.page=="wave" && s.cloudLoading && s.catalogKind=="wave" && s.station==seed {
+                if a!="wave" {s.autoPlay=true}
+                return
+            }
             showPage(mut s,"wave")
             clearCatalog(mut s)
             if a=="wave" && s.origin=="wave" && s.wave!="" && hasSong(s) {
@@ -209,7 +236,9 @@ fn cloudAction(mut s:PcState,a:str,b:str) needs { Host } {
             if s.noticeAction=="windows" {emit("open","https://github.com/ExtraTools/YandexMusicBLD/releases")}
             else if s.noticeAction=="updates" || s.noticeAction=="history" {showPage(mut s,"updates")}
         },
-        "reveal"=>if s.folder!="" {emit("reveal",s.folder)
+        "reveal"=>if s.menuItem<s.songs.len() && s.songs[s.menuItem].local {
+            let path=parentFolderPc(s.songs[s.menuItem].path)
+            if path!="" {emit("reveal",path)}
             s.overlay=""},
         "menuPlay"=>{
             s.overlay=""
@@ -229,6 +258,7 @@ fn cloudAction(mut s:PcState,a:str,b:str) needs { Host } {
             let item=s.menuItem
             if item>=s.songs.len() {return}
             s.order.push(item)
+            if s.shuffled {s.slots.push(s.sequence.len())}
             s.sequence.push(item)
             if s.order.len()==1 {pcStartSong(mut s,0)}
             else {notifyPc(mut s,"Трек добавлен в очередь")}
@@ -316,6 +346,10 @@ fn finishCatalog(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
             s.order.push(s.shown[k])}
         s.prepared=false
     }
+    if kind=="wave" {
+        let fresh=stationRowsPc(s,s.shown,false)
+        s.shown=move fresh
+    }
     s.totalMs=rowTotal(s)
     if s.autoPlay && s.page=="wave" && kind=="wave" && s.shown.len()>0 {pcStartOrder(mut s,0)}
     s.autoPlay=false
@@ -323,30 +357,43 @@ fn finishCatalog(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
 fn publicPc(mut s:PcState,action:str,status:u64,data:str) needs { Host } {
     let platform=if s.win {"windows"} else {"linux"}
     if action=="updates" || action=="updatesGit" {
-        let v=if status==0 {pcReleaseInfo(data,platform,"0.2.0.2",20)} else {"!malformed"}
-        if action=="updates" && (v=="current" || v=="!malformed") {
-            s.mirrorValid=v=="current"
-            emit("job.updates","0\tgithub")
-            return
+        let v=if status==0 {pcReleaseInfo(data,platform,"0.2.1",21)} else {"!malformed"}
+        if action=="updates" && status!=1 {
+            s.mirrorOffer=v.clone()
+            let serial=s.updateId
+            if Host.send("job.updates","$serial\tgithub")>0 {return}
         }
-        let fields=v.split("\t")
+        let fromMirror=s.mirrorOffer!="" && preferMirrorPc(s.mirrorOffer,v)
+        let chosen=if fromMirror {s.mirrorOffer.clone()} else {v.clone()}
+        let fields=chosen.split("\t")
         s.checking=false
-        s.updateName=""
-        s.updateUrl=""
+        s.updateId=0
+        s.mirrorOffer=""
         if fields.len()>=4 && fields[0]=="update" {
+            let code=pcInt(fields[2])
+            if s.updateName!=fields[1] || s.updateBuild!=code {s.updateFolded=false}
+            s.updateBuild=code
+            s.updateSource=if fromMirror {"VPS"} else {"GitHub"}
             s.updateName=fields[1].clone()
-            s.updateState="Доступно обновление ${fields[1]}"
+            s.updateNotes=if fields.len()>4 {fields[4].clone()} else {""}
+            s.updateState="Доступно обновление ${pcVersionLabel(fields[1])}"
             s.updateUrl=fields[3].clone()
-        } else if v=="current" || s.mirrorValid {s.updateState="Установлена последняя версия"}
-        else {s.updateState="Не удалось проверить обновления"}
-        s.mirrorValid=false
+        } else if chosen=="current" {
+            s.updateName=""
+            s.updateUrl=""
+            s.updateNotes=""
+            s.updateBuild=0
+            s.updateState="Установлена последняя версия"
+        } else {
+            s.updateState=if s.updateName=="" {"Не удалось проверить обновления"} else {"Показан последний найденный выпуск"}
+        }
         return
     }
     let now=Host.get(8).to_u64()
     // A 204 still crosses date boundaries in a scheduled announcement.
     let unchanged=action=="watch" && status==0 && data==""
     let feed=if unchanged {s.watchRaw.clone()} else {data.clone()}
-    let text=if status==0 {pcNewsForBuild(feed,platform,"0.2.0.2",20,now,"")} else {"!malformed"}
+    let text=if status==0 {pcNewsForBuild(feed,platform,"0.2.1",21,now,"")} else {"!malformed"}
     if action=="watch" {
         s.newsId=0
         if text=="!malformed" {

@@ -29,7 +29,8 @@ public final class Tones extends ContentProvider {
                 cursor.addRow(new Object[]{"m4a","Пауза","audio/mp4"});
             }else if("branch".equals(id)){
                 cursor.addRow(new Object[]{"top","Цикл",directory});
-                cursor.addRow(new Object[]{"wav","Эхо","audio/wav"});
+                cursor.addRow(new Object[]{"wav","Эхо.WAV","application/octet-stream"});
+                cursor.addRow(new Object[]{"wav","Эхо.WAV","audio/wav"});
             }
         }else if(p.length==1&&"_display_name".equals(p[0])){
             cursor.addRow(new Object[]{"flac".equals(u.getLastPathSegment())?"Звёзды":"Северный ветер"});

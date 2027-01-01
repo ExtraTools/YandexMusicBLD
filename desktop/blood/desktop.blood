@@ -10,7 +10,8 @@ fn drawPc(mut s:PcState,partial:bool) needs { Host } {
     let w=s.width
     let h=s.height
     solid(0,0,w,h,0,s.c.bg)
-    pcPulse(mut s.pulse,s.now,s.playing && s.animations)
+    let moving=motionPc(s)
+    pcPulse(mut s.pulse,s.now,s.playing && moving)
     if s.mini {miniPc(mut s)}
     else if s.page=="welcome" { welcome(s) }
     else if s.page=="full" && hasSong(s) {fullPc(mut s)}
@@ -22,7 +23,7 @@ fn drawPc(mut s:PcState,partial:bool) needs { Host } {
         solid(left,top,width,base-top,20,s.c.page)
         sidebar(s)
         let span=s.now-s.animStart
-        let motion=if s.animations && span<195 { (195-span.to_i32())*(195-span.to_i32())*s.direction/3100 } else {0i32}
+        let motion=if moving && span<195 { (195-span.to_i32())*(195-span.to_i32())*s.direction/3100 } else {0i32}
         let x=left+motion
         match s.page {
             "settings"=>settingsPc(mut s,x,top,width,base),
@@ -42,6 +43,7 @@ fn drawPc(mut s:PcState,partial:bool) needs { Host } {
     s.repaint=false
 }
 fn pcInput(mut s:PcState,action:str,value:str) needs { Host } {
+    collectNextPc(mut s)
     match action {
         "hide"=>s.hidden=true,
         "show"=>s.hidden=false,
@@ -49,7 +51,15 @@ fn pcInput(mut s:PcState,action:str,value:str) needs { Host } {
         "key"=>keyPc(mut s,value),
         "paste" | "text"=>focusPc(mut s,value),
         "music"=>s.directory=value.clone(),
+        "savedStars"=>readStarsPc(mut s,value),
+        "starsError"=>s.starsBlocked=true,
         "restore"=>restorePc(mut s,value),
+        "deviceList"=>if s.overlay=="outputs" {listOutputsPc(mut s,value)},
+        "savedQueue"=>if s.rememberQueue && !hasSong(s) {
+            s.pendingQueue=value.clone()
+            restoreQueuePc(mut s)
+        },
+        "journalView"=>journalViewPc(mut s,value),
         "cachedNews"=>fromCachePc(mut s,value),
         "streamReady"=>{
             let serial=pcInt(value)
@@ -59,6 +69,20 @@ fn pcInput(mut s:PcState,action:str,value:str) needs { Host } {
             }
         },
         "playerState"=>playerSync(mut s),
+        "setRepeat"=>if s.repeat!=value && (value=="one" || value=="all" || value=="off") {
+            forgetPreloadPc(mut s)
+            s.repeat=value.clone()
+            savePc(s)
+        },
+        "setShuffle"=>if s.shuffled!=(value=="1") {
+            forgetPreloadPc(mut s)
+            shufflePc(mut s)
+            checkpointPc(mut s,true)
+        },
+        "seekStep"=>{
+            let pos=if value=="forward" {s.position+10000} else {lowered(s.position,10000)}
+            seekTo(mut s,pos)
+        },
         "ended"=>if s.ready && Host.audio(0)==3 {skipPc(mut s,"end")},
         "audioError"=>if s.ready && Host.audio(0)==4 {
             if s.partialId>0 {
@@ -77,40 +101,94 @@ fn pcInput(mut s:PcState,action:str,value:str) needs { Host } {
     }
     s.repaint=true
 }
+fn validFpsPc(rate:u64) -> u64 {match rate {15 | 24 | 30 | 45 | 60=>rate,_=>0,}}
+fn motionPc(s:PcState) -> bool {s.animations && (!s.economy || s.keepMotion)}
+fn coversPc(s:PcState) -> bool {!s.economy || s.keepCovers}
+fn pcFrameDelay(s:PcState) -> u64 {
+    let motion=motionPc(s)
+    if s.overlay!="" || !motion {return if s.economy {350u64} else {240u64}}
+    let target=if s.economy {15u64} else {validFpsPc(s.frameLimit)}
+    if target>0 {return (999+target)/target}
+    if s.lastFrame<s.animStart+195 {return 16}
+    if s.page=="library" || s.page=="entity" || s.page=="wave" {return 41}
+    50
+}
 fn intervalPc(s:PcState) -> u64 {
     if s.hidden {return if s.playing {250u64} else {1000u64}}
     if s.repaint {return 0}
-    if s.animations && s.now<s.animStart+195 {return 16}
-    if s.playing {
-        if !s.animations || s.overlay!="" {return 240}
-        if s.page=="library" || s.page=="entity" || s.page=="wave" {return 41}
-        return 50
+    if s.playing || motionPc(s) && s.lastFrame<s.animStart+195 && s.overlay=="" {
+        return lowered(s.lastFrame+pcFrameDelay(s),s.now)
     }
     if s.focus!="" {return 280}
-    if s.saveAt>0 || s.messageUntil>s.now {return 210}
+    if s.saveAt>0 || s.resumePending || s.messageUntil>s.now {return 210}
     1000
 }
+test "PC power exceptions never silently change preferences or disable messages" {
+    let s=PcState {}
+    s.now=800
+    s.lastFrame=800
+    s.repaint=false
+    s.playing=true
+    s.frameLimit=30
+    assert intervalPc(s)==34
+    s.now=812
+    assert intervalPc(s)==22
+    s.economy=true
+    assert !motionPc(s) && !coversPc(s) && s.animations && pcFrameDelay(s)==350
+    s.keepCovers=true
+    s.keepMotion=true
+    assert coversPc(s) && pcFrameDelay(s)==67 && s.frameLimit==30
+    s.animations=false
+    assert !motionPc(s) && validFpsPc(999)==0
+}
 fn tickPc(mut s:PcState) needs { Host } {
+    collectNextPc(mut s)
+    if !s.win {
+        let repeat=match s.repeat {"one"=>1u64,"all"=>2u64,_=>0u64,}
+        let shuffle=if s.shuffled {1u64} else {0u64}
+        if s.publishedOrder!=repeat*10+shuffle {
+            s.publishedOrder=repeat*10+shuffle
+            emit("mediaOrder","$repeat$shuffle")
+        }
+    }
     if s.saveAt>0 && s.now>=s.saveAt {s.saveAt=0
         savePc(s)}
+    if s.resumePending && s.now>=s.resumeAt {
+        s.resumePending=false
+        checkpointPc(mut s,true)
+    }
     if s.sleepUntil>0 && s.now>=s.sleepUntil {
         s.sleepUntil=0
         pcPause(mut s)
         notifyPc(mut s,"Таймер сна остановил музыку")
     }
     if s.playing {playerSync(mut s)
-        nextPreload(mut s)}
+        nextPreload(mut s)
+        prepareNextPc(mut s)
+        if s.now>=s.resumeAt {checkpointPc(mut s,false)}}
     if s.toast!="" && s.messageUntil<=s.now {
         s.toast=""
         s.repaint=true
     }
+    if s.authPending && s.code!="" {
+        if s.now>=s.authUntil {s.code=""
+            s.repaint=true}
+        else if s.now/1000!=s.lastFrame/1000 {s.repaint=true}
+    }
+    if shouldRetrySavePc(s) {startSavePc(mut s)}
     watchTickPc(mut s)
     if s.hidden {return}
+    if s.overlay=="downloads" && s.saveTrackId>0 && s.savePage==0 && !s.cancelSaving {
+        let amount=Host.get(9)
+        if amount!=s.saveKib {s.saveKib=amount
+            s.repaint=true}
+    }
     nextPageAuto(mut s)
     if s.page=="full" && s.showWords && hasSong(s) {loadLyrics(mut s)}
     if s.focus!="" && s.now/570!=s.lastFrame/570 {s.repaint=true}
-    if s.playing && s.now>=s.lastFrame+28 || s.overlay=="timer" && s.now>=s.lastFrame+500 {s.repaint=true}
-    if s.animations && s.lastFrame<s.animStart+195 && s.now>s.lastFrame+10 {s.repaint=true}
+    let animating=motionPc(s) && s.lastFrame<s.animStart+195 && s.overlay==""
+    if (s.playing || animating) && s.now>=s.lastFrame+pcFrameDelay(s) {s.repaint=true}
+    if s.overlay=="timer" && s.now>=s.lastFrame+500 {s.repaint=true}
 }
 pub fn main() {
     provide { Host } {
@@ -120,6 +198,7 @@ pub fn main() {
             state.now=Host.ticks()
             state.began=state.now
             while !state.quit {
+                state.now=Host.ticks()
                 let length=Host.wait(intervalPc(state))
                 state.now=Host.ticks()
                 if length>0 {
@@ -138,6 +217,8 @@ pub fn main() {
                 }
             }
             if state.saveAt>0 {savePc(state)}
+            if state.ready {playerSync(mut state)}
+            checkpointPc(mut state,true)
             Host.close()
         }
     }

@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "internal.h"
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <sys/random.h>
 #include <unistd.h>
@@ -14,6 +15,11 @@
 #include <openssl/evp.h>
 #include <curl/curl.h>
 
+uint64_t cache_available(const char *dir){
+    struct statvfs v;
+    if(statvfs(dir,&v)!=0||!v.f_frsize||v.f_bavail>UINT64_MAX/v.f_frsize)return UINT64_MAX;
+    return (uint64_t)v.f_frsize*v.f_bavail;
+}
 int random_bytes(uint8_t *dst,size_t n) {
     while(n) {
         ssize_t got=getrandom(dst,n,0);
@@ -212,12 +218,19 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res) {
         HEADER("Accept-Language: ","ru");
     }
     if(req->audience==IMAGE)HEADER("Accept: ","image/jpeg, image/png");
+    if(req->audience==REPORT){
+        HEADER("Content-Type: ","application/gzip");
+        HEADER("X-BLD-Version: ","0.2.1-linux-21");
+        HEADER("Expect:","");
+        OPTION(POSTFIELDSIZE_LARGE,(curl_off_t)req->upload_len);
+        OPTION(POSTFIELDS,req->upload);
+    }
     if(req->body) {
         HEADER("Content-Type: ",req->json?"application/json":"application/x-www-form-urlencoded");
         OPTION(POSTFIELDS,req->body);
         OPTION(POSTFIELDSIZE,(long)strlen(req->body));
     }
-    OPTION(USERAGENT,"YandexMusicBLD/0.2.0.2");
+    OPTION(USERAGENT,"YandexMusicBLD/0.2.1");
     OPTION(HTTPHEADER,list);
     OPTION(URL,req->url);
     OPTION(NOSIGNAL,1L);
@@ -229,12 +242,14 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res) {
         OPTION(TIMEOUT_MS,3600000L);
         OPTION(LOW_SPEED_LIMIT,256L);
         OPTION(LOW_SPEED_TIME,12L);
+    }else if(req->audience==REPORT){
+        OPTION(TIMEOUT_MS,30000L);
     }else if(req->audience==WATCH){
         OPTION(TIMEOUT_MS,32000L);
     }else{
         OPTION(TIMEOUT_MS,req->audience==MIRROR?6500L:20000L);
     }
-    if((req->audience==MIRROR||req->audience==WATCH)&&*svc_anchor){
+    if((req->audience==MIRROR||req->audience==WATCH||req->audience==REPORT)&&*svc_anchor){
 #if LIBCURL_VERSION_NUM >= 0x074D00
         struct curl_blob ca={(void*)svc_anchor,strlen(svc_anchor),CURL_BLOB_COPY};
         OPTION(CAINFO_BLOB,&ca);

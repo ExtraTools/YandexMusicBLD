@@ -37,6 +37,8 @@ final class SessionSecrets {
 
     static synchronized String seal(String name, String secret) throws Exception {
         String alias = alias(name);
+        if (secret == null || secret.isEmpty() || secret.getBytes(StandardCharsets.UTF_8).length > 16384)
+            throw new IllegalArgumentException("Invalid session value");
         SecretKey key = (SecretKey) store().getKey(alias, null);
         if (key == null) {
             KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
@@ -55,15 +57,25 @@ final class SessionSecrets {
                 + ":" + Base64.encodeToString(ciphertext, Base64.NO_WRAP);
     }
 
-    static String open(String value) throws Exception {
+    // The destination chooses the key. A refresh envelope in the access
+    // slot (or the reverse) must never be accepted as a bearer token.
+    static String open(String name, String value) throws Exception {
+        alias(name);
+        if (value == null || value.length() > 22000 || !value.startsWith("v1:" + name + ":")) return null;
         String[] parts = value.split(":", -1);
-        if (parts.length != 4 || !"v1".equals(parts[0])) return null;
-        SecretKey key = resolve(parts[1]);
+        if (parts.length != 4 || parts[2].length() != 16) return null;
+        byte[] iv, ciphertext;
+        try {
+            iv = Base64.decode(parts[2], Base64.NO_WRAP);
+            ciphertext = Base64.decode(parts[3], Base64.NO_WRAP);
+        } catch (IllegalArgumentException badEnvelope) {return null;}
+        if (iv.length != 12 || ciphertext.length <= 16 || ciphertext.length > 16400) return null;
+        SecretKey key = resolve(name);
         if (key == null) return null;
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         try {
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, Base64.decode(parts[2], Base64.NO_WRAP)));
-            return new String(cipher.doFinal(Base64.decode(parts[3], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
         } catch (java.security.GeneralSecurityException | java.security.ProviderException failure) {
             invalidate(key);
             throw failure;

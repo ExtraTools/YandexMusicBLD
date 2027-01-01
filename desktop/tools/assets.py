@@ -17,6 +17,8 @@ def fresh(path,*sources):
 def copy(src,dst):
     if not fresh(dst,src): copyfile(src,dst)
 for name in ["bld_logo.png","bld_sun.png"]: copy(source/name,assets/name)
+copy(source/"fallback.ufz",assets/"fallback.ufz")
+copy(source/"OFL-Unifont.txt",lic/"OFL-Unifont.txt")
 copy(source/"update-silk.png",assets/"silk.png")
 for n in ["OFL.txt","Blood-notices.txt","LICENSE-Blood.txt","GPL-3.0.txt","UNICODE-LICENSE.txt"]: copy(android/n,lic/n)
 copy(root/"vendor"/"LICENSE",lic/"stb.txt")

@@ -14,6 +14,14 @@ final class CacheTest {
     private static void require(boolean actual){if(!actual)throw new AssertionError();}
     public static void main(String[] args)throws Exception{
         long now=1777000000000L,day=86400000L;
+        require(CacheFiles.budget(900000000,200000000,80000000)==152000000);
+        require(CacheFiles.budget(80000000,200000000,80000000)==80000000);
+        require(CacheFiles.budget(900000000,4000,80000000)==0);
+        require(CacheFiles.budget(12345,4000,0)==12345);
+        require(CacheFiles.budget(12345,4000,CacheFiles.RESERVE)==12345);
+        require(CacheFiles.canStage(CacheFiles.RESERVE+1,1));
+        require(!CacheFiles.canStage(CacheFiles.RESERVE,1));
+        require(!CacheFiles.canStage(0,0)&&!CacheFiles.canStage(10,Long.MAX_VALUE));
         Path root=Files.createTempDirectory("bld-cache-tests-");
         try{
             File dir=root.toFile();

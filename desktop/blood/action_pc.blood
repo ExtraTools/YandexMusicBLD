@@ -22,10 +22,15 @@ fn focusPc(mut s:PcState,text:str) {
     s.selected=false
 }
 fn exitOverlay(mut s:PcState) needs { Host } {
+    if s.overlay=="journalConfirm" {emit("journal.cancel","")
+        s.overlay="journal"
+        return}
     if s.overlay=="notice" {readPost(mut s)}
     if s.overlay=="sign" && s.authPending {
-        emit("job.cancel","")
+        emit("job.cancel","${s.authId}")
         s.authPending=false
+        s.authId=0
+        s.authUntil=0
         s.code=""
     }
     s.overlay=""
@@ -48,7 +53,7 @@ fn backPc(mut s:PcState) needs { Host } {
         s.page=back.clone()
         s.scroll=s.oldScroll
     } else if s.visits.len()>0 {
-        restoreViewPc(mut s)
+        restoreViewPc(mut s,false)
     } else if s.page!="welcome" {
         if s.uid!="" && s.page!="wave" {cloudAction(mut s,"wave","")}
         else if !hasSong(s) && s.uid=="" && s.page=="library" { showPage(mut s,"welcome") }
@@ -100,7 +105,16 @@ fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
         "query" | "path"=>{s.focus=a.clone()
             s.selected=false},
         "back" | "exitFull"=>backPc(mut s),
+        "historyBack"=>{
+            s.focus=""
+            backPc(mut s)
+        },
+        "historyForward"=>if s.overlay=="" && !s.mini && s.page!="full" && s.page!="queue" {
+            restoreViewPc(mut s,true)
+        },
         "dismiss"=>exitOverlay(mut s),
+        "journal" | "olderLog" | "newerLog" | "refreshLog" | "filterLog" | "stopReport" | "copyReceipt" | "exportLog" |
+            "confirmReport" | "journalBack" | "sendReport"=>journalEventPc(mut s,a),
         "clear"=>{
             if s.overlay=="folder" {s.edited=""
                 s.focus="path"}
@@ -122,6 +136,11 @@ fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
             scanPc(mut s,path)
         },
         "library"=>showPage(mut s,"library"),
+        "saved"=>{showPage(mut s,"saved")
+            scanSavedPc(mut s)},
+        "saveTrack"=>saveTrackPc(mut s),
+        "downloads" | "downloadPage" | "stopSave" | "raiseSave"=>controlSavePc(mut s,a,item),
+        "savedFolder"=>emit("reveal","${s.directory}/BLD"),
         "favorites"=>{
             showPage(mut s,"favorites")
             if s.uid!="" {likedPc(mut s)}
@@ -156,17 +175,23 @@ fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
             }
         },
         "repeat"=>{
+            forgetPreloadPc(mut s)
             s.repeat=match s.repeat { "off"=>"all","all"=>"one",_=>"off", }
             savePc(s)
             let label=match s.repeat {"all"=>"Повтор очереди","one"=>"Повтор трека",_=>"Повтор выключен",}
             notifyPc(mut s,label)
         },
-        "shuffle"=>shufflePc(mut s),
+        "shuffle"=>{
+            forgetPreloadPc(mut s)
+            shufflePc(mut s)
+        },
         "seekMs"=>seekTo(mut s,pcInt(value)),
         "seek"=>{
             let target=s.length*std.num.min(pcInt(value),10000)/10000
             seekTo(mut s,target)
         },
+        "volumeWheel"=>pcVolume(mut s,if value=="-1" {s.volume+2} else {lowered(s.volume,2)}),
+        "level"=>pcVolume(mut s,item),
         "volume"=>pcVolume(mut s,(pcInt(value)+50)/100),
         "mute"=>{
             let v=if s.volume==0 {s.audible} else {0u64}
@@ -191,7 +216,49 @@ fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
             showCurrentPc(mut s)
         },
         "goPlaying"=>showCurrentPc(mut s),
-        "eq" | "timer" | "quality" | "volumeOpen"=>s.overlay=a.clone(),
+        "outputs"=>{
+            s.overlay="outputs"
+            s.outputStart=0
+            emit("audio.outputs","")
+        },
+        "outputPage"=>if item<s.outputs.len() {s.outputStart=item},
+        "chooseOutput"=>if item<s.outputs.len() && s.overlay=="outputs" {
+            if Host.send("audio.choose","$item")>0 {
+                s.outputName=s.outputs[item].clone()
+                s.outputIndex=item
+                s.overlay=""
+                playerSync(mut s)
+                notifyPc(mut s,"Выход звука · ${s.outputName}")
+            } else {
+                emit("audio.outputs","")
+                notifyPc(mut s,"Выход недоступен. Выбери другое устройство")
+            }
+        },
+        "rememberQueue"=>{
+            s.rememberQueue=!s.rememberQueue
+            if !s.rememberQueue {clearResumePc(mut s)} else {checkpointPc(mut s,true)}
+            savePc(s)
+        },
+        "inspectAudio"=>{
+            if s.mini {s.mini=false
+                emit("normal","")}
+            s.overlay="quality"
+        },
+        "performance" | "eq" | "timer" | "quality" | "volumeOpen"=>s.overlay=a.clone(),
+        "blend"=>{
+            disarmPc(mut s)
+            s.fadeMs=validFadePc(item)
+            s.saveAt=s.now+450
+        },
+        "fps" | "economy" | "keepCovers" | "keepMotion" | "keepPreload"=>{
+            if a=="fps" {s.frameLimit=validFpsPc(item)}
+            if a=="economy" {s.economy=!s.economy}
+            if a=="keepCovers" {s.keepCovers=!s.keepCovers}
+            if a=="keepMotion" {s.keepMotion=!s.keepMotion}
+            if a=="keepPreload" {s.keepPreload=!s.keepPreload}
+            if s.economy && !s.keepPreload && (s.preloadId!=0 || s.stagedId!=0) {forgetPreloadPc(mut s)}
+            s.saveAt=s.now+450
+        },
         "eqSet"=>{
             eqPc(mut s,item)
             savePc(s)
@@ -203,6 +270,8 @@ fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
             savePc(s)
         },
         "fold"=>s.folded=!s.folded,
+        "foldAvailable"=>s.updateFolded=!s.updateFolded,
+        "foldFix2"=>s.fix2Open=!s.fix2Open,
         "foldFix"=>s.fixOpen=!s.fixOpen,
         "foldPrior"=>s.priorOpen=!s.priorOpen,
         "motion"=>{s.animations=!s.animations
@@ -211,15 +280,18 @@ fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
             resetWatchPc(mut s)
             savePc(s)},
         "timerSet"=>{
+            disarmPc(mut s)
             s.sleepUntil=if item==0 {0u64} else {s.now+item*60000}
             s.sleepEnd=b=="end"
             s.overlay=""
             notifyPc(mut s,if b=="end" {"Пауза в конце трека"} else if item==0 {"Таймер выключен"} else {"Таймер на $item мин"})
         },
         "qualitySet"=>{
+            if s.quality==b {s.overlay=""
+                return}
+            forgetPreloadPc(mut s)
             s.quality=b.clone()
-            s.prepared=false
-            s.preloadId=0
+            s.lastTransferMs=0
             for song in mut s.songs {if !song.local {song.path=""}}
             savePc(s)
             s.overlay=""
@@ -228,11 +300,14 @@ fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
         "context"=>{
             let (kind,idx)=pcPair(value,58)
             let n=pcInt(idx)
+            if kind=="volume" || kind=="mute" {s.overlay="volumeOpen"}
             if kind=="song" || kind=="queue" {trackMenuPc(mut s,n,kind=="queue")}
         },
         "scroll"=>{
             let delta=if value=="-1" {-96i32} else {96i32}
+            if s.overlay=="volumeOpen" {pcVolume(mut s,if delta<0 {s.volume+2} else {lowered(s.volume,2)})}
             if s.overlay=="" {s.scroll=clampPc(s.scroll+delta,0,s.maxScroll)}
+            if s.overlay=="journal" {moveJournalPc(mut s,delta>0)}
             if s.overlay=="notice" {s.noticeOffset=clampPc(s.noticeOffset+delta,0,postRange(s))}
         },
         _=>cloudAction(mut s,a,b),
@@ -243,6 +318,11 @@ fn keyPc(mut s:PcState,key:str) needs { Host } {
         return }
     if key=="ctrl+q" {s.quit=true
         return}
+    if s.overlay=="journal" {
+        if key=="pageup" || key=="up" {moveJournalPc(mut s,false)}
+        if key=="pagedown" || key=="down" {moveJournalPc(mut s,true)}
+        return
+    }
     if s.overlay=="notice" {
         let until=postRange(s)
         match key {
@@ -251,6 +331,19 @@ fn keyPc(mut s:PcState,key:str) needs { Host } {
             "pageup" | "up"=>s.noticeOffset=clampPc(s.noticeOffset-75,0,until),
             "pagedown" | "down"=>s.noticeOffset=clampPc(s.noticeOffset+75,0,until),
             "return"=>cloudAction(mut s,"offer",""),
+            _=>{},
+        }
+        return
+    }
+    if s.overlay=="volumeOpen" {
+        match key {
+            "up"=>pcVolume(mut s,s.volume+5),
+            "down"=>pcVolume(mut s,lowered(s.volume,5)),
+            "right"=>pcVolume(mut s,s.volume+1),
+            "left"=>pcVolume(mut s,lowered(s.volume,1)),
+            "home"=>pcVolume(mut s,0),
+            "end"=>pcVolume(mut s,100),
+            "space"=>actionPc(mut s,"mute",""),
             _=>{},
         }
         return
@@ -295,7 +388,8 @@ fn keyPc(mut s:PcState,key:str) needs { Host } {
         },
         "ctrl+,"=>showPage(mut s,"settings"),
         "ctrl+m"=>if s.mini {actionPc(mut s,"normal","")} else {actionPc(mut s,"mini","")},
-        "alt+left"=>backPc(mut s),
+        "alt+left"=>actionPc(mut s,"historyBack",""),
+        "alt+right"=>actionPc(mut s,"historyForward",""),
         "space"=>togglePc(mut s),
         "ctrl+right"=>skipPc(mut s,"next"),
         "ctrl+left"=>skipPc(mut s,"prev"),

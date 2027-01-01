@@ -77,6 +77,24 @@ fn pcReleaseInfo(json:str,platform:str,version:str,code:u64) -> str {
     "!malformed"
 }
 
+// Compare complete records after each channel has passed its own checks.
+// A stale or broken secondary feed must not erase a valid primary offer.
+fn preferMirrorPc(primary:str,secondary:str) -> bool {
+    if primary=="!malformed" || primary=="" {return false}
+    if secondary=="!malformed" || secondary=="current" {return true}
+    let a=primary.split("\t")
+    let b=secondary.split("\t")
+    if a.len()<4 || a[0]!="update" {return false}
+    b.len()<4 || b[0]!="update" || (std.num.parse_u64(a[2]) ?? 0)>=(std.num.parse_u64(b[2]) ?? 0)
+}
+test "PC chooses a complete newer offer even when both feeds have upgrades" {
+    let a="update\t0.2.1.1\t22\tprimary"
+    let b="update\t0.2.1.2\t23\treserve"
+    assert preferMirrorPc(b,a) && !preferMirrorPc(a,b)
+    assert preferMirrorPc(b,b) && preferMirrorPc(b,"current")
+    assert !preferMirrorPc("current",b) && preferMirrorPc(b,"!malformed")
+    assert !preferMirrorPc("!malformed",b) && preferMirrorPc("current","!malformed")
+}
 // RFC 3339 to whole Unix seconds, independent of the process timezone.
 // An invalid boundary suppresses the item instead of extending its lifetime.
 fn pcInstant(s:str,missing:u64) -> u64 {

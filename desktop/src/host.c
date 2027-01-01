@@ -14,7 +14,7 @@
 #endif
 
 char data_dir[PATH_CAP],cache_dir[PATH_CAP],music_dir[PATH_CAP];
-static char exe_dir[PATH_CAP],settings_path[PATH_CAP];
+static char exe_dir[PATH_CAP],settings_path[PATH_CAP],queue_path[PATH_CAP];
 int px_w,px_h,px_dpi;
 uint32_t *pixels;
 const char *host_base(void){return exe_dir;}
@@ -74,12 +74,8 @@ int atomic_private(const char *path,const void *buf,size_t size){
     free(tmp);return ok;
 #endif
 }
-/* Only booleans and elapsed times from a fixed, internal vocabulary. */
-void debug_metric(const char *tag,uint64_t ms,int result){
-    static int enabled=-1;
-    if(enabled<0)enabled=getenv("BLD_MEASURE")!=NULL;
-    if(enabled)fprintf(stderr,"BLD %s %llu %d\n",tag,(unsigned long long)ms,result);
-}
+#include "favorites.h"
+
 typedef struct {int x0,y0,x1,y1;char id[96];int cursor;} Hit;
 static Hit hits[512],held;
 static int nhit,mx=-1,my=-1,visible=1,dirty=1,dragging;
@@ -141,7 +137,7 @@ static void sync_pointer(void){
     }
 }
 static void emit_ratio(const Hit *h,int x){
-    int range=hi(1,h->x1-h->x0);
+    int range=hi(1,h->x1-h->x0-(equal(h->id,"volume")?1:0));
     int position=between(x-h->x0,0,range);
     char text[24];snprintf(text,sizeof text,"%d",position*10000/range);
     host_event(h->id,text);
@@ -150,7 +146,8 @@ void host_pointer(enum Pointer kind,int x,int y,int dy){
     mx=x;my=y;
     Hit *h=hit_at(x,y);
     if(kind==M_SCROLL){
-        host_event("scroll",dy<0?"-1":"1");
+        int volume=h&&(equal(h->id,"volume")||equal(h->id,"mute")||equal(h->id,"volumeOpen"));
+        host_event(volume?"volumeWheel":"scroll",dy<0?"-1":"1");
     }else if(kind==M_DOWN&&h){
         held=*h;dragging=1;dirty=1;
         if(held.cursor==3)emit_ratio(&held,x);
@@ -193,6 +190,7 @@ int32_t pc_get(int32_t key){
         case 6:return dp(my);
         case 7:return (int)(tail-head);
         case 8:return (int32_t)time(NULL);
+        case 9:return worker_save_progress();
     }
     return 0;
 }
@@ -201,15 +199,21 @@ uint64_t pc_open(void){
     boot=os_ticks();
     if(!os_dirs(exe_dir,data_dir,cache_dir,music_dir,PATH_CAP)||!join_name(settings_path,sizeof settings_path,data_dir,"desktop.ini"))return 0;
     if(os_create()!=1||!pixels){os_destroy();return 0;}
-    render_init();
+    journal_start();render_init();
     worker_start();ready=1;
     size_t n=0;char *v=(char*)read_limit(settings_path,1024*1024,&n);
+    load_stars();
     post_event("restore",v);
+    if(join_name(queue_path,sizeof queue_path,data_dir,"queue-v1.tsv")){
+        char *q=(char *)read_limit(queue_path,1024*1024,&n);
+        if(q&&n&&!memchr(q,0,n))post_event("savedQueue",q);
+        else free(q);
+    }
     host_event("music",music_dir);
     return 1;
 }
 void pc_close(void){
-    if(ready){audio_command("close","");worker_shutdown();render_close();os_destroy();}
+    if(ready){audio_command("close","");worker_shutdown();debug_metric("exit",os_ticks()-boot,0);journal_save();render_close();os_destroy();}
     while(head!=tail)free(messages[head++%EVENT_COUNT].value);
     free(pixels);pixels=NULL;
 }
@@ -223,7 +227,9 @@ uint64_t pc_command(const uint8_t *key,size_t nk,const uint8_t *data,size_t len)
     char cmd[64];memcpy(cmd,key,nk);cmd[nk]=0;
     char *value=copy_bytes(data,len);if(!value)return 0;
     int r;
-    if(equal(cmd,"persist"))r=atomic_private(settings_path,value,len);
+    if(equal(cmd,"persist"))r=len<=1024*1024&&atomic_private(settings_path,value,len);
+    else if(equal(cmd,"stars")||equal(cmd,"star"))r=write_stars(value,len,equal(cmd,"star"));
+    else if(equal(cmd,"resumeQueue"))r=*queue_path&&len<=1024*1024&&atomic_private(queue_path,value,len);
     else if(equal(cmd,"cacheNews")||equal(cmd,"newsCache")){
         char path[PATH_CAP];
         r=join_name(path,sizeof path,cache_dir,"announcements-v2.dat");
@@ -234,13 +240,15 @@ uint64_t pc_command(const uint8_t *key,size_t nk,const uint8_t *data,size_t len)
             if(raw)post_event("cachedNews",raw);
         }
     }
+    else if(!strncmp(cmd,"journal.",8))r=journal_action(cmd+8,value);
+    else if(equal(cmd,"job.submitReport")||equal(cmd,"job.cancelReport")||equal(cmd,"job.saveEvents"))r=0;
     else if(!strncmp(cmd,"audio.",6))r=audio_command(cmd+6,value);
     else if(!strncmp(cmd,"job.",4))r=worker_command(cmd+4,value);
     else r=os_command(cmd,value);
     free(value);return r>0;
 }
 uint64_t pc_wait(uint64_t wait_ms){
-    worker_collect();audio_tick();
+    journal_tick();worker_collect();audio_tick();
     unsigned timeout=tail!=head||(dirty&&visible)?0:lo((int)wait_ms,1000);
     os_pump(timeout);worker_collect();audio_tick();
     if(head!=tail){

@@ -14,7 +14,7 @@ import java.io.*;
 import java.util.concurrent.*;
 public final class AtomicFile{
     public static boolean fail;
-    public static int writes,attempts;
+    public static int writes,attempts,aborted;
     public static long bytes;
     public static final class Gate {
         public final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
@@ -35,10 +35,16 @@ public final class AtomicFile{
             if(gate.once)throw new IOException();
         }
         if(fail)throw new IOException();
-        return new FileOutputStream(f);
+        return new FileOutputStream(f.getPath()+".new");
     }
-    public void finishWrite(FileOutputStream s)throws IOException{s.close();writes++;bytes+=f.length();}
-    public void failWrite(FileOutputStream s){throw new AssertionError();}
+    public void finishWrite(FileOutputStream s)throws IOException{
+        s.close();java.nio.file.Files.move(new File(f.getPath()+".new").toPath(),f.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        writes++;bytes+=f.length();
+    }
+    public void failWrite(FileOutputStream s){
+        try{s.close();java.nio.file.Files.deleteIfExists(new File(f.getPath()+".new").toPath());aborted++;}
+        catch(IOException e){throw new AssertionError(e);}
+    }
 }
 JAVA
 cat > "$dest/MediaDescription.java" <<'JAVA'
@@ -194,6 +200,19 @@ cat >> "$dest/Core.java" <<'JAVA'
         gate.countDown();Workers.disk.submit(()->{}).get(5,TimeUnit.SECONDS);
         loaded.clear();check(Store.read("history.22",loaded)&&loaded.get(0).id.equals("200"));
         check(AtomicFile.writes==writes+5);
+        if(current){
+            AtomicFile.Gate large=new AtomicFile.Gate(false);
+            Store.write("history.22",songs);
+            check(large.entered.await(5,TimeUnit.SECONDS));
+            for(int i=1;i<=200;i++)Store.write("history.22",Collections.singletonList(song(200+i)));
+            loaded.clear();check(Store.read("history.22",loaded)&&loaded.get(0).id.equals("400"));
+            large.release.countDown();drain();
+            check(AtomicFile.aborted==1&&AtomicFile.writes==writes+6);
+            loaded.clear();check(Store.read("history.22",loaded)&&loaded.get(0).id.equals("400"));
+            Store.writeSnapshot("history.22",Collections.nCopies(150001,song(500)));drain();
+            loaded.clear();check(Store.read("history.22",loaded)&&loaded.get(0).id.equals("400"));
+            System.out.println("superseded large snapshot rolled back, latest edit kept, oversized write rejected");
+        }
         // Check every move, even in the middle of the two sticky regions.
         SessionQueue window=new SessionQueue();MediaSession session=new MediaSession();
         long stale=-1;
@@ -229,7 +248,12 @@ class Workers{
     static final ExecutorService disk=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r);t.setDaemon(true);return t;});
     static ExecutorService pool(String role,int n){return disk;}
 }
-class QueueOrder{static List<Core.Track> permute(List<Core.Track> rows,int pos){throw new AssertionError();}}
+class QueueOrder extends Core{
+JAVA
+sed -n '/^    static boolean canJump(/,/^    }$/p' "$source/QueueOrder.java" >> "$dest/Core.java"
+cat >> "$dest/Core.java" <<'JAVA'
+    static List<Core.Track> permute(List<Core.Track> rows,int pos){throw new AssertionError();}
+}
 class Net{static String account="11";static String uid(){return account;}static boolean signed(){return true;}}
 class TraceLine{TraceLine n(String tag,int n){return this;}TraceLine error(Exception e){return this;}}
 class Journal{

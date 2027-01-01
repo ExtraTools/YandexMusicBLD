@@ -147,7 +147,14 @@ final class Devices {
         if(Build.VERSION.SDK_INT<28){preferredId=0;return id==0;}
         if(id==0)return player.setPreferredDevice(null);
         for(AudioDeviceInfo out:available())if(out.getId()==id)return player.setPreferredDevice(out);
-        preferredId=0;return false;
+        return false;
+    }
+    static void resetRoute(){preferredId=0;}
+    static boolean removed(AudioDeviceInfo[] removed){
+        if(preferredId!=0)for(AudioDeviceInfo out:removed)if(preferredId==out.getId()){
+            resetRoute();return true;
+        }
+        return false;
     }
     static boolean override(){return preferredId!=0;}
     void local(){

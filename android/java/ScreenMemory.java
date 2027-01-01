@@ -10,7 +10,7 @@ final class ScreenMemory {
     private final Browse.Memory catalog;
     private final Landing.Memory landing;
     private final List<Track> matches;
-    private final Map<String,String> filters;
+    private final Map<String,String> filters,anchors;
     private final String query,account,sections;
     private final LoginPanel login;
     private final RsInlineLyrics.Memory lyrics;
@@ -25,14 +25,17 @@ final class ScreenMemory {
         matches=keep?new ArrayList<>(h.matches):Collections.emptyList();
         query=keep?h.query:"";sections=keep?h.searchPanel.sections:"";
         next=keep?h.searchPanel.next:0;pages=keep?h.searchPanel.pages:0;
-        filters=new HashMap<>(h.listQueries);
+        filters=new HashMap<>(h.listQueries);anchors=new HashMap<>(h.anchors);
         lyrics=new RsInlineLyrics.Memory(h);news=new News.Memory(h.news);
     }
     private static Bundle subset(Map<String,Integer> map){
-        Bundle data=new Bundle();int n=0;
-        for(Map.Entry<String,Integer> e:map.entrySet()){
-            if(n>=45)break;if(e.getKey().length()>190)continue;
-            data.putInt(e.getKey(),e.getValue());n++;
+        Bundle data=new Bundle();
+        // Keep recent entries including the current page. No song IDs or
+        // text queries go into the saved Android instance state.
+        ArrayList<String> keys=new ArrayList<>(map.keySet());
+        for(int i=keys.size()-1;i>=0&&data.size()<45;i--){
+            String key=keys.get(i);
+            if(key.length()<=190)data.putInt(key,map.get(key));
         }
         return data;
     }
@@ -42,6 +45,7 @@ final class ScreenMemory {
     }
     static void save(Main h,Bundle out){
         h.remember();h.downloads.save(out);out.putBoolean("issuesOnly",h.issuesOnly);out.putInt("activeBand",h.activeBand);
+        out.putBoolean("audioOnly",h.audioOnly);out.putBoolean("timingsOnly",h.timingsOnly);
         out.putString("page",h.page);out.putString("tab",h.tab);
         out.putBundle("positions",subset(h.positions));out.putBundle("offsets",subset(h.offsets));
         ArrayList<String> stack=new ArrayList<>();
@@ -53,6 +57,8 @@ final class ScreenMemory {
     }
     static void restore(Main h,Bundle state,Object retained){
         h.downloads.restore(state);h.issuesOnly=state.getBoolean("issuesOnly");h.activeBand=Math.max(0,Math.min(9,state.getInt("activeBand",4)));
+        h.audioOnly=!h.issuesOnly&&state.getBoolean("audioOnly");
+        h.timingsOnly=!h.issuesOnly&&!h.audioOnly&&state.getBoolean("timingsOnly");
         h.page=state.getString("page","home");h.tab=state.getString("tab","home");
         restoreInts(state.getBundle("positions"),h.positions);restoreInts(state.getBundle("offsets"),h.offsets);
         ArrayList<String> previous=state.getStringArrayList("back");
@@ -62,7 +68,7 @@ final class ScreenMemory {
             if(m.epoch==Net.epoch)h.signIn=m.login;
             if(m.epoch==Net.epoch&&m.account.equals(Net.uid())){
                 h.words.restore(m.lyrics);h.news.restore(m.news);
-                h.query=m.query;h.matches.addAll(m.matches);h.listQueries.putAll(m.filters);
+                h.query=m.query;h.matches.addAll(m.matches);h.listQueries.putAll(m.filters);h.anchors.putAll(m.anchors);
                 h.searchPanel.next=m.next;h.searchPanel.pages=m.pages;h.searchPanel.sections=m.sections;
                 h.landing.restore(m.landing);h.browse.restore(m.catalog);
                 return;

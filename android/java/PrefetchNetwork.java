@@ -14,6 +14,12 @@ final class PrefetchNetwork {
     static boolean allowed(int link,boolean wifiOnly){
         return physical(link)==WIFI||link==OTHER&&!wifiOnly;
     }
+    // Android trim level 20 (the window was hidden) is not memory pressure.
+    // Keep an absolute deadline: no polling and no idle wakeup to resume.
+    static long coolDown(long previous,long now,int level){
+        if(level<10||level==20)return previous;
+        return Math.max(previous,now+(level>=15?120000L:60000L));
+    }
     static int prefix(int link,boolean wifiOnly,boolean eco,int planned){
         if(!allowed(link,wifiOnly))return 0;
         int ceiling=link==WIFI&&!eco?2*RangeFile.BLOCK:RangeFile.BLOCK;

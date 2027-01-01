@@ -8,6 +8,8 @@ int interrupted(const BldService *s);
 /* Only the account thread is allowed to access the authenticated catalogue.
  * scope is an opaque cache namespace, not a credential. It is captured once
  * after sign-in so cache hits never queue behind an active network request. */
+int bld_can_preload(const BldService *s);
+void bld_touch_audio(BldService *s,const char *path);
 int bld_media_scope(const BldService *s,char scope[65]);
 typedef int (*BldResolve)(void *user,const char *id,const char *quality,BldText *out);
 int bld_resolve_audio(BldService *s,const char *id,const char *quality,BldText *out);

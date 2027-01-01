@@ -33,7 +33,7 @@ final class AudioLead {
             Net.Stream stream=Net.source(track,quality);
             long lookup=Journal.elapsed(begin);
             Net.guard();
-            if(demanded||cancelled||on("offline")||Transfers.saved(track))return stream;
+            if(demanded||cancelled||on("offline")||Transfers.saved(track)||StreamCache.fallback(track,quality,stream)!=null)return stream;
             int limit=allowedBudget(budget);
             if(limit==0)return stream;
             Journal.event("prefix_requested",limit,new TraceLine().n("flow",flow));

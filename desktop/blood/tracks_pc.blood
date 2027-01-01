@@ -4,18 +4,28 @@ fn cleanField(s:str) -> bool { !s.contains("\n") && !s.contains("\t") && !s.cont
 fn serialPc(mut s:PcState) -> u64 { s.serial=s.serial+1
     s.serial }
 fn savePc(s:PcState) needs { Host } {
-    let v="theme\t${s.theme}\nvolume\t${s.volume}\neq\t${s.eq}\nrepeat\t${s.repeat}\nquality\t${s.quality}\n"
+    let v="theme\t${s.theme}\nvolume\t${s.volume}\naudible\t${s.audible}\neq\t${s.eq}\nrepeat\t${s.repeat}\nquality\t${s.quality}\n"
+    if !s.rememberQueue {v.push("remember\t0\n")}
     if s.animations { v.push("motion\t1\n") } else { v.push("motion\t0\n") }
+    v.push("fps\t${s.frameLimit}\nfadeMs\t${s.fadeMs}\n")
+    if s.economy {v.push("eco\t1\n")}
+    if s.keepCovers {v.push("ecoArt\t1\n")}
+    if s.keepMotion {v.push("ecoMotion\t1\n")}
+    if s.keepPreload {v.push("ecoPreload\t1\n")}
     if s.notices { v.push("notices\t1\n") } else { v.push("notices\t0\n") }
     if s.readNotice!="" { v.push("read\t${s.readNotice}\n") }
     if s.uid!="" { v.push("account\t1\n") }
     if s.folder!="" && cleanField(s.folder) { v.push("local\t1\nfolder\t${s.folder}\n") }
-    for k in s.favorites.keys_view() {
-        if (s.favorites.get(k) ?? false) && v.len()<950000 && cleanField(k) { v.push("star\t$k\n") }
+    // Only keep legacy entries when the original migration failed.
+    if s.starsBytes==0 && s.starsBlocked {
+        for k in s.favorites.keys_view() {
+            if (s.favorites.get(k) ?? false) && cleanField(k) {v.push("star\t$k\n")}
+        }
     }
     emit("persist",v)
 }
-fn addLocal(mut s:PcState,row:str) {
+fn addLocal(mut s:PcState,row:str) {indexLocalPc(mut s,row,false)}
+fn indexLocalPc(mut s:PcState,row:str,saved:bool) {
     let cells=row.split("\t")
     if cells.len()!=4 || cells[0]=="" {return}
     let path=cells[0]
@@ -27,9 +37,10 @@ fn addLocal(mut s:PcState,row:str) {
         s.keys.insert(path.clone(),id)
         s.songs.push(move track)
     } else {
+        track.artRevision=s.songs[id].artRevision+1
         s.songs[id]=move track
     }
-    s.local.push(id)
+    if saved {s.saved.push(id)} else {s.local.push(id)}
 }
 fn storeCloud(mut s:PcState,row:str) -> bool {
     let f=row.split("\t")
@@ -42,7 +53,8 @@ fn storeCloud(mut s:PcState,row:str) -> bool {
             art:f[3].clone(),length:pcInt(f[4]),explicit:f[5]=="E",album:f[6].clone(),artistId:f[7].clone(),
             liked:s.likes.get(f[0]) ?? false})
     } else {
-        if s.songs[pos].art=="" && f[3]!="" {s.songs[pos].art=f[3].clone()
+        if f[3]!="" && s.songs[pos].art!=f[3] {s.songs[pos].art=f[3].clone()
+            s.songs[pos].artRevision=s.songs[pos].artRevision+1
             s.songs[pos].tile=0
             s.songs[pos].large=0}
     }
@@ -87,6 +99,7 @@ fn scanResult(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
     s.local=Vec.new<u64>()
     for row in rows.lines() {addLocal(mut s,row)}
     s.folder=s.pendingFolder.clone()
+    restoreQueuePc(mut s)
     s.query=""
     if s.page=="welcome" || s.page=="library" || s.page=="favorites" && s.uid=="" {
         showPage(mut s,"library")
@@ -114,12 +127,30 @@ fn restorePc(mut s:PcState,source:str) needs { Host } {
     s.c=pcTheme(s.theme)
     if val(m,"volume")!="" { s.volume=std.num.min(100,n(m,"volume")) }
     if s.volume>0 { s.audible=s.volume }
+    else if n(m,"audible")>0 {s.audible=std.num.min(100,n(m,"audible"))}
+    s.rememberQueue=val(m,"remember")!="0"
     s.animations=val(m,"motion")!="0"
+    s.economy=yes(m,"eco")
+    s.keepCovers=yes(m,"ecoArt")
+    s.keepMotion=yes(m,"ecoMotion")
+    s.keepPreload=yes(m,"ecoPreload")
+    s.frameLimit=validFpsPc(n(m,"fps"))
+    s.fadeMs=validFadePc(n(m,"fadeMs"))
     s.notices=val(m,"notices")!="0"
     s.readNotice=val(m,"read")
     s.repeat=match val(m,"repeat") { "one"=>"one","all"=>"all",_=>"off", }
     s.quality=match val(m,"quality") { "low"=>"low","high"=>"high","lossless"=>"lossless",_=>"normal", }
-    for row in source.lines() { if row.starts_with("star\t") && row.len()>5 { s.favorites.insert(row[5..].clone(),true) } }
+    if s.starsBytes==0 {
+        let migrate=false
+        for row in source.lines() {
+            if row.starts_with("star\t") && row.len()>5 && cleanField(row[5..]) {
+                s.favorites.insert(row[5..].clone(),true)
+                migrate=true
+            }
+        }
+        if migrate && !s.starsBlocked && !compactStarsPc(mut s) {s.starsBlocked=true}
+    }
+    if s.starsBlocked {notifyPc(mut s,"Не удалось открыть избранное на компьютере")}
     emit("audio.volume","${s.volume}")
     eqPc(mut s,n(m,"eq"))
     if val(m,"folder")!="" {
@@ -127,7 +158,10 @@ fn restorePc(mut s:PcState,source:str) needs { Host } {
         showPage(mut s,"library")
         scanPc(mut s,val(m,"folder"))
     }
-    if yes(m,"account") { emit("job.restore","0\t") }
+    if yes(m,"account") {
+        let id=serialPc(mut s)
+        if Host.send("job.restore","$id\t")>0 {s.restoreId=id}
+    }
 }
 fn pcFetch(mut s:PcState,kind:str,entity:str,q:str) needs { Host } {
     if !cleanField(q) || !cleanField(entity) {notifyPc(mut s,"Проверьте текст запроса")

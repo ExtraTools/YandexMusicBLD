@@ -1,22 +1,49 @@
 namespace bld
-fn usedLibrary(s:PcState) -> bool { s.page=="library" || s.page=="favorites" && s.uid=="" }
-fn songTile(mut s:PcState,id:u64,x:i32,y:i32,size:i32,r:i32) needs { Host } {
-    if id>=s.songs.len() {return}
+fn usedLibrary(s:PcState) -> bool { s.page=="library" || s.page=="saved" || s.page=="favorites" && s.uid=="" }
+// Album rows, the queue and the player share one texture and one retry
+// deadline for an identical URL. A changed cover can never inherit a miss.
+fn artOwnerPc(mut s:PcState,id:u64) -> u64 {
+    if s.songs[id].local || s.songs[id].art=="" {return id}
+    let prior=s.artOwners.get(s.songs[id].art) ?? s.songs.len()
+    if prior<s.songs.len() && s.songs[prior].art==s.songs[id].art {return prior}
+    if s.artOwners.len()>=4096 {s.artOwners=Map.new<str,u64>()}
+    let key=s.songs[id].art.clone()
+    s.artOwners.insert(key,id)
+    id
+}
+test "PC cover sharing follows the exact URL across album rows and changes" {
+    let s=PcState {}
+    s.songs.push(Song {id:"1",art:"A"})
+    s.songs.push(Song {id:"2",art:"A"})
+    assert artOwnerPc(mut s,0)==0 && artOwnerPc(mut s,1)==0
+    s.songs[0].art="B"
+    assert artOwnerPc(mut s,1)==1 && artOwnerPc(mut s,0)==0
+    forgetCloudPc(mut s)
+    assert s.artOwners.len()==0
+}
+fn songTile(mut s:PcState,requested:u64,x:i32,y:i32,size:i32,r:i32) needs { Host } {
+    if requested>=s.songs.len() {return}
+    let id=artOwnerPc(mut s,requested)
     let big=size>112
     let level=if big {"large"} else {"thumb"}
-    let key="$level:$id"
+    let revision=s.songs[id].artRevision
+    let key="$level:$id:$revision"
     if pic(key,x,y,size,size,r) {return}
-    let small="thumb:$id"
+    if !big && pic("large:$id:$revision",x,y,size,size,r) {return}
+    let small="thumb:$id:$revision"
     if !big || !pic(small,x,y,size,size,r) {
         let tints:[u32;6]=[0x33256a,0x732f49,0x165555,0x22376b,0x7d4827,0x303443]
         solid(x,y,size,size,r,tints[id%6])
         glyph("note",x+size/2,y+size/2,size/2,0xf5f4ff)
     }
+    let current=hasSong(s) && s.order[s.at]==requested
+    if !current && !s.songs[id].local && !coversPc(s) {return}
     let prev=if big {s.songs[id].large} else {s.songs[id].tile}
     if prev>s.now {return}
     let raw=if s.songs[id].local {s.songs[id].path.clone()} else {s.songs[id].art.clone()}
     let cmd=if s.songs[id].local {"job.art"} else {"job.cover"}
-    let until=if raw=="" {s.now+3600000} else if Host.send(cmd,"$key\t$level\t$raw")>0 {s.now+6000} else {s.now+1300}
+    let scale=if !big && current {"playing"} else {level.clone()}
+    let until=if raw=="" {s.now+3600000} else if Host.send(cmd,"$key\t$scale\t$raw")>0 {s.now+6000} else {s.now+1300}
     if big {s.songs[id].large=until} else {s.songs[id].tile=until}
 }
 fn showLike(s:PcState,id:u64,x:i32,y:i32,d:i32) needs { Host } {
@@ -41,7 +68,7 @@ fn rowTotal(s:PcState) -> u64 {
 fn pcEqualGlyph(s:PcState,x:i32,y:i32) needs { Host } {
     Host.motion(x-15,y-20,31,40)
     for k in 0..5 {
-        let v=if s.animations {s.pulse.level[k%4]} else {0.0f32}
+        let v=if motionPc(s) {s.pulse.level[k%4]} else {0.0f32}
         let base=if k==2 {17} else if k==1 || k==3 {12} else {7}
         let length=base+(12.0*v).to_i32()
         solid(x-11+k.to_i32()*5-1,y-length/2,3,length,2,s.c.tint)
@@ -115,10 +142,10 @@ fn collectionHead(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     let local=usedLibrary(s)
     let small=s.height<730 || w<820
     let tall=if small {176i32} else {220i32}
-    let listTitle=if favorites {"Мне нравится"} else if queueView {"Очередь"} else if s.page=="wave" {"Моя волна"} else if local {"Моя музыка"} else {s.title.clone()}
+    let listTitle=if s.page=="saved" {"Скачанные"} else if favorites {"Мне нравится"} else if queueView {"Очередь"} else if s.page=="wave" {"Моя волна"} else if local {"Моя музыка"} else {s.title.clone()}
     let count=if queueView {s.order.len()} else {s.shown.len()}
     let station=if s.station=="favorites" {"Волна по лайкам"} else if s.station!="" {"Волна по треку"} else {"Персональная станция"}
-    let item=if s.page=="wave" {station.clone()} else if queueView {"Сейчас играет"} else if s.page=="entity" && s.caption!="" {s.caption.clone()} else if local {"На компьютере"} else {"Яндекс Музыка"}
+    let item=if s.page=="saved" {"Музыка / BLD"} else if s.page=="wave" {station.clone()} else if queueView {"Сейчас играет"} else if s.page=="entity" && s.caption!="" {s.caption.clone()} else if local {"На компьютере"} else {"Яндекс Музыка"}
     let content=clampPc(w*53/100,325,702)
     Host.clip(x,y,w,tall+10)
     if favorites {
@@ -144,7 +171,7 @@ fn collectionHead(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     } else {put(item,tx,y+dy,headLimit-12,14,1,s.c.quiet)}
     put(listTitle,tx-1,y+dy+if small {38} else {46},content,if small {36} else {46},2,s.c.text)
     let duration=if s.totalMs>0 && !queueView {"   ·   ${pcDuration(s.totalMs)}"} else {""}
-    let smallLabel=if s.loading && local {"Читаем файлы…"} else if s.cloudLoading && !local {"Загружаем…"} else if queueView && hasSong(s) {
+    let smallLabel=if s.loading && local || s.page=="saved" && s.savedScan>0 {"Читаем файлы…"} else if s.cloudLoading && !local {"Загружаем…"} else if queueView && hasSong(s) {
         "${s.at+1} из $count   ·   ${s.songs[s.order[s.at]].title}"
     } else {"${pcCount(count)}$duration"}
     put(smallLabel,tx,y+dy+if small {73} else {90},content-34,14,0,s.c.quiet)
@@ -158,7 +185,16 @@ fn collectionHead(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
         button(s,"favWave","Волна по лайкам","sun",bx,cy,187,43,count==0)
         if count>0 && w>817 {button(s,"mixPlay","Перемешать","shuffle",bx+196,cy,167,43,false)}
     }
-    else if local && !favorites {button(s,"folderPick","Выбрать папку","folder",bx,cy,185,43,count==0)}
+    else if s.page=="saved" {
+        if s.saveQueue.len()>0 {
+            button(s,"downloads","Загрузки  ·  ${s.saveQueue.len()}","download",bx,cy,144,43,true)
+        } else {button(s,"saved","Обновить","refresh",bx,cy,144,43,count==0)}
+        if count>0 {button(s,"savedFolder","Папка","folder",bx+153,cy,123,43,false)}
+    }
+    else if local && !favorites {
+        button(s,"folderPick","Выбрать папку","folder",bx,cy,185,43,count==0)
+        button(s,"saved","Скачанные","download",bx+194,cy,154,43,false)
+    }
     else if queueView {
         button(s,"goPlaying","К текущему","equalizer",bx,cy,157,43,false)
     } else if s.page=="wave" {
@@ -177,6 +213,7 @@ fn collectionHead(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
         let text=if s.loading || s.cloudLoading {"Загружаем…"}
             else if s.cloudProblem!="" && !local {s.cloudProblem.clone()}
             else if s.query!="" {"Ничего не найдено"}
+            else if s.page=="saved" {"В меню трека выбери «Скачать на ПК»"}
             else if favorites {"Здесь будут треки, которые вам понравились"}
             else if local {"Перетащите папку с музыкой или выберите её на компьютере"}
             else {"Пока нет треков"}

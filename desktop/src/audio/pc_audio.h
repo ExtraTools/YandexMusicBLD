@@ -25,6 +25,13 @@ void pc_audio_feed_finish(PcAudioFeed *feed, int ok);
 /* UI thread only. Borrows a reference, holds its own until close on success.
  * Release the event reference either way. On failure wait for the full file. */
 int pc_audio_open_feed(PcAudioFeed *feed, int64_t duration_ms);
+/* Arm a fully available same-rate file for a sample-boundary handoff. */
+int pc_audio_prepare_next(const char *path, uint64_t id, unsigned fade_ms);
+void pc_audio_cancel_next(void);
+/* Enumerate on demand. Index 0 is the OS default, -1 means the selected
+ * output no longer exists. Subsequent choices refer to this snapshot. */
+int pc_audio_outputs(char *list, size_t capacity);
+int pc_audio_choose(unsigned index);
 int pc_audio_play(void);
 int pc_audio_pause(void);
 int pc_audio_seek(int64_t ms);
@@ -38,6 +45,9 @@ void pc_audio_eq(const char *curve, int amp_percent);
 int64_t pc_audio_position(void);
 int64_t pc_audio_duration(void);
 int pc_audio_state(void);
+/* UI thread only. Actual source codec, Hz, FLAC depth, channels, average kb/s. */
+enum { PC_SOURCE_MP3=1, PC_SOURCE_FLAC, PC_SOURCE_WAV, PC_SOURCE_OGG };
+uint64_t pc_audio_signal(unsigned field);
 void pc_audio_levels(float out[4]); /* bass, mid, treble, attack, 0..1 */
 /* Independent, safe on a catalog thread. Duration in ms, 0 unknown, -1 invalid.
  * Buffers optional. Capacities in bytes. Strings include a terminating NUL.

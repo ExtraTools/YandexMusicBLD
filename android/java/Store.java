@@ -12,7 +12,7 @@ final class Store {
     private static final ExecutorService disk=Workers.pool("state",1);
     private static final class Write {
         List<Track> rows;
-        boolean retryOnFailure;
+        boolean retryOnFailure,started;
         Write(List<Track> rows){this.rows=rows;}
     }
     private static final Map<String,Write> latest=new HashMap<>();
@@ -52,22 +52,34 @@ final class Store {
         submit(key,snap,false);
     }
     private static void submit(String key,List<Track> rows,boolean selection){
-        Write job=new Write(rows);
+        if(rows.size()>MAX_TRACKS){
+            Journal.event("save_failed",rows.size(),new TraceLine().error(new IOException("track limit")));
+            return;
+        }
+        final Write job;
+        boolean queued;
         synchronized(latest){
-            Write old=latest.put(key,job);
-            // A superseded runnable can wait behind a long file write. Keep
-            // its tiny ticket only. An active writer owns its local copy.
-            if(old!=null)old.rows=null;
+            Write old=latest.get(key);
+            // Reuse a queued ticket instead of building up obsolete executor
+            // tasks. A writer that has started owns an immutable snapshot.
+            queued=old!=null&&!old.started;
+            if(queued){
+                job=old;job.rows=rows;job.retryOnFailure=false;
+            }else{
+                job=new Write(rows);latest.put(key,job);
+                if(old!=null)old.rows=null;
+            }
             if(selection){
                 selected=job;owner=key;revision=lineupRevision;
             }else if(key.equals(owner))selected=null;
         }
+        if(queued)return;
         disk.execute(()->{
             List<Track> snap;
-            synchronized(latest){snap=job.rows;if(snap==null)return;}
+            synchronized(latest){job.started=true;snap=job.rows;if(snap==null)return;}
             try{
                 for(int attempt=0;;attempt++){
-                    try{writeFile(key,snap);break;}
+                    try{if(!writeFile(key,job,snap))return;break;}
                     catch(Exception failure){
                         synchronized(latest){
                             if(attempt==0&&job.retryOnFailure&&latest.get(key)==job)continue;
@@ -90,20 +102,24 @@ final class Store {
             }
         });
     }
-    private static void writeFile(String key,List<Track> snap)throws IOException{
+    private static boolean writeFile(String key,Write job,List<Track> snap)throws IOException{
         AtomicFile dest=file(key);
         FileOutputStream stream=dest.startWrite();
         try{
-            DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream));
+            DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream,snap.size()>=1024?65536:8192));
             boolean saveOrder=key.startsWith("queue.");
             out.writeInt(SHADED);out.writeInt(snap.size());
+            int done=0;
             for(Track t:snap){
+                // Stop a superseded large write at a block boundary. AtomicFile
+                // keeps the last committed version until the replacement lands.
+                if(++done%512==0)synchronized(latest){if(latest.get(key)!=job)return false;}
                 out.writeUTF(t.id);out.writeUTF(t.title);out.writeUTF(t.artist);
                 out.writeUTF(t.source);out.writeUTF(t.cover);out.writeUTF(t.format);
                 out.writeInt(t.ms);out.writeUTF(t.albumId);out.writeUTF(t.artistId);out.writeUTF(t.type);out.writeUTF(t.batch);
                 out.writeInt(saveOrder?t.queueRank:-1);out.writeBoolean(t.explicit);out.writeUTF(t.style);
             }
-            out.flush();dest.finishWrite(stream);stream=null;
+            out.flush();dest.finishWrite(stream);stream=null;return true;
         }finally{
             if(stream!=null)dest.failWrite(stream);
         }

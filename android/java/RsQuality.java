@@ -140,7 +140,7 @@ final class RsQuality {
         String foot=metrics.isEmpty()?track.title+(track.artist.isEmpty()?"":" · "+track.artist):String.join(" · ",metrics);
         boolean known=!"Аудио".equals(codec);
         source.setText(a[2]);
-        now.setText(known?"Сейчас играет":"Выбранный трек");
+        now.setText(opening?"Подготовка звука":known?"Текущий трек":"Выбранный трек");
         value.setText(known?headline:track.title);
         if(!known)foot=opening?"Определяем качество…":"Качество появится при запуске";
         badge.setVisibility(known&&!headline.equals(codec)?View.VISIBLE:View.GONE);

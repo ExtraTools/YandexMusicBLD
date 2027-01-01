@@ -9,6 +9,19 @@ import static app.local.yandexmusicbld.Core.Track;
 final class ListRows {
     private ListRows(){}
 
+    // Resolve the visible song, not a row number that shifted when a sync
+    // inserted or removed likes. Stay local on very large collections.
+    static int anchor(List<Track> rows,String id,int position,int headers){
+        if(rows.isEmpty()||position<headers||id==null||id.isEmpty())return position;
+        int n=rows.size(),at=Math.min(n-1,position-headers);
+        if(id.equals(rows.get(at).id))return headers+at;
+        for(int d=1;d<=512&&(at>=d||at+d<n);d++){
+            if(at>=d&&id.equals(rows.get(at-d).id))return headers+at-d;
+            if(at+d<n&&id.equals(rows.get(at+d).id))return headers+at+d;
+        }
+        return headers+at;
+    }
+
     static void filter(ArrayList<Track> rows,String[] terms){
         if(terms==null)rows.clear();
         else if(terms.length!=0)rows.removeIf(t->!t.matches(terms));

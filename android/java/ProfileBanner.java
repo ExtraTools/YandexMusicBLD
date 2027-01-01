@@ -71,7 +71,7 @@ final class ProfileBanner extends FrameLayout {
     private float[] posterMesh;
     private final ProfileAudio spectrum=new ProfileAudio();
     private final Rect visible=new Rect();
-    private final FramePacer pacer=new FramePacer(on("limit")?Math.max(15,Math.min(30,number("fps",30))):30);
+    private final FramePacer pacer=new FramePacer(FramePacer.target(on("limit")?number("fps",30):30,30,on("eco")));
     private final ViewTreeObserver.OnScrollChangedListener scroll=this::scrollChanged;
     private final Choreographer scheduler=Choreographer.getInstance();
     private final Choreographer.FrameCallback frame=this::drawNext;
@@ -208,6 +208,7 @@ final class ProfileBanner extends FrameLayout {
         phase+=dt*spectrum.speed();
         surface.submit(artwork.shader,phase,spectrum);
         scheduled=true;
+        if(pacer.refreshDue(now)&&getDisplay()!=null)pacer.display(getDisplay().getRefreshRate());
         scheduler.postFrameCallbackDelayed(frame,pacer.delayMillis(vsync,System.nanoTime()));
     }
     @Override protected void onMeasure(int ws,int hs){

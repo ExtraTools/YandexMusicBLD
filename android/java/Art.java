@@ -43,7 +43,7 @@ class Art extends View {
         int axis=Math.max(200,Math.min(800,Math.round(weight/50f)*50));
         Typeface cached=fonts.get(axis);if(cached!=null)return cached;
         Typeface font=new Typeface.Builder(app.getAssets(),"Manrope.ttf")
-            .setFontVariationSettings("'wght' "+axis).setWeight(axis).build();
+            .setFallback("sans-serif").setFontVariationSettings("'wght' "+axis).setWeight(axis).build();
         if(font==null)font=android.os.Build.VERSION.SDK_INT>=28?Typeface.create(Typeface.DEFAULT,axis,false):
             Typeface.create(Typeface.DEFAULT,axis>=650?Typeface.BOLD:Typeface.NORMAL);
         fonts.put(axis,font);return font;

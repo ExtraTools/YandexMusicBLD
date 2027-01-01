@@ -121,7 +121,7 @@ final class RsLogin {
             m.spacer(actions,wide?10:16);
             TextView clip=centered(actions,failed?"Продолжить без входа":"Скопировать код",wide?50:56,wide?15:17,500,WHITE);
             clip.setBackground(rounded(0x1affffff,dp(28)));
-            clip.setOnClickListener(v->{if(failed){close.run();return;}copy.run();clip.setText("Код скопирован");});
+            clip.setOnClickListener(v->{if(failed){close.run();return;}copy.run();});
             form.measure(View.MeasureSpec.makeMeasureSpec(dp(side),View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
             int y=Math.round((dp(h+top)-form.getMeasuredHeight())*.72f)-dp(top);

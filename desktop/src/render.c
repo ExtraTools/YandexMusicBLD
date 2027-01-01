@@ -1,6 +1,7 @@
 /* Software composition on an OS-owned BGRX surface. Only our packaged
  * Manrope faces go through stb_truetype. Cover art is decoded separately. */
 #include "common.h"
+#include "src/webp/decode.h"
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
 #include "stb_truetype.h"
@@ -129,7 +130,41 @@ void pc_glow(int32_t x,int32_t y,int32_t w,int32_t h,uint32_t color,int32_t stre
 typedef struct{unsigned char *data;stbtt_fontinfo face;} Font;
 static Font fonts[3];
 #define GLYPHS 4096
-typedef struct {uint32_t key;int advance,x,y,w,h;unsigned char *mask;} Glyph;
+typedef struct {uint64_t key;int advance,x,y,w,h;unsigned char *mask;} Glyph;
+#include "unicode_text.h"
+static unsigned char *asset(const char *name,size_t *n);
+static unsigned char *fallback;
+static int tried_fallback;
+/* An offline, 16-row bitmap per BMP code point for machines where language
+ * packs aren't installed. Memory is allocated only after system fallback fails. */
+static int bitmap_letter(Glyph *g,int size,int cp){
+    if(cp<0||cp>65535)return 0;
+    if(!tried_fallback){
+        tried_fallback=1;
+        size_t n=0;
+        unsigned char *buf=asset("fallback.ufz",&n);
+        if(buf){
+            int bytes=65536*33;
+            fallback=malloc(bytes);
+            if(fallback&&stbi_zlib_decode_buffer((char*)fallback,bytes,(const char*)buf,(int)n)!=bytes){
+                free(fallback);fallback=NULL;
+            }
+            free(buf);
+        }
+    }
+    if(!fallback)return 0;
+    const unsigned char *src=fallback+cp*33;
+    int w=*src++;
+    if(w!=8&&w!=16)return 0;
+    g->h=size;g->w=(size*w+8)/16;g->y=-(size*85/100);g->advance=g->w*64;
+    g->mask=malloc((size_t)g->h*g->w);
+    if(!g->mask)return 0;
+    for(int y=0;y<size;y++)for(int x=0;x<g->w;x++){
+        int col=(2*x+1)*w/(2*g->w),row=(2*y+1)*16/(2*size);
+        g->mask[y*g->w+x]=(src[row*(w/8)+col/8]&(128>>(col%8)))?255:0;
+    }
+    return 1;
+}
 static Glyph *glyphs[GLYPHS];
 static int glyph_bytes;
 static void clear_glyphs(void){
@@ -139,8 +174,8 @@ static void clear_glyphs(void){
     glyph_bytes=0;
 }
 static Glyph *letter(int face,int size,int cp){
-    uint32_t key=((uint32_t)size<<22)|((uint32_t)face<<20)|(unsigned)cp;
-    unsigned slot=(key*2654435761u)>>(32-12);
+    uint64_t key=((uint64_t)size<<23)|((uint64_t)face<<21)|(unsigned)cp;
+    unsigned slot=((uint32_t)key*2654435761u)>>(32-12);
     int pass=0;
     while(glyphs[slot]){
         if(glyphs[slot]->key==key)return glyphs[slot];
@@ -157,6 +192,9 @@ static Glyph *letter(int face,int size,int cp){
     stbtt_fontinfo *f=&fonts[face].face;
     float scale=stbtt_ScaleForMappingEmToPixels(f,(float)size);
     int index=stbtt_FindGlyphIndex(f,cp);
+    if(!index&&bitmap_letter(g,size,cp)){
+        glyph_bytes+=g->w*g->h;return g;
+    }
     if(!index)index=stbtt_FindGlyphIndex(f,0x25a1);
     int adv;stbtt_GetGlyphHMetrics(f,index,&adv,NULL);
     g->advance=(int)(adv*scale*64.f+.5f);
@@ -166,14 +204,15 @@ static Glyph *letter(int face,int size,int cp){
 }
 static int codepoint(const unsigned char **p,const unsigned char *end){
     int x=*(*p)++;if(x<128)return x;
-    int n=x<192?0:x<224?1:x<240?2:3;
+    int n=x<194||x>244?0:x<224?1:x<240?2:3;
+    int minimum=n==1?128:n==2?2048:65536;
     if(!n||end-*p<n)return 0xfffd;
     x&=0x7f>>(n+1);
     while(n--){
         if((**p&192)!=128)return 0xfffd;
         x=(x<<6)|(*(*p)++&63);
     }
-    return x>0xfffff?0xfffd:x;
+    return x<minimum||x>0x10ffff||(x>=0xd800&&x<=0xdfff)?0xfffd:x;
 }
 static void draw_letter(Glyph *g,int left,int top,uint32_t ink){
     if(!g->mask)return;
@@ -198,6 +237,19 @@ int32_t pc_text(const uint8_t *start,size_t n,int32_t x,int32_t center,int32_t w
     face=between(face,0,2);if(!fonts[face].data)return 0;
     int s=between(px(size),6,384);
     if(align>=0&&!touch_area(px(x)-2,px(center)-s,px(width)+4,2*s))return 0;
+    for(const unsigned char *q=start;q<start+n;){
+        int cp=codepoint(&q,start+n);
+        if(cp<128)continue;
+        if((cp>=0x300&&cp<=0x36f)||(cp>=0x590&&cp<=0x1fff)||cp==0x200d||!stbtt_FindGlyphIndex(&fonts[face].face,cp)){
+            Glyph *run=shaped(start,n,face,s,px(width));
+            if(!run)break;
+            if(align>=0){
+                int space=px(width)-run->w;
+                draw_letter(run,px(x)+(align==1?space/2:align==2?space:0),px(center)-run->h/2,color);
+            }
+            return dp(run->w);
+        }
+    }
     int gap=-(s*(face==2?17:face?8:4)+5)/10;
     int max=px(width)*64;
     const unsigned char *p=start,*end=start+n,*cut=end;
@@ -289,9 +341,16 @@ static Texture *builtin(const char *key){
  * Small tiles and full-view art have different cache keys. */
 unsigned char *cover_tile(const unsigned char *p,size_t n,int side){
     int w,h,channels;
-    if(!p||n<8||n>MAX_COVER||side<1||side>1024||
-        !stbi_info_from_memory(p,(int)n,&w,&h,&channels)||w<1||h<1||(uint64_t)w*h>12*1024*1024)return NULL;
-    unsigned char *rgba=stbi_load_from_memory(p,(int)n,&w,&h,&channels,4);
+    if(!p||n<8||n>MAX_COVER||side<1||side>1024)return NULL;
+    int webp=n>=12&&!memcmp(p,"RIFF",4)&&!memcmp(p+8,"WEBP",4);
+    if(!(webp?WebPGetInfo(p,n,&w,&h):stbi_info_from_memory(p,(int)n,&w,&h,&channels))
+        ||w<1||h<1||w>8192||h>8192||(uint64_t)w*h>12*1024*1024)return NULL;
+    unsigned char *rgba;
+    if(webp){
+        size_t bytes=(size_t)w*h*4;
+        rgba=malloc(bytes);
+        if(rgba&&!WebPDecodeRGBAInto(p,n,rgba,bytes,w*4)){free(rgba);return NULL;}
+    }else rgba=stbi_load_from_memory(p,(int)n,&w,&h,&channels,4);
     if(!rgba)return NULL;
     unsigned char *out=malloc((size_t)side*side*4);
     if(out){
@@ -349,6 +408,7 @@ void render_init(void){
     }
 }
 void render_close(void){
+    reset_runs();free(fallback);fallback=NULL;tried_fallback=0;
     clear_glyphs();for(int i=0;i<3;i++)free(fonts[i].data);
     for(size_t i=0;i<sizeof textures/sizeof *textures;i++)discard(&textures[i]);
 }

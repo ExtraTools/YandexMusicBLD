@@ -120,7 +120,8 @@ fn line(track:std.json.Cursor) -> str {
     let name = stringField(track,"title")
     if !musicTrackId(id) || name.is_empty() || !(track.bool_or("available",true) ?? true) { return "" }
     let artists = nameList(track) ?? ""
-    let cover = stringField(track,"coverUri")
+    let cover = imageUri(track)
+    if cover=="" { cover=albumArt(track) ?? "" }
     let ms = track.u64_or("durationMs",0) ?? 0
     let ver = stringField(track,"version")
     let title = if ver == "" { name.clone() } else { "$name ($ver)" }
@@ -313,6 +314,9 @@ test "no preview when requesting full stream" {
     assert decode("stream",sample)? == ""
 }
 
+fn albumArt(track:std.json.Cursor) -> str fails { std.json.Bad } {
+    imageUri(track.field("albums")?.index(0)?)
+}
 fn albumFor(track:std.json.Cursor) -> str fails { std.json.Bad } { stringField(track.field("albums")?.index(0)?,"id") }
 
 fn firstArtist(track:std.json.Cursor) -> str fails { std.json.Bad } { stringField(track.field("artists")?.index(0)?,"id") }

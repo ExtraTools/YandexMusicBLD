@@ -24,10 +24,11 @@ class Core {
     static boolean on(String key){
         return key.equals("musicCache")?cache:key.equals("offline")?offline:key.equals("wifi")&&wifiOnly;
     }
-    static String get(String key){return key.equals("quality")?"high":"";}
-    static void put(String key,String value){}
+    static final Map<String,String> values=new ConcurrentHashMap<>();
+    static String get(String key){return values.getOrDefault(key,key.equals("quality")?"high":"");}
+    static void put(String key,String value){values.put(key,value);}
     Core edit(){return this;}
-    Core remove(String key){return this;}
+    Core remove(String key){values.remove(key);return this;}
     void apply(){}
 }
 class TraceLine {
@@ -55,7 +56,7 @@ class Net {
         final int code;
         Status(int code){this.code=code;}
     }
-    static class Stream {String label="FLAC",url="fake";}
+    static class Stream {String label="FLAC",url="fake",tier="";}
     static String user="1";
     static boolean signed(){return !user.isEmpty();}
     static String uid(){return user;}

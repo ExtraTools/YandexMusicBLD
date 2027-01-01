@@ -16,27 +16,66 @@ fn timecode(tag:str) -> Option<u64> {
     .Some(mins*60000 + seconds*1000 + x*mult)
 }
 
+// LRC offsets apply to the entire file even when the tag comes last.
+// Positive offsets bring the words forward. Ignore implausible metadata.
+fn cueOffset(source:str) -> (u64,u64) {
+    for raw in source.lines() {
+        let line=raw.trim()
+        if !(line.starts_with("[offset:") || line.starts_with("[Offset:") || line.starts_with("[OFFSET:")) ||
+            !line.ends_with("]") || line.len()>32 {continue}
+        let field=line[8..line.len()-1].trim()
+        let minus=field.starts_with("-")
+        let digits=if minus || field.starts_with("+") {field[1..].trim()} else {field}
+        if digits.len()==0 || digits.len()>6 || !numberId(digits) {continue}
+        let ms=std.num.parse_u64(digits) ?? {continue}
+        if ms>600000 {continue}
+        if minus {return (0,ms)}
+        return (ms,0)
+    }
+    (0,0)
+}
+// Enhanced LRC adds per-word clocks. Keep literal angle brackets in lyrics.
+fn cueWords(words:str) -> str {
+    if !words.contains("<") {return words.clone()}
+    let out=""
+    let at=0u64
+    while at<words.len() {
+        let open=words.find_from("<",at) ?? {out.push(words[at..]);break}
+        out.push(words[at..open])
+        let end=words.find_from(">",open+1) ?? {out.push(words[open..]);break}
+        if end-open>14 || !timecode(words[open+1..end]).is_some() {out.push(words[open..end+1])}
+        at=end+1
+    }
+    out.trim().clone()
+}
 fn timedText(source:str) -> str {
     let rows = ""
     if source.len() > 524288 { return rows }
+    let (early,late)=cueOffset(source)
     for raw in source.lines() {
-        let line = raw.trim().clone()
+        let line = raw.trim().replace("﻿","")
         if !line.starts_with("[") { continue }
         let times = Vec.new<u64>()
         let pos = 0
         while pos < line.len() && line.byte(pos) == 91 && times.len() < 12 {
             let close = line.find_from("]",pos+1) ?? { break }
             let .Some(ms) = timecode(line[pos+1..close]) else { break }
-            times.push(ms)
+            times.push(lowered(ms,early)+late)
             pos = close+1
         }
-        let words = safe(line[pos..].clone()).trim()
-        if !words.is_empty() && words.len() < 4096 {
+        if times.len()==0 || line.len()-pos>=4096 {continue}
+        let words=cueWords(safe(line[pos..].clone()).trim())
+        if !words.is_empty() {
             for stamp in times { rows.push("$stamp\t$words\n") }
         }
         if rows.len() > 1048576 { break }
     }
     rows
+}
+test "LRC offsets, BOM, enhanced clocks and literal lyrics" {
+    assert timedText("﻿[00:00.1]<00:00.1>星<00:00.3>空\n[00:02.49]Love <3\n[offset:+250]")=="0\t星空\n2240\tLove <3\n"
+    assert timedText("[offset:-125]\n[00:01.00]один <два>")=="1125\tодин <два>\n"
+    assert timedText("[offset:900000]\n[00:01]A")=="1000\tA\n"
 }
 test "lyrics can have multiple stamps" {
     let words = dispatch("op\tlrc\n[ti:Title]\n[00:00.1]Один\n[01:02.03][02:34.456]Припев\n[bad]\n[00:40]\n")

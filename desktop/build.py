@@ -37,9 +37,14 @@ for old in pkg.glob("*.blood"):
 for name,src in sources.items():
     text=src.read_text()
     if win and name=="package.blood":
-        # Blood requires SemVer for its temporary Windows VERSIONINFO. Only
-        # the staged manifest gets +N. link.py embeds our full x.y.z.N PE resource.
-        text=re.sub(r'(?m)^([ \t]*version:[ \t]*"[0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)"',r'\1+\2"',text,count=1)
+        # Only the temporary manifest uses SemVer. Use the actual version
+        # from the Blood package in both the NSIS input and PE string table.
+        sys.path.insert(0,str(here/"packaging/windows"))
+        from release_id import release_id
+        version_field=re.search(r'(?m)^\s*version:\s*"([^"]+)"',text)
+        if not version_field:raise SystemExit("Missing desktop package version")
+        win_version=version_field.group(1)
+        text=text[:version_field.start(1)]+release_id(win_version).staged+text[version_field.end(1):]
     if name=="main.blood":
         anchor='        "request" => plan(s),'
         text=insert_once(text,anchor,'        "pc.read" => pcRead(mut s),\n        "pc.ids" => pcIds(s),\n'+anchor)
@@ -70,21 +75,32 @@ else:
 files=[p for p in sorted(Path("src").glob("*.c")) if p.name!=("x11.c" if win else "win32.c")]
 files+=sorted(Path("src/audio").glob("*.c"))
 files += [p for p in sorted(Path("src/service").glob("*.c")) if p.name!=("platform_linux.c" if win else "platform_windows.c")]
+from tools.webp_decoder import prepare
+from tools.source_archive import zlib_encoder
+zlib,encoder=zlib_encoder(build)
+files+=encoder
+webp,decoder=prepare(build)
+flags.append("-I"+str(webp))
+files+=decoder
 def digest(path):
     return hashlib.sha256(path.read_bytes()).digest()
 fingerprint=hashlib.sha256(repr([cc,flags]).encode())
 def headers(source):
+    if source.is_relative_to(zlib):return [here/"tools/source_archive.py"]
+    if source.is_relative_to(webp):return [here/"tools/webp_decoder.py"]
     if source.parent.name=="audio":
         return [*Path("src/audio").rglob("*.h"), *Path("src/audio/third_party").glob("*.c")]
     if source.parent.name=="service":
-        return list(Path("src/service").glob("*.h"))
+        return [*Path("src/service").glob("*.h"),here.parent/"blood/flac_mp4.h"]
     return [*Path("src").glob("*.h"), *Path("src/audio").glob("*.h"), *Path("src/service").glob("*.h"), *Path("vendor").glob("*.h")]
 def compile_c(source):
-    out=obj/(source.stem+(".obj" if win else ".o"))
+    out=obj/(("webp_" if source.is_relative_to(webp) else "zlib_" if source.is_relative_to(zlib) else "")+source.stem+(".obj" if win else ".o"))
     state=out.with_suffix(".stamp")
     key=fingerprint.hexdigest()+digest(source).hex()+hashlib.sha256(b"".join(digest(p) for p in sorted(headers(source)))).hexdigest()
     if not out.exists() or not state.exists() or state.read_text()!=key:
-        run([cc,*flags,"-c",str(source),"-o",str(out)])
+        extra=["-DHAVE_CONFIG_H"] if source.is_relative_to(webp) else []
+        if source.is_relative_to(zlib) or source.name=="journal.c":extra+=["-DZ_PREFIX","-I"+str(zlib)]
+        run([cc,*flags,*extra,"-c",str(source),"-o",str(out)])
         put(state,key)
     return out
 with ThreadPoolExecutor(max_workers=2) as pool:
@@ -105,11 +121,13 @@ if args.test:
 if not args.skip_assets:
     run([sys.executable,"tools/assets.py",str(dist)])
     shutil.copyfile("src/audio/THIRD_PARTY.audio.txt",dist/"licenses"/"THIRD_PARTY.audio.txt")
+    shutil.copyfile(zlib/"LICENSE",dist/"licenses"/"zlib.txt")
+    (dist/"licenses"/"libwebp.txt").write_bytes(b"\n".join((webp/x).read_bytes() for x in ("COPYING","PATENTS","AUTHORS")))
 binpath=dist/("YandexMusicBLD.exe" if win else "yamusic-bld")
 cmd=["blood","build","--offline"]
 if win:
     res=build/"rc";res.mkdir(exist_ok=True)
-    run([sys.executable,"packaging/windows/resources.py","0.2.0.2",str(here/"assets"/"bld.ico"),str(res)])
+    run([sys.executable,"packaging/windows/resources.py",win_version,str(here/"assets"/"bld.ico"),str(res)])
     env["BLOOD_CC"]=env["BLOOD_RELEASE_CC"]=str(here/"packaging/windows/link.py")
     env["BLD_WINDOWS_RES"]=str(res/"app.res")
     env["BLD_CLANG"]=shutil.which(cc)

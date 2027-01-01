@@ -28,7 +28,7 @@ public final class Main extends Activity {
     final RsMotion transitions=new RsMotion();
     final Browse browse=new Browse(this);
     final CatalogActions catalog=new CatalogActions(this);
-    boolean issuesOnly;
+    boolean issuesOnly,audioOnly,timingsOnly;
     final LikesConnection connection=new LikesConnection(this);
     boolean likesOffline(){return on("offline")||connection.offline;}
     long totalMinutes;
@@ -39,7 +39,8 @@ public final class Main extends Activity {
     String page="home",tab="home",query="",received="";
     final Map<String,String> listQueries=new HashMap<>();
     final Deque<String> stack=new ArrayDeque<>();
-    final Map<String,Integer> positions=new HashMap<>(),offsets=new HashMap<>();
+    final Map<String,Integer> positions=new LinkedHashMap<>(48,.75f,true),offsets=new LinkedHashMap<>(48,.75f,true);
+    final Map<String,String> anchors=new HashMap<>();
     private boolean returning;
     private String previous="";
     private int previousDepth;
@@ -260,6 +261,7 @@ public final class Main extends Activity {
     }
     @Override public void onTrimMemory(int level){
         super.onTrimMemory(level);Journal.resources("memory_trim",level);
+        Artwork.pressure(level);
         if(level>=TRIM_MEMORY_RUNNING_LOW){transitions.releaseUnderlay();idleMini=null;idleCategories=null;navigation.trim();browse.pages.trim();trimLayouts();trimListData();ReleaseImages.trim();PulseChrome.trim();}
         if(!active&&level>=TRIM_MEMORY_UI_HIDDEN)searchPanel.clearLocal();
         if(level>=TRIM_MEMORY_RUNNING_LOW)
@@ -368,6 +370,7 @@ public final class Main extends Activity {
         shownHistory=historyRevision;
         if(playerRebound||signalRevision!=Playback.signalRevision){
             signalRevision=Playback.signalRevision;
+            if(miniHolder!=null)miniHolder.controls.signal();
             if(refreshSignal!=null)refreshSignal.run();
             if(capsule!=null)capsule.refresh();
             if(signalPanel!=null)signalPanel.refresh();
@@ -490,7 +493,17 @@ public final class Main extends Activity {
     }
     void remember(){
         int y=scroll==null?0:scroll.getScrollY();
-        if(list!=null&&list.getChildCount()>0){y=list.getFirstVisiblePosition();offsets.put(page,list.getChildAt(0).getTop());}
+        if(list!=null){
+            // A quick back or rotation can beat layout. Preserve the last
+            // real position until at least one row has been measured.
+            if(list.getChildCount()==0)return;
+            y=list.getFirstVisiblePosition();
+            View first=list.getChildAt(0);
+            offsets.put(page,first.getTop());
+            if(y>0&&first instanceof RsSongRow&&("likes".equals(page)||"recent".equals(page)||"downloads".equals(page)))
+                anchors.put(page,((RsSongRow)first).currentId());
+            else anchors.remove(page);
+        }
         positions.put(page,y);
     }
     void go(String dest){
@@ -897,7 +910,7 @@ public final class Main extends Activity {
                 Net.invalidate();String sealed=on("offline")?"":get("access");
                 Reactions.clear();catalog.reset();wheel.clear();searchPanel.reset();query="";lookup++;
                 if(Transfers.self!=null)Transfers.self.finish("");
-                UserLibrary.signedOut();browse.clear();browse.pages.trim();matches.clear();listQueries.clear();positions.clear();offsets.clear();
+                UserLibrary.signedOut();browse.clear();browse.pages.trim();matches.clear();listQueries.clear();positions.clear();offsets.clear();anchors.clear();
                 int session=Net.epoch;
                 Net.io.execute(()->Net.revokeAfterLogout(session,sealed));
                 switchTab("home");
@@ -1294,7 +1307,10 @@ public final class Main extends Activity {
             if(bottomTabs()>0)nav();
         }
         int pos=positions.getOrDefault(page,0);
-        if(list!=null)list.setSelectionFromTop(pos,positions.containsKey(page)?offsets.getOrDefault(page,0):0);
+        if(list!=null){
+            if(pos>0)pos=ListRows.anchor(visible,anchors.get(page),pos,list.getHeaderViewsCount());
+            list.setSelectionFromTop(pos,positions.containsKey(page)?offsets.getOrDefault(page,0):0);
+        }
         else if(pos>0&&scroll instanceof Gestures.PageScroll)((Gestures.PageScroll)scroll).restore(pos);
         changingSong=false;
         transitions.arrive(slot!=null?slot:area);

@@ -17,7 +17,9 @@ final class Playback {
     int pauses;
     static void updateTransport(){}
     static final class Journal {static void event(String tag,int n){}}
-    void replan(){}
+    int replans,rechecks;
+    void replan(){replans++;}
+    void considerNext(){rechecks++;}
     void pause(){pauses++;wants=regain=false;front.pause();}
     static final class SystemClock {
         static long elapsed,up;
@@ -87,10 +89,14 @@ cat <<'JAVA'
         timer(1);p.regain=true;p.h.advance(0,65000);
         check(!p.schedule(true)&&!p.regain&&p.pauses==3);
         // Switching to end-of-track or cancelling leaves no wall timer.
-        timer(2);timer(-1);syncSleepTimer();p.h.advance(180000,0);
+        int replans=p.replans,rechecks=p.rechecks;
+        timer(2);check(p.rechecks==rechecks+1&&p.replans==replans);
+        timer(-1);syncSleepTimer();p.h.advance(180000,0);
+        check(p.replans==replans+1&&p.rechecks==rechecks+1);
         check(sleepEnd&&sleepAt==0&&p.h.task==null&&p.pauses==3);
         timer(1);timer(0);p.h.advance(60000,0);
         check(!sleepEnd&&p.h.task==null&&p.pauses==3);
+        check(p.replans==replans+2&&p.rechecks==rechecks+2);
         // Expiry during preparation and repeated pauses must not send
         // pause() to Android until the new decoder actually starts.
         Playback opening=self=new Playback();

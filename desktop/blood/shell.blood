@@ -73,8 +73,12 @@ fn sidebar(s:PcState) needs { Host } {
     let h=s.height
     let ww=pcWidth(s)
     let y=if s.win {52i32} else {43i32}
-    logo(s,28,y-20,123)
-    click("library",20,y-25,126,49)
+    let history=s.visits.len()>0 || s.forward.len()>0
+    let mark=if history {ww-106} else {123i32}
+    logo(s,28,y-mark/6,mark)
+    click("library",20,y-25,mark+10,49)
+    if s.visits.len()>0 {circleBtn(s,"historyBack","left",ww-54,y,30,18,4)}
+    if s.forward.len()>0 {circleBtn(s,"historyForward","right",ww-21,y,30,18,4)}
     let space=if h<690 {43i32} else {49i32}
     let start=y+68
     if s.uid!="" {
@@ -83,13 +87,15 @@ fn sidebar(s:PcState) needs { Host } {
         navigationItem(s,"favorites","Мне нравится","heart",start+space*2)
         navigationItem(s,"playlists","Плейлисты","playlist",start+space*3)
         navigationItem(s,"library","На компьютере","folder",start+space*4)
+        navigationItem(s,"saved","Скачанные","download",start+space*5)
     } else {
         navigationItem(s,"library","Моя музыка","collection-filled",start)
         navigationItem(s,"favorites","Мне нравится","heart",start+space)
         navigationItem(s,"folderPick","Открыть папку","folder",start+space*2)
+        navigationItem(s,"saved","Скачанные","download",start+space*4)
         navigationItem(s,"rescan",if ww<210 {"Обновить"} else {"Обновить список"},"refresh",start+space*3)
     }
-    let j=if s.uid!="" {5i32} else {4i32}
+    let j=if s.uid!="" {6i32} else {5i32}
     let bottom=start+space*j
     if bottom+99<h-153 {
         solid(30,bottom-10,ww-60,1,0,s.c.rule)
@@ -123,8 +129,9 @@ fn welcome(s:PcState) needs { Host } {
     let bw=clampPc(w*26/100,300,370)
     button(s,"sign","Войти через Яндекс","",left,mid+42,bw,54,true)
     button(s,"folderPick","Музыка с компьютера","folder",left,mid+109,bw,54,false)
-    fixLabelPc(s,"BLD   /   0.2.0","",left+2,h-48,14,s.c.faded,false)
-    let more=left+2+measure("BLD   /   0.2.0",14,1)+fixWidthPc(10,true)+18
+    button(s,"saved","Скачанные","download",left,mid+171,bw,42,false)
+    put("BLD   /   0.2.1",left+2,h-48,120,14,1,s.c.faded)
+    let more=left+2+measure("BLD   /   0.2.1",14,1)+18
     let color=if Host.hot("updates")>0 {s.c.text} else {s.c.quiet}
     put("Что нового",more,h-48,106,14,1,color)
     glyph("right",more+92,h-48,16,color)

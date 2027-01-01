@@ -1,0 +1,272 @@
+namespace bld
+// The download folder has a separate index. Opening it does not change the
+// user's selected music root, favorites, queue, filter or cloud credentials.
+fn scanSavedPc(mut s:PcState) needs { Host } {
+    let n=serialPc(mut s)
+    if Host.send("job.saved","$n\t")>0 {s.savedScan=n}
+    else {notifyPc(mut s,"Не удалось проверить папку загрузок")}
+}
+fn savedResultPc(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
+    if id==0 || id!=s.savedScan {return}
+    s.savedScan=0
+    if status!=0 && status!=7 {
+        if s.page=="saved" {notifyPc(mut s,"Папка Музыка / BLD недоступна")}
+        return
+    }
+    s.saved=Vec.new<u64>()
+    for row in rows.lines() {indexLocalPc(mut s,row,true)}
+    s.savedReady=true
+    if s.page=="saved" {
+        let scroll=s.scroll
+        localFilter(mut s)
+        s.scroll=scroll
+        if status==7 {notifyPc(mut s,"Показана первая часть большой папки")}
+    }
+    restoreQueuePc(mut s)
+}
+// Entries are held only for the current sign-in. Keep the requested quality
+// and title at enqueue time. A rescan or a rebind cannot change their IDs.
+struct SaveEntryPc {
+    token:u64
+    key:str
+    title:str
+    quality:str
+    retries:u64=0
+    waitUntil:u64=0
+}
+fn pendingSavePc(s:PcState,key:str) -> bool {
+    for row in s.saveQueue {if row.key==key {return true}}
+    false
+}
+fn addSavePc(mut s:PcState,entry:SaveEntryPc) -> bool {
+    if entry.token==0 || s.saveQueue.len()>=256 || pendingSavePc(s,entry.key) {return false}
+    s.saveQueue.push(entry.clone())
+    true
+}
+fn editSavePc(mut s:PcState,token:u64,promote:bool) -> bool {
+    if token==0 || s.saveQueue.len()<2 {return false}
+    // Actions carry the request serial, never a row index. The head can
+    // finish while the user is still choosing another row in the menu.
+    let index=0u64
+    for i in 1..s.saveQueue.len() {
+        if s.saveQueue[i].token==token {index=i
+            break}
+    }
+    if index==0 {return false}
+    if promote {
+        let moving=s.saveQueue[index].clone()
+        while index>1 {
+            s.saveQueue[index]=s.saveQueue[index-1].clone()
+            index=index-1
+        }
+        s.saveQueue[1]=move moving
+    } else {
+        for j in index..s.saveQueue.len()-1 {s.saveQueue[j]=s.saveQueue[j+1].clone()}
+        let _dropped=s.saveQueue.pop() ?? {return false}
+    }
+    true
+}
+fn dropSavePc(mut s:PcState) {
+    if s.saveQueue.len()==0 {return}
+    for i in 1..s.saveQueue.len() {s.saveQueue[i-1]=s.saveQueue[i].clone()}
+    let _done=s.saveQueue.pop() ?? {return}
+    s.cancelSaving=false
+    s.saveTrackId=0
+    if s.savePage>=s.saveQueue.len() {s.savePage=lowered(s.savePage,6)}
+    if s.saveQueue.len()==0 && s.overlay=="downloads" {s.overlay=""}
+}
+fn startSavePc(mut s:PcState) needs { Host } {
+    if s.saveTrackId>0 || s.saveQueue.len()==0 || s.uid=="" {return}
+    s.saveQueue[0].waitUntil=0
+    s.saveKib=-1
+    let item=s.saveQueue[0]
+    if Host.send("job.saveTrack","${item.token}\t${item.key}\t${item.quality}\t${item.title}")>0 {
+        s.saveTrackId=item.token
+        return
+    }
+    // A worker startup error is terminal for this batch. Never spin in the
+    // UI thread or leave the active row waiting for a nonexistent callback.
+    s.saveQueue=Vec.new<SaveEntryPc>()
+    s.savePage=0
+    s.overlay=""
+    notifyPc(mut s,"Загрузки не запустились. Попробуй снова")
+}
+fn saveTrackPc(mut s:PcState) needs { Host } {
+    if s.menuItem>=s.songs.len() || s.uid=="" {return}
+    let song=s.songs[s.menuItem]
+    if song.local || !musicTrackId(song.id) || !cleanField(song.title) || !cleanField(song.artist) {return}
+    if pendingSavePc(s,song.id) {
+        s.savePage=0
+        s.overlay="downloads"
+        return
+    }
+    let entry=SaveEntryPc {token:serialPc(mut s),key:song.id.clone(),quality:s.quality.clone(),title:"${song.artist} - ${song.title}"}
+    s.overlay=""
+    if !addSavePc(mut s,entry) {notifyPc(mut s,"Очередь загрузок заполнена")
+        return}
+    if s.saveQueue.len()==1 {
+        notifyPc(mut s,"Скачиваем в Музыка / BLD")
+        startSavePc(mut s)
+    } else {notifyPc(mut s,"Добавлено в очередь   ·   ${s.saveQueue.len()}")}
+}
+fn controlSavePc(mut s:PcState,command:str,token:u64) needs { Host } {
+    if s.saveQueue.len()==0 {return}
+    if command=="downloads" {s.overlay="downloads"
+        s.savePage=0
+        return}
+    if s.overlay!="downloads" {return}
+    if command=="downloadPage" {
+        if token<s.saveQueue.len() {s.savePage=token/6*6}
+        return
+    }
+    if command=="stopSave" && token>0 && token==s.saveQueue[0].token && s.saveQueue[0].waitUntil>0 {
+        dropSavePc(mut s)
+        if s.saveQueue.len()==0 && s.page=="saved" && !s.savedReady {scanSavedPc(mut s)}
+        else {startSavePc(mut s)}
+        return
+    }
+    if command=="stopSave" && token>0 && token==s.saveTrackId {
+        if !s.cancelSaving {s.cancelSaving=Host.send("job.cancelSave","$token")>0}
+        return
+    }
+    if editSavePc(mut s,token,command=="raiseSave") {
+        if command=="raiseSave" {s.savePage=0}
+        else if s.savePage>=s.saveQueue.len() {s.savePage=lowered(s.savePage,6)}
+    }
+}
+// A tap on another song must not silently remove the user's download.
+// Retry only when the media worker explicitly yielded to playback (17).
+// A user cancellation, sign-out or network failure is never retried.
+fn waitSavePc(mut s:PcState,status:u64) -> bool {
+    if status!=17 || s.cancelSaving || s.uid=="" || s.saveQueue.len()==0 || s.saveQueue[0].retries>=2 {return false}
+    s.saveTrackId=0
+    s.saveQueue[0].retries=s.saveQueue[0].retries+1
+    s.saveQueue[0].waitUntil=s.now+1800
+    true
+}
+fn shouldRetrySavePc(s:PcState) -> bool {
+    if s.saveQueue.len()==0 || s.saveQueue[0].waitUntil==0 || s.saveTrackId!=0 {return false}
+    !s.waiting && s.partialId==0 && s.uid!="" && s.now>=s.saveQueue[0].waitUntil
+}
+fn savedTrackPc(mut s:PcState,id:u64,status:u64) needs { Host } {
+    if id==0 || id!=s.saveTrackId || s.saveQueue.len()==0 || s.saveQueue[0].token!=id {return}
+    if waitSavePc(mut s,status) {s.repaint=true
+        return}
+    let cancelled=s.cancelSaving
+    dropSavePc(mut s)
+    if status==0 || status==16 {
+        s.savedReady=false
+        if status==16 {notifyPc(mut s,"Файл уже есть в Музыка / BLD")}
+        else if s.saveQueue.len()==0 {notifyPc(mut s,"Готово   ·   Музыка / BLD")}
+    } else if status==1 || status==17 {
+        notifyPc(mut s,if cancelled {"Загрузка отменена"} else {"Загрузка прервана. Можно повторить из меню трека"})
+    } else if status==12 {notifyPc(mut s,"Не удалось записать файл. Проверь место и права на папку")}
+    else {notifyPc(mut s,pcIssue(status))}
+    if s.saveQueue.len()==0 {
+        if s.page=="saved" && !s.savedReady {scanSavedPc(mut s)}
+    } else {startSavePc(mut s)}
+}
+fn saveProgressPc(kib:i32) -> str {
+    if kib== -2 {return "Сохраняем в папку"}
+    if kib<0 {return "Ожидает загрузки"}
+    if kib==0 {return "Скачивается"}
+    if kib<1024 {return "Скачивается   ·   $kib КиБ"}
+    let amount=kib.to_u64()
+    let whole=amount/1024
+    let fraction=amount%1024*10/1024
+    "Скачивается   ·   $whole,$fraction МиБ"
+}
+test "PC download progress exposes completed bytes without guessing a total" {
+    assert saveProgressPc(-1)=="Ожидает загрузки" && saveProgressPc(-2)=="Сохраняем в папку"
+    assert saveProgressPc(987)=="Скачивается   ·   987 КиБ"
+    assert saveProgressPc(1536)=="Скачивается   ·   1,5 МиБ"
+}
+fn saveListPc(s:PcState,x:i32,y:i32,w:i32) needs { Host } {
+    let count=s.saveQueue.len()
+    let start=s.savePage
+    let end=std.num.min(count,start+6)
+    put("До выхода из приложения   ·   Музыка / BLD",x,y+78,w,14,1,s.c.quiet)
+    for i in start..end {
+        let row=s.saveQueue[i]
+        let top=y+120+(i-start).to_i32()*55
+        let first=i==0
+        let caption=if first {if s.cancelSaving {"Отменяем…"} else if row.waitUntil>0 {"Вслед за плеером"} else {saveProgressPc(s.saveKib)}} else {"В очереди   ·   ${i+1}"}
+        put(row.title,x,top,w-106,15,2,s.c.text)
+        put(caption,x,top+19,w-106,12,1,if first {s.c.mark} else {s.c.quiet})
+        if i>1 {circleBtn(s,"raiseSave:${row.token}","up",x+w-73,top+9,38,19,4)}
+        if !first || !s.cancelSaving {circleBtn(s,"stopSave:${row.token}","close",x+w-22,top+9,38,18,4)}
+    }
+    if start>0 {button(s,"downloadPage:${lowered(start,6)}","Назад","left",x,y+478,112,37,false)}
+    if end<count {button(s,"downloadPage:$end","Дальше","right",x+w-112,y+478,112,37,false)}
+    center("${start+1}–$end из $count",x+115,y+478,w-230,14,1,s.c.quiet)
+}
+test "only a foreground play can defer a save, with a bounded retry and a cancellable head" {
+    let s=PcState {uid:"44",now:1000,saveTrackId:7}
+    assert addSavePc(mut s,SaveEntryPc {token:7,key:"101",title:"歌",quality:"lossless"})
+    assert !waitSavePc(mut s,1) && !waitSavePc(mut s,14)
+    s.cancelSaving=true
+    assert !waitSavePc(mut s,17)
+    s.cancelSaving=false
+    assert waitSavePc(mut s,17) && s.saveTrackId==0 && !shouldRetrySavePc(s)
+    s.now=3400
+    s.waiting=true
+    assert !shouldRetrySavePc(s)
+    s.waiting=false
+    s.partialId=8
+    assert !shouldRetrySavePc(s)
+    s.partialId=0
+    assert shouldRetrySavePc(s) && s.saveQueue[0].quality=="lossless"
+    s.uid=""
+    assert !shouldRetrySavePc(s)
+    s.uid="44"
+    assert waitSavePc(mut s,17) && !waitSavePc(mut s,17)
+    dropSavePc(mut s)
+    assert !shouldRetrySavePc(s)
+}
+test "PC downloads keep a stable head, deduplicate active items and ignore stale actions" {
+    let s=PcState {}
+    for i in 1..9 {
+        assert addSavePc(mut s,SaveEntryPc {token:i,key:"$i",title:"Трек $i",quality:"lossless"})
+    }
+    assert !addSavePc(mut s,SaveEntryPc {token:9,key:"1",title:"Другой заголовок",quality:"low"})
+    s.saveTrackId=1
+    assert !editSavePc(mut s,1,false) && editSavePc(mut s,8,true)
+    assert s.saveQueue.len()==8 && s.saveQueue[0].token==1 && s.saveQueue[1].token==8
+    assert editSavePc(mut s,7,false) && !editSavePc(mut s,7,true) && s.saveQueue.len()==7
+    s.cancelSaving=true
+    s.savePage=6
+    dropSavePc(mut s)
+    assert s.saveQueue[0].token==8 && s.saveQueue[1].token==2 && !s.cancelSaving && s.savePage==0 && s.saveTrackId==0
+    assert !editSavePc(mut s,8,false) && !editSavePc(mut s,1,false)
+    s.overlay="downloads"
+    for j in 0..6 {dropSavePc(mut s)}
+    assert s.overlay=="" && s.saveQueue.len()==0
+}
+fn parentFolderPc(path:str) -> str {
+    if !cleanField(path) {return ""}
+    let i=path.len()
+    while i>0 {
+        i=i-1
+        if path.byte(i)==47 || path.byte(i)==92 {
+            if i==0 || i==2 && path.byte(1)==58 {return path[..i+1].clone()}
+            return path[..i].clone()
+        }
+    }
+    ""
+}
+test "PC downloads have a separate searchable index and reveal the real parent" {
+    let s=PcState {}
+    addLocal(mut s,"/files/mix.ogg\tMix\t夏\t27000")
+    indexLocalPc(mut s,"/Music/BLD/a.flac\tТёплый дождь\tA\t18000",true)
+    assert s.local.len()==1 && s.saved.len()==1
+    showPage(mut s,"saved")
+    s.query="теплый"
+    localFilter(mut s)
+    assert s.shown.len()==1 && s.shown[0]==1
+    showPage(mut s,"library")
+    assert s.shown.len()==1 && s.shown[0]==0
+    assert parentFolderPc("/Music/BLD/one.flac")=="/Music/BLD"
+    assert parentFolderPc("C:\\Music\\音楽\\a.flac")=="C:\\Music\\音楽"
+    assert parentFolderPc("C:\\one.flac")=="C:\\"
+    assert parentFolderPc("/one.mp3")=="/" && parentFolderPc("relative.mp3")==""
+}

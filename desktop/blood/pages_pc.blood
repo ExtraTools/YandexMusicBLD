@@ -34,9 +34,11 @@ fn extendDone(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
         else if row.starts_with("@batch\t") && row.len()>7 {s.batch=row[7..].clone()}
         else if !row.starts_with("@") {let _added=addCloud(mut s,row)}
     }
-    for k in s.cloud {
+    let distinct=stationRowsPc(s,s.cloud,true)
+    for k in distinct {
         if s.order.len()>0 && k==s.order[s.order.len()-1] {continue}
         s.order.push(k)
+        if s.shuffled {s.slots.push(s.sequence.len())}
         s.sequence.push(k)
     }
     if update {
@@ -78,7 +80,7 @@ fn likedPc(mut s:PcState) needs { Host } {
     s.morePages=false
     s.baseKind="likes"
     if !s.likesLoaded {
-        if !s.likesPending {s.likesPending=Host.send("job.favorites","0\t")>0}
+        requestLikesPc(mut s)
         s.cloudLoading=s.likesPending
         if !s.likesPending {s.cloudProblem="Не удалось обновить список"}
         return
@@ -136,9 +138,49 @@ fn viewEntityTile(mut s:PcState,x:i32,y:i32,d:i32) needs { Host } {
     if !pic(key,x,y,d,d,r) {
         solid(x,y,d,d,r,s.c.surface)
         glyph(if s.baseKind=="artist" {"person"} else {"disc"},x+d/2,y+d/2,d/3,s.c.faded)
-        if s.entityTile<=s.now {
+        if coversPc(s) && s.entityTile<=s.now {
             let rc=Host.send("job.cover","$key\tlarge\t${s.entityArt}")
             s.entityTile=if rc>0 {s.now+90000} else {s.now+1200}
         }
     }
+}
+
+// Radio is the only source allowed to reorder incoming songs. Preserve
+// playlist duplicates and the current queue. Prefer unheard station picks.
+fn stationRowsPc(s:PcState,rows:Vec<u64>,append:bool) -> Vec<u64> {
+    let output=Vec.new<u64>()
+    let past=Vec.new<u64>()
+    let seen=Map.new<str,bool>()
+    let recent=Map.new<str,bool>()
+    let last=if append && s.order.len()>0 {s.order[s.order.len()-1]} else if hasSong(s) {s.order[s.at]} else {s.songs.len()}
+    if append {
+        for i in lowered(s.order.len(),12)..s.order.len() {recent.insert(num(s.order[i]),true)}
+    }
+    let previous=false
+    for k in rows {
+        if k>=s.songs.len() || (seen.get(num(k)) ?? false) {continue}
+        seen.insert(num(k),true)
+        if k==last {previous=true}
+        else if recent.get(num(k)) ?? false {past.push(k)}
+        else {output.push(k)}
+    }
+    for k in past {output.push(k)}
+    if previous {output.push(last)}
+    output
+}
+test "station continuation prefers a new title and cancellation wins a late initial batch" {
+    let s=PcState {}
+    for i in 0..4 {s.songs.push(Song {id:num(i+100)})}
+    s.order.push(0)
+    s.order.push(1)
+    let rows=Vec.new<u64>()
+    rows.push(1)
+    rows.push(0)
+    rows.push(2)
+    rows.push(2)
+    let fresh=stationRowsPc(s,rows,true)
+    assert fresh.len()==3 && fresh[0]==2 && fresh[1]==0 && fresh[2]==1
+    s.autoPlay=true
+    cancelAdvancePc(mut s)
+    assert !s.autoPlay
 }

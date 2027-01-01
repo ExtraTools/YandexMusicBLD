@@ -18,6 +18,7 @@ final class RsSongRow extends LinearLayout {
     private final boolean upNext,album,podcast;
     private Track song;
     private int position;
+    String currentId(){return song==null?"":song.id;}
 
     RsSongRow(Main host,int index,int rank){
         super(host);

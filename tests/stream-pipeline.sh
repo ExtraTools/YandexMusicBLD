@@ -22,10 +22,11 @@ package android.os;
 public final class SystemClock {public static long now;public static long elapsedRealtime(){return now;}}
 JAVA
 javac --release 11 -encoding UTF-8 -d "$dest" "$dest"/*.java tests/StreamPipelineTest.java \
-    android/java/{PrefetchNetwork,StreamCoverage}.java "$src"/{AudioLead,StreamCache,RangeFile,AudioHeader,DownloadFile,MediaRequest,Workers,CacheFiles,TrackKey}.java
+    android/java/{PrefetchNetwork,StreamCoverage,FlacMp4}.java "$src"/{AudioLead,StreamCache,RangeFile,AudioHeader,DownloadFile,MediaRequest,Workers,CacheFiles,TrackKey}.java
 java -Djava.io.tmpdir="$dest" -cp "$dest" app.local.yandexmusicbld.StreamPipelineTest "$mode"
 if [[ $mode == current ]]; then
-    javac --release 11 -encoding UTF-8 -cp "$dest" -d "$dest" tests/DownloadedStreamTest.java tests/StreamCoverageTest.java
+    javac --release 11 -encoding UTF-8 -cp "$dest" -d "$dest" tests/DownloadedStreamTest.java tests/StreamCoverageTest.java tests/StreamQualityTest.java
     java -cp "$dest" app.local.yandexmusicbld.StreamCoverageTest
     java -Djava.io.tmpdir="$dest" -cp "$dest" app.local.yandexmusicbld.DownloadedStreamTest
+    java -Djava.io.tmpdir="$dest" -cp "$dest" app.local.yandexmusicbld.StreamQualityTest
 fi

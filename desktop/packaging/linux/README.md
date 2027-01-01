@@ -5,15 +5,15 @@
 Вариант DEB для Debian и Ubuntu устанавливается с проверкой зависимостей через apt.
 
 ```bash
-sudo apt install ./yamusic-bld_0.2.0.2-20_amd64.deb
+sudo apt install ./yamusic-bld_0.2.1-21_amd64.deb
 yamusic-bld
 ```
 
 Вариант tar.gz можно распаковать в каталог пользователя. Сохраняйте `assets` и `licenses` рядом с исполняемым файлом.
 
 ```bash
-tar -xzf YandexMusicBLD-0.2.0.2-Linux-x86_64.tar.gz
-cd YandexMusicBLD-0.2.0.2-Linux-x86_64
+tar -xzf YandexMusicBLD-0.2.1-Linux-x86_64.tar.gz
+cd YandexMusicBLD-0.2.1-Linux-x86_64
 ./yamusic-bld
 ```
 
@@ -28,13 +28,13 @@ cd YandexMusicBLD-0.2.0.2-Linux-x86_64
 ```bash
 python3 build.py linux
 linux_dir="${BLD_OUT:-../build/desktop}/linux"
-python3 packaging/linux/package.py 0.2.0.2 20 "$linux_dir/dist" "$linux_dir/release" --smoke
+python3 packaging/linux/package.py 0.2.1 21 "$linux_dir/dist" "$linux_dir/release" --smoke
 ```
 
 В `dist` нужны `yamusic-bld`, `assets/` и `licenses/`. Упаковщик не изменяет исходные файлы. Он проверяет заголовки ELF, загрузчик, прямые зависимости, версии символов, отсутствие RPATH и RUNPATH, выполняет `ldd -r` без окружения сборки. После распаковки заново проверяет содержимое и ELF обеих копий. Для воспроизводимой упаковки можно задать одинаковый `SOURCE_DATE_EPOCH` в секундах Unix. При отсутствии значения используется фиксированная дата.
 
-- `YandexMusicBLD-0.2.0.2-Linux-x86_64.tar.gz` содержит один каталог приложения.
-- `yamusic-bld_0.2.0.2-20_amd64.deb` размещает исполняемый файл вместе с ресурсами в `/usr/lib/yamusic-bld/`. Ссылка `/usr/bin/yamusic-bld` указывает на этот файл. Идентификатор приложения — `io.github.ExtraTools.YandexMusicBLD`, класс окна — `YandexMusicBLD`, значок — копия исходного `assets/bld_sun.png` размером 512×512.
+- `YandexMusicBLD-0.2.1-Linux-x86_64.tar.gz` содержит один каталог приложения.
+- `yamusic-bld_0.2.1-21_amd64.deb` размещает исполняемый файл вместе с ресурсами в `/usr/lib/yamusic-bld/`. Ссылка `/usr/bin/yamusic-bld` указывает на этот файл. Идентификатор приложения — `io.github.ExtraTools.YandexMusicBLD`, класс окна — `YandexMusicBLD`, значок — копия исходного `assets/bld_sun.png` размером 512×512.
 
 Флаг `--smoke` использует отдельный Xvfb с отключённым TCP. Обе копии запускаются из постороннего каталога с временными домашними папками, без LD_LIBRARY_PATH. Проверяются класс, идентификатор процесса, видимость и размер окна, штатное завершение по SIGTERM. Для переносимой версии отдельно проверяется создание и удаление пользовательского ярлыка. Сеть для теста не требуется. При необходимости отключите её на уровне отдельного сетевого пространства имён Linux.
 

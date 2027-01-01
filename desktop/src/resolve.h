@@ -24,7 +24,7 @@ static void remember_scope(int result){
 }
 
 static int lookup_audio(void *user,const char *id,const char *quality,BldText *out){
-    (void)user;
+    ((Transfer*)user)->looked=1;
     Lookup req={id,quality,out,BLD_CANCELLED};
     LOCK();
     if(stopping||!service||!transfer||interrupted(transfer)||pending_lookup){

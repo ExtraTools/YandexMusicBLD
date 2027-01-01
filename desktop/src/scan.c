@@ -159,7 +159,8 @@ unsigned char *read_tile(const char *path,int cover,int side){
             if(prefix>0&&prefix<PATH_CAP-32){
                 char *s=copy_bytes(path,strlen(path));
                 if(s){s[prefix-1]=0;
-                    const char *names[]={"cover.jpg","folder.jpg","cover.png","Folder.jpg","Cover.jpg","front.jpg"};
+                    const char *names[]={"cover.jpg","folder.jpg","cover.png","Folder.jpg","Cover.jpg","front.jpg",
+                        "cover.webp","folder.webp","cover.jpeg","folder.png","Folder.png","front.png","Cover.png"};
                     for(size_t i=0;i<sizeof names/sizeof *names&&!img;i++){
                         char *p=combined(s,names[i]);
                         if(p){img=read_tile(p,1,side);free(p);}

@@ -1,3 +1,5 @@
+#include <sys/stat.h>
+#include <unistd.h>
 #include "internal.h"
 
 #define CHECK(x) do { if(!(x)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); exit(2);} } while(0)
@@ -66,6 +68,11 @@ int platform_http(BldService *s,const HttpRequest *r,HttpResult *out) {
     }
     if(r->audience==AUDIO){
         media_gets++;
+        if(playback>=4 && strstr(r->url,"tone.mp4")){
+            if(playback==6)return fixture(r,out,"fixtures/short.mp4");
+            if(playback==7){bld_cancel(s);return BLD_CANCELLED;}
+            return fixture(r,out,playback==5?"fixtures/late.mp4":"fixtures/front.mp4");
+        }
         if(bad_cdn==1){out->code=307;return add(&out->location,"https://yandex.net.wrong.invalid/track");}
         if(bad_cdn==2){int rc=fixture(r,out,"fixtures/tone.mp3");bld_cancel(s);return rc;}
         if(bad_cdn==5)JSON("XXXXftypisominvalidAudio");
@@ -114,6 +121,11 @@ int platform_http(BldService *s,const HttpRequest *r,HttpResult *out) {
     }
     if(strstr(r->url,"/get-file-info")){
         CHECK(strstr(r->url,"transports=raw")&&strstr(r->url,"sign="));
+        if(playback==8)return BLD_NETWORK;
+        if(playback>=4 && strstr(r->url,"quality=lossless")){
+            CHECK(strstr(r->url,"flac-mp4"));
+            JSON(RESULT("{\"downloadInfo\":{\"codec\":\"flac-mp4\",\"url\":\"https://storage.mds.yandex.net/tone.mp4\"}}"));
+        }
         if(playback==1)JSON(RESULT("{\"downloadInfo\":{\"codec\":\"flac\",\"url\":\"https://storage.mds.yandex.net/tone.flac\"}}"));
         if(playback==3)JSON(RESULT("{\"downloadInfo\":{\"codec\":\"mp3\",\"transport\":\"encraw\",\"url\":\"https://storage.mds.yandex.net/tone.mp3\"}}"));
         if(playback==2)JSON(RESULT("{\"downloadInfo\":{\"codec\":\"mp3\",\"preview\":true,\"url\":\"https://storage.mds.yandex.net/tone.mp3\"}}"));
@@ -136,6 +148,75 @@ static void expect(BldService *s,const char *kind,const char *id,const char *q,c
         exit(3);
     }
     bld_free(&rows);
+}
+static void legacy_mp3(BldService *s,const char *id){
+    BldText key={0},name={0},path={0},mp3={0};
+    char scope[65],hash[65];
+    CHECK(!bld_media_scope(s,scope));
+    CHECK(!format(&key,"%s/%s/lossless",scope,id));
+    CHECK(!hash_hex(key.data,hash));
+    CHECK(!format(&name,"bld-audio-%s.mp3",hash));
+    CHECK(!data_path(s->cache_dir,name.data,&path));
+    CHECK(!file_get("fixtures/tone.mp3",MAX_MEDIA,&mp3));
+    CHECK(!file_put(path.data,mp3.data,mp3.len));
+    bld_free(&mp3);bld_free(&path);bld_free(&key);bld_free(&name);
+}
+static void check_flac(const BldText *path,const char *dst){
+    BldText data={0};
+    CHECK(strstr(path->data,".flac"));
+    CHECK(!file_get(path->data,MAX_MEDIA,&data)&&data.len>42&&!memcmp(data.data,"fLaC",4));
+    CHECK(!file_put(dst,data.data,data.len));
+    bld_free(&data);
+}
+static void generated_path(BldService *s,unsigned id,BldText *out){
+    char name[96];
+    snprintf(name,sizeof name,"bld-audio-%064x.flac",id);
+    CHECK(!data_path(s->cache_dir,name,out));
+}
+static int present(BldService *s,unsigned id){
+    BldText path={0};
+    generated_path(s,id,&path);
+    FILE *f=private_open(path.data);
+    int ok=f!=NULL;
+    if(f)fclose(f);
+    bld_free(&path);return ok;
+}
+static void add_cached(BldService *s,unsigned id,long size){
+    BldText path={0};generated_path(s,id,&path);
+    FILE *f=private_create(path.data);
+    CHECK(f&&size>=16&&fwrite("fLaC",1,4,f)==4);
+    CHECK(!fseek(f,size-1,SEEK_SET)&&fputc(0,f)!=EOF&&!fclose(f));
+    bld_touch_audio(s,path.data);bld_free(&path);
+}
+static void check_eviction(BldService *s){
+    BldText manual={0},first={0},locked={0},db={0},list={0};
+    CHECK(!data_path(s->cache_dir,"my-local-file.flac",&manual));
+    CHECK(!file_put(manual.data,"keep",4));
+    bld_touch_audio(s,manual.data);
+    bld_discard_cover(s,manual.data);
+    for(unsigned i=1;i<=10;i++)add_cached(s,i,512);
+    generated_path(s,1,&first);
+    bld_touch_audio(s,first.data);
+    add_cached(s,11,512);
+    CHECK(present(s,1)&&!present(s,2)&&present(s,11));
+    /* A directory cannot be unlinked as a file, simulating a busy path. */
+    generated_path(s,3,&locked);
+    CHECK(!remove_file(locked.data)&&!mkdir(locked.data,0700));
+    add_cached(s,12,512);
+    CHECK(!present(s,4)&&present(s,5)&&present(s,1));
+    CHECK(!rmdir(locked.data));
+    add_cached(s,13,160L*1024*1024);
+    add_cached(s,14,160L*1024*1024);
+    add_cached(s,15,160L*1024*1024);
+    CHECK(!present(s,13)&&present(s,14)&&present(s,15));
+    CHECK(!data_path(s->cache_dir,"bld-audio-v1",&db));
+    CHECK(!file_get(db.data,32768,&list));
+    CHECK(!strstr(list.data,"my-local-file")&&!strstr(list.data,"00000d.flac"));
+    CHECK(strstr(list.data,"00000e.flac")&&strstr(list.data,"00000f.flac"));
+    bld_free(&list);
+    CHECK(!file_get(manual.data,8,&list)&&IS(list.data,"keep"));
+    bld_free(&manual);bld_free(&first);bld_free(&locked);bld_free(&db);bld_free(&list);
+    puts("PASS warm hit promotes LRU, busy path skipped, count and byte caps, local file untouched");
 }
 int main(void){
     const char *path=getenv("BLD_TEST_DIR");CHECK(path);
@@ -211,6 +292,22 @@ int main(void){
     bad_cdn=0;
     CHECK(!bld_cover(s,"avatars.mds.yandex.net/get-test/1/%%",&out)&&strstr(out.data,".jpg"));bld_free(&out);
     CHECK(!bld_cover(s,"//avatars.mds.yandex.net/get-test/1/%%",&out)&&cover_gets==2);bld_free(&out);
+    legacy_mp3(s,"24");playback=4;
+    CHECK(!bld_cache(s,"24","lossless",&out));
+    check_flac(&out,"front.flac");bld_free(&out);
+    int prior=requests;
+    CHECK(!bld_cache(s,"24","lossless",&out)&&strstr(out.data,".flac")&&requests==prior);
+    bld_free(&out);
+    playback=5;CHECK(!bld_cache(s,"25","lossless",&out));
+    check_flac(&out,"late.flac");bld_free(&out);
+    playback=6;CHECK(!bld_cache(s,"26","lossless",&out)&&strstr(out.data,".mp3"));bld_free(&out);
+    playback=8;CHECK(!bld_cache(s,"26","lossless",&out)&&strstr(out.data,".mp3"));bld_free(&out);
+    CHECK(bld_cache(s,"28","lossless",&out)==BLD_NETWORK&&!out.data);
+    playback=4;CHECK(!bld_cache(s,"26","lossless",&out)&&strstr(out.data,".flac"));bld_free(&out);
+    playback=7;CHECK(bld_cache(s,"27","lossless",&out)==BLD_CANCELLED&&!out.data);
+    playback=4;CHECK(!bld_cache(s,"27","lossless",&out)&&strstr(out.data,".flac"));bld_free(&out);
+    puts("PASS FLAC in MP4, old MP3 cache, warm offline hit, truncated audio, cancel and retry");
+    check_eviction(s);
     CHECK(bld_logout(s)==0);
     CHECK(bld_restore(s,&out)==BLD_AUTH_REQUIRED&&!out.data);
     CHECK(bld_cache(s,"12","high",&out)==BLD_AUTH_REQUIRED&&!out.data);

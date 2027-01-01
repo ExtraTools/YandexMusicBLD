@@ -145,7 +145,18 @@ public final class ListRowsTest {
     public static void main(String[] args){
         boolean verify="check".equals(args[0]);
         likes(verify);listing();search();
-        if(verify){pages();playlists();rotation();}
+        if(verify){
+            pages();playlists();rotation();
+            List<Track> rows=new ArrayList<>(library.subList(0,2000));
+            String id=rows.get(127).id;
+            rows.remove(2);
+            check(ListRows.anchor(rows,id,128,1)==127,"shifted favorite with header");
+            rows.add(0,library.get(2100));rows.add(0,library.get(2101));
+            check(ListRows.anchor(rows,id,127,1)==129,"new likes above anchor");
+            check(ListRows.anchor(rows,id,0,1)==0,"keep expanded header");
+            check(ListRows.anchor(rows,"missing",9999,1)==2001,"removed anchor clamped");
+            check(ListRows.anchor(rows,id,1700,0)==1700,"bound restore work");
+        }
         System.out.println("List rows OK");
     }
 }
@@ -186,12 +197,12 @@ class Screen extends Core {
     }
     final Visible visible=new Visible();
     final ListRows.Matches matches=new ListRows.Matches();
-    final Map<String,String> listQueries=new HashMap<>();
+    final Map<String,String> listQueries=new HashMap<>(),anchors=new HashMap<>();
     final Screen rsSaved=this,browse=this,news=this,words=this,landing=this,downloads=this;
     final SearchStub searchPanel=new SearchStub(this);
     String tab="";
     int activeBand;
-    boolean issuesOnly;
+    boolean issuesOnly,audioOnly,timingsOnly;
     LoginPanel signIn;
     final Map<String,Integer> positions=new HashMap<>(),offsets=new HashMap<>();
     final Deque<String> stack=new ArrayDeque<>();

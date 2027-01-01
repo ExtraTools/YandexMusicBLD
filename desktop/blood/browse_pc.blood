@@ -19,9 +19,9 @@ fn profilePc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     if !pic(key,left+6,cy-39,78,78,39) {
         solid(left+6,cy-39,78,78,39,s.c.surface)
         glyph("person",left+45,cy,34,s.c.text)
-        if s.avatar!="" && s.avatarAt<=s.now {
+        if coversPc(s) && s.avatar!="" && s.avatarAt<=s.now {
             let url="https://avatars.yandex.net/get-yapic/${s.avatar}/islands-200"
-            let sent=Host.send("job.cover","$key\tlarge\t$url")
+            let sent=Host.send("job.cover","$key\tthumb\t$url")
             s.avatarAt=if sent>0 {s.now+90000} else {s.now+2000}
         }
     }
@@ -45,9 +45,9 @@ fn catalogTile(mut s:PcState,i:u64,x:i32,y:i32,d:i32) needs { Host } {
         let color:[u32;5]=[0x493679,0x472750,0x124252,0x3e3349,0x334373]
         solid(x,y,d,d,radius,color[i%5])
         glyph(if artist {"person"} else {"disc"},x+d/2,y+d/2,d/3,0xe5e2ef)
-        if s.cards[i].art!="" && s.cards[i].tile<=s.now {
+        if coversPc(s) && s.cards[i].art!="" && s.cards[i].tile<=s.now {
             let art=s.cards[i].art.clone()
-            let sent=Host.send("job.cover","$key\tlarge\t$art")
+            let sent=Host.send("job.cover","$key\tcard\t$art")
             s.cards[i].tile=if sent>0 {s.now+10000} else {s.now+1400}
         }
     }

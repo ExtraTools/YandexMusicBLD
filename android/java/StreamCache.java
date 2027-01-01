@@ -72,10 +72,32 @@ final class StreamCache extends MediaDataSource {
         File dir=folder();
         File preferred=new File(dir,key(t,get("quality"))+".audio");
         long now=System.currentTimeMillis();
-        if(CacheFiles.fresh(preferred,now))return preferred;
+        if(CacheFiles.fresh(preferred,now)&&(on("offline")||matchesRequest(preferred,get("quality"))))return preferred;
         if(on("offline"))for(String q:QUALITIES){
             File other=new File(dir,t.id+"-"+q+".audio");
             if(!other.equals(preferred)&&CacheFiles.fresh(other,now))return other;
+        }
+        return null;
+    }
+    // Older builds stored a lossy fallback under the requested lossless key.
+    // Keep it for offline playback. Online, prefer the actual representation.
+    static boolean matchesRequest(File file,String wanted){
+        if(!"lossless".equals(wanted))return true;
+        try{return "FLAC".equals(AudioHeader.inspect(file).codec);}
+        catch(IOException missing){return false;}
+    }
+    static File fallback(Track track,String wanted,Net.Stream src){
+        if(!"lossless".equals(wanted)||!on("musicCache")||!Net.signed()||cleared!=epoch
+                ||src.tier.isEmpty()||"lossless".equals(src.tier)||src.label.startsWith("FLAC"))return null;
+        long now=System.currentTimeMillis();
+        for(String q:new String[]{src.tier,wanted}){
+            File hit=file(track,q);
+            if(!CacheFiles.fresh(hit,now))continue;
+            String saved=label(hit);
+            if(!saved.equals(src.label)&&!saved.startsWith(src.label+" · "))continue;
+            try{
+                if(src.label.startsWith(AudioHeader.inspect(hit).codec))return hit;
+            }catch(IOException ignored){}
         }
         return null;
     }
@@ -207,7 +229,9 @@ final class StreamCache extends MediaDataSource {
         return error instanceof Net.Status&&((Net.Status)error).code!=416?(Net.Status)error:null;
     }
     private StreamCache(Track t,Net.Stream src,String q,HttpsURLConnection conn,Slice first,File dir,int epochSnapshot,String userId)throws IOException{
-        ticket=epochSnapshot;user=userId;location=dir;key=dir==null?"":key(t,q);label=src.label;
+        ticket=epochSnapshot;user=userId;location=dir;label=src.label;
+        String tier="lossless".equals(q)&&!src.tier.isEmpty()?src.tier:q;
+        key=dir==null?"":key(t,tier);
         long length=first.total;
         String etag=conn.getHeaderField("ETag");
         trackId=t.id;quality=q;resource=src.url;validator=etag;finalResource=conn.getURL().toExternalForm();
@@ -274,7 +298,9 @@ final class StreamCache extends MediaDataSource {
         if(rangeError!=null||epoch!=ticket||!user.equals(Net.uid())||!on("musicCache"))return;
         try{
             // The user may lower the budget during playback.
-            if(file.length>limit()||!file.publish())return;
+            if(file.length>limit())return;
+            if(key.endsWith("-lossless")&&!matchesRequest(file.inProgress,"lossless"))return;
+            if(!file.publish())return;
             put("cached."+user+"."+key,file.audio!=null?file.audio.describe(label):label);
             trim(location,limit());Offline.streamChanged();
         }catch(IOException failure){Journal.event("stream_cache_write_error",0);}
@@ -330,7 +356,7 @@ final class StreamCache extends MediaDataSource {
             long length=first.total;
             // Keep a valid response even when persistent storage is full or
             // this track is larger than the user's cache budget.
-            if(dir!=null&&(length>max||dir.getUsableSpace()<length+64000000L))dir=null;
+            if(dir!=null&&(length>max||!CacheFiles.canStage(dir.getUsableSpace(),length)))dir=null;
             // Trim once, when a completed file is committed. A single
             // read or a skipped preview must not evict an entire track.
             StreamCache source=new StreamCache(t,src,q,conn,first,dir,snapshot,uid);
@@ -354,8 +380,22 @@ final class StreamCache extends MediaDataSource {
     }
     // This view never owns or closes the player's source. It exposes only
     // bytes received for playback, even when streaming without disk cache.
+    private volatile FlacMp4 mapped;
+    private volatile AudioHeader mappedHeader;
+    MediaDataSource decoder()throws IOException{
+        if(!label.startsWith("FLAC"))return this;
+        FlacMp4 view=FlacMp4.open(this);
+        if(view==null)return this;
+        // The native index has already produced a verified STREAMINFO,
+        // even for a moov at the very end. No extra HTTP range or disk read.
+        byte[] prefix=new byte[42];
+        if(view.readAt(0,prefix,0,prefix.length)==prefix.length)
+            mappedHeader=AudioHeader.read(prefix,prefix.length);
+        mapped=view;
+        return view;
+    }
     MediaDataSource bufferedView(){
-        return new MediaDataSource(){
+        MediaDataSource bytes=new MediaDataSource(){
             @Override public int readAt(long at,byte[] buf,int off,int size)throws IOException{
                 int done=0;
                 while(done<size){
@@ -368,6 +408,8 @@ final class StreamCache extends MediaDataSource {
             @Override public long getSize(){return data.length;}
             @Override public void close(){}
         };
+        FlacMp4 view=mapped;
+        return view==null?bytes:view.view(bytes);
     }
     byte[] header(long at,int limit)throws IOException{
         if(at<0||limit<=0||limit>RangeFile.PREFIX)throw new IOException();
@@ -380,7 +422,7 @@ final class StreamCache extends MediaDataSource {
         if(filled==0)throw new EOFException();
         return filled==limit?bytes:Arrays.copyOf(bytes,filled);
     }
-    AudioHeader audio(){return data.audio;}
+    AudioHeader audio(){return mappedHeader!=null?mappedHeader:data.audio;}
     @Override public long getSize(){return data.length;}
     @Override public void close(){
         if(!closed.compareAndSet(false,true))return;

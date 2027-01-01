@@ -18,10 +18,35 @@ fn pcQueueStep(s:PcState,action:str) -> str {
     dispatch("op\tqueue\naction\t$action\ncount\t${s.order.len()}\nat\t${s.at}\nrepeat\t${s.repeat}\nelapsed\t${s.position}\nwave\t$end\n")
 }
 fn pcVolume(mut s:PcState,v:u64) needs { Host } {
+    if s.volume==std.num.min(v,100) {return}
     s.volume=std.num.min(v,100)
     if s.volume>0 { s.audible=s.volume }
     emit("audio.volume","${s.volume}")
     s.saveAt=s.now+700
+}
+fn pcSourceName(codec:u64,hz:u64) -> str {
+    let name=match codec {1=>"MP3",2=>"FLAC",3=>"WAV",4=>"OGG",_=>"",}
+    if name=="" || hz==0 {return name}
+    if hz%1000==0 {return "$name · ${hz/1000} кГц"}
+    if hz%100==0 {return "$name · ${hz/1000},${hz%1000/100} кГц"}
+    "$name · $hz Гц"
+}
+fn pcSourceDetail(codec:u64,depth:u64,channels:u64,kbps:u64) -> str {
+    let parts=Vec.new<str>()
+    if codec==2 {parts.push("Без потерь")}
+    if depth>=8 && depth<=64 {parts.push("$depth бит")}
+    if channels==1 {parts.push("Моно")}
+    if channels==2 {parts.push("Стерео")}
+    if channels>2 && channels<=32 {parts.push("$channels кан.")}
+    if kbps>0 {parts.push("≈ $kbps кбит/с")}
+    std.text.join(parts," · ")
+}
+test "PC signal describes the source independently from future quality settings" {
+    assert pcSourceName(0,48000)==""
+    assert pcSourceName(1,44100)=="MP3 · 44,1 кГц"
+    assert pcSourceName(2,96000)=="FLAC · 96 кГц"
+    assert pcSourceDetail(2,24,2,0)=="Без потерь · 24 бит · Стерео"
+    assert pcSourceDetail(1,0,1,256)=="Моно · ≈ 256 кбит/с"
 }
 fn playerSync(mut s:PcState) needs { Host } {
     if !s.ready {return}
@@ -30,18 +55,39 @@ fn playerSync(mut s:PcState) needs { Host } {
     s.position=Host.audio(1)
     let len=Host.audio(2)
     if len>0 {s.length=len}
+    let kbps=Host.audio(7)
+    if s.signalName=="" || s.signalRate!=kbps {
+        let codec=Host.audio(3)
+        s.signalCodec=pcSourceName(codec,0)
+        s.signalName=pcSourceName(codec,Host.audio(4))
+        s.signalDetail=pcSourceDetail(codec,Host.audio(5),Host.audio(6),kbps)
+        s.signalRate=kbps
+        s.repaint=true
+    }
 }
 // A late playlist or wave response may still append songs. Manual playback
 // controls revoke only its permission to change the current song.
 fn cancelAdvancePc(mut s:PcState) {
+    s.autoPlay=false
     s.queueAdvance=false
     s.extendWave=false
 }
 fn seekTo(mut s:PcState,ms:u64) needs { Host } {
     cancelAdvancePc(mut s)
-    if !s.ready {return}
+    disarmPc(mut s)
+    if !s.ready {
+        if s.restored && s.length>0 {
+            s.position=std.num.min(s.length-1,ms)
+            s.resumeAt=s.now+500
+            s.resumePending=true
+            s.repaint=true
+        }
+        return
+    }
     s.position=std.num.min(s.length,ms)
     if Host.send("audio.seek","${s.position}")==0 {notifyPc(mut s,"Не удалось перемотать трек")}
+    else {s.resumeAt=s.now+600
+        s.resumePending=true}
     s.repaint=true
 }
 fn pcPlayFile(mut s:PcState,path:str) -> bool needs { Host } {
@@ -49,7 +95,7 @@ fn pcPlayFile(mut s:PcState,path:str) -> bool needs { Host } {
     startDecoderPc(mut s,true)
 }
 fn startDecoderPc(mut s:PcState,play:bool) -> bool needs { Host } {
-    let resume=s.retryPosition
+    let resume=resumeOffsetPc(s.retryPosition,Host.audio(2))
     if resume>0 && Host.send("audio.seek","$resume")==0 {
         emit("audio.close","")
         return false
@@ -60,6 +106,8 @@ fn startDecoderPc(mut s:PcState,play:bool) -> bool needs { Host } {
         return false
     }
     s.retryPosition=0
+    s.resumeAt=s.now+2000
+    s.signalName=""
     s.waiting=false
     s.ready=true
     s.playing=play
@@ -70,6 +118,8 @@ fn startDecoderPc(mut s:PcState,play:bool) -> bool needs { Host } {
 fn pcResetSong(mut s:PcState) needs { Host } {
     if s.waiting || s.partialId>0 {emit("job.cancelStream","")}
     s.partialId=0
+    s.stagedId=0
+    s.triedJoin=false
     s.retryPosition=0
     if s.ready || s.playing { emit("audio.close","") }
     s.playing=false
@@ -79,15 +129,26 @@ fn pcResetSong(mut s:PcState) needs { Host } {
     s.position=0
     s.prepared=false
     s.length=0
+    s.signalName=""
+    s.signalDetail=""
+    s.signalRate=0
     s.lyricLines=Vec.new<LyricPc>()
     s.lyricState=""
     s.lyricId=0
     if !s.win { emit("media","") }
 }
 fn pcStartSong(mut s:PcState,pos:u64) needs { Host } {
+    pcOpenSong(mut s,pos,0)
+}
+fn pcOpenSong(mut s:PcState,pos:u64,offset:u64) needs { Host } {
     if pos>=s.order.len() {return}
+    s.pendingQueue=""
+    s.resumeId=0
+    s.restored=false
     pcResetSong(mut s)
     s.at=pos
+    s.retryPosition=offset
+    s.position=offset
     let item=s.order[pos]
     let id=serialPc(mut s)
     s.playId=id
@@ -95,7 +156,12 @@ fn pcStartSong(mut s:PcState,pos:u64) needs { Host } {
     emit("title","${s.songs[item].title} · ${s.songs[item].artist} — BLD")
     if !s.win {emit("media","${s.songs[item].title}\t${s.songs[item].artist}")}
     let path=s.songs[item].path.clone()
-    if path!="" && pcPlayFile(mut s,path) {return}
+    // A preloaded fallback belongs to this play. Recheck FLAC next time.
+    if !s.songs[item].local && s.quality=="lossless" && path.ends_with(".mp3") {s.songs[item].path=""}
+    if path!="" && pcPlayFile(mut s,path) {
+        if !s.songs[item].local {emit("job.touch",path)}
+        return
+    }
     if s.songs[item].local {
         notifyPc(mut s,"Не удалось открыть файл или устройство вывода")
         return
@@ -103,6 +169,7 @@ fn pcStartSong(mut s:PcState,pos:u64) needs { Host } {
     if s.uid=="" || s.songs[item].id=="" {return}
     s.waiting=true
     s.streamQuality=s.quality.clone()
+    s.transferAt=s.now
     if Host.send("job.stream","$id\t${s.songs[item].id}\t${s.quality}")==0 {
         s.waiting=false
         notifyPc(mut s,"Не удалось запросить трек")
@@ -112,14 +179,16 @@ fn pcStartOrder(mut s:PcState,at:u64) needs { Host } {
     if at>=s.shown.len() {return}
     startTailPc(mut s)
     s.origin=s.page.clone()
+    s.extendAfter=0
     s.waveSeed=if s.page=="wave" {s.station.clone()} else {""}
     s.orderKey=listIdentity(s)
     s.wave=if s.page=="wave" {s.viewSession.clone()} else {""}
     s.extendWave=false
     s.extendId=0
     s.sequence=s.shown.clone()
+    s.slots=Vec.new<u64>()
     if s.shuffled {
-        s.order=pcRandomize(s.sequence,at,s.now)
+        shuffleOrderPc(mut s,at)
         pcStartSong(mut s,0)
     } else {
         s.order=s.sequence.clone()
@@ -131,6 +200,7 @@ fn pcPause(mut s:PcState) needs { Host } {
     if s.ready {
         emit("audio.pause","")
         playerSync(mut s)
+        checkpointPc(mut s,true)
     } else if s.waiting {
         s.waiting=false
         s.playId=0
@@ -152,7 +222,8 @@ fn togglePc(mut s:PcState) needs { Host } {
     if s.ready && Host.send("audio.play","")>0 {playerSync(mut s)
         return}
     let at=s.at
-    pcStartSong(mut s,at)
+    let start=if s.restored {s.position} else {0u64}
+    pcOpenSong(mut s,at,start)
 }
 fn skipPc(mut s:PcState,action:str) needs { Host } {
     if !hasSong(s) {return}
@@ -186,33 +257,147 @@ fn skipPc(mut s:PcState,action:str) needs { Host } {
         _=>pcStartSong(mut s,pcInt(next)),
     }
 }
+// Keep a slot for each occurrence, including duplicate songs. Track IDs
+// alone cannot identify the second copy when restoring the original order.
+fn shuffleOrderPc(mut s:PcState,start:u64) {
+    let count=s.sequence.len()
+    let keys=Vec.new<u64>()
+    for i in 0..count {keys.push(i)}
+    let slots=pcRandomize(keys,start,s.now)
+    let mixed=Vec.new<u64>()
+    for slot in slots {mixed.push(s.sequence[slot])}
+    s.order=move mixed
+    s.slots=move slots
+}
 fn shufflePc(mut s:PcState) {
     s.shuffled=!s.shuffled
     if !hasSong(s) {return}
     if s.shuffled {
-        s.order=pcRandomize(s.order,s.at,s.now)
+        let from=s.at
+        shuffleOrderPc(mut s,from)
         s.at=0
     } else {
         let cur=s.order[s.at]
-        s.at=pcPlace(s.sequence,cur)
+        let slot=if s.at<s.slots.len() {s.slots[s.at]} else {s.sequence.len()}
+        s.at=if slot<s.sequence.len() && s.sequence[slot]==cur {slot} else {pcPlace(s.sequence,cur)}
         s.order=s.sequence.clone()
+        s.slots=Vec.new<u64>()
     }
     s.prepared=false
 }
+// Defer speculative full-track downloads until the listener is likely to
+// finish this song. A slow previous transfer buys an earlier start.
+fn pcPreloadWindow(lossless:bool,lastMs:u64) -> u64 {
+    let floor=if lossless {45000u64} else {20000u64}
+    std.num.min(90000,std.num.max(floor,std.num.min(lastMs,40000)*2+8000))
+}
+fn pcStopsBeforeNext(s:PcState) -> bool {
+    if s.sleepEnd || s.repeat=="one" {return true}
+    if s.sleepUntil==0 {return false}
+    if s.sleepUntil<=s.now {return true}
+    s.length>s.position && s.sleepUntil-s.now<=s.length-s.position
+}
+fn validFadePc(ms:u64) -> u64 {match ms {1000 | 3000 | 5000=>ms,_=>0,}}
+// The callback switched rings on the exact sample boundary. Claim the
+// handle once. Do not reopen, reseek or double-count the already mixed part.
+fn collectNextPc(mut s:PcState) needs { Host } {
+    if s.stagedId==0 || Host.audio(8)!=s.stagedId {return}
+    let joined=s.stagedId
+    s.stagedId=0
+    s.triedJoin=false
+    if !hasSong(s) || s.at+1>=s.order.len() {
+        pcResetSong(mut s)
+        return
+    }
+    s.at=s.at+1
+    let item=s.order[s.at]
+    s.playId=joined
+    if !s.songs[item].local && s.quality=="lossless" && s.songs[item].path.ends_with(".mp3") {
+        emit("job.touch",s.songs[item].path)
+        s.songs[item].path=""
+    }
+    s.resumeAt=s.now+2000
+    s.preloadId=0
+    s.prepared=false
+    s.started=s.now
+    s.signalName=""
+    s.lyricLines=Vec.new<LyricPc>()
+    s.lyricState=""
+    s.lyricId=0
+    s.length=s.songs[item].length
+    playerSync(mut s)
+    emit("title","${s.songs[item].title} · ${s.songs[item].artist} — BLD")
+    if !s.win {emit("media","${s.songs[item].title}\t${s.songs[item].artist}")}
+    if !s.songs[item].local && s.songs[item].path!="" {emit("job.touch",s.songs[item].path)}
+    s.repaint=true
+}
+fn disarmPc(mut s:PcState) needs { Host } {
+    if s.stagedId!=0 {
+        emit("audio.unqueue","")
+        collectNextPc(mut s)
+        s.stagedId=0
+    }
+    s.triedJoin=false
+}
+fn prepareNextPc(mut s:PcState) needs { Host } {
+    if !s.ready || s.partialId!=0 || !hasSong(s) || s.at+1>=s.order.len() {return}
+    if pcStopsBeforeNext(s) || s.economy && !s.keepPreload {
+        if s.stagedId!=0 {disarmPc(mut s)}
+        return
+    }
+    if s.triedJoin || s.length==0 || s.position+s.fadeMs+4000<s.length {return}
+    let id=s.order[s.at+1]
+    if id>=s.songs.len() || s.songs[id].path=="" {return}
+    let serial=serialPc(mut s)
+    s.triedJoin=true
+    if Host.send("audio.queue","$serial\t${s.fadeMs}\t${s.songs[id].path}")>0 {s.stagedId=serial}
+}
+fn forgetPreloadPc(mut s:PcState) needs { Host } {
+    disarmPc(mut s)
+    if s.preloadId!=0 {emit("job.cancelPreload","")}
+    s.prepared=false
+    s.preloadId=0
+}
+test "PC sleep and repeat suppress speculative traffic only" {
+    let s=PcState {}
+    s.now=1000
+    s.position=10000
+    s.length=30000
+    assert !pcStopsBeforeNext(s)
+    s.sleepUntil=21000
+    assert pcStopsBeforeNext(s)
+    s.position=20000
+    assert !pcStopsBeforeNext(s)
+    s.repeat="one"
+    assert pcStopsBeforeNext(s)
+}
+test "PC prefetch stays bounded for slow transfers and compressed music" {
+    assert pcPreloadWindow(true,0)==45000
+    assert pcPreloadWindow(false,100)==20000
+    assert pcPreloadWindow(true,30000)==68000
+    assert pcPreloadWindow(false,999999)==88000
+}
 fn nextPreload(mut s:PcState) needs { Host } {
-    if !s.playing || s.uid=="" || s.repeat=="one" || s.sleepEnd {return}
+    if !s.playing || s.uid=="" {return}
+    if pcStopsBeforeNext(s) {
+        if s.preloadId!=0 {forgetPreloadPc(mut s)}
+        return
+    }
     if s.at+4>=s.order.len() && s.now>s.queueRetryAt && s.now>s.started+1600 &&
           canReadTailPc(s) && s.queuePageId==0 {
         loadTailPc(mut s,false)
     }
-    if s.wave!="" && s.at+2>=s.order.len() && s.now>s.extendAfter && s.now>s.started+2000 {
+    if s.wave!="" && s.at+2>=s.order.len() && s.now>s.extendAfter && s.now>s.started+2000
+        && (!s.economy || s.keepPreload || s.at+1==s.order.len() && s.position+8000>=s.length) {
         extendPc(mut s,false)
     }
+    if s.economy && !s.keepPreload {return}
     if s.prepared || s.at+1>=s.order.len() {return}
     let id=s.order[s.at+1]
     if s.songs[id].local || s.songs[id].path!="" {s.prepared=true
         return}
-    if s.now-s.started<1400 || s.length>0 && s.position+40000<s.length && s.position<8000 {return}
+    if s.partialId>0 || s.length==0 || s.now-s.started<1400 {return}
+    if s.position+pcPreloadWindow(s.quality=="lossless",s.lastTransferMs)<s.length {return}
     let token=serialPc(mut s)
     s.preloadId=token
     s.preloadTrack=id
@@ -222,10 +407,12 @@ fn markPc(mut s:PcState,id:u64) needs { Host } {
     if id>=s.songs.len() {return}
     let liked=!s.songs[id].liked
     if s.songs[id].local {
-        s.songs[id].liked=liked
         let path=s.songs[id].path.clone()
-        s.favorites.insert(path,liked)
-        savePc(s)
+        if !writeStarPc(mut s,path,liked) {
+            notifyPc(mut s,"Не удалось сохранить отметку на компьютере")
+            return
+        }
+        s.songs[id].liked=liked
         if s.page=="favorites" && s.uid=="" {localFilter(mut s)}
         return
     }
@@ -235,12 +422,13 @@ fn markPc(mut s:PcState,id:u64) needs { Host } {
     }
 }
 fn pcLineIndex(s:PcState) -> u64 {
-    let at=0u64
-    for i in 0..s.lyricLines.len() {
-        if s.lyricLines[i].ms>s.position {break}
-        at=i
+    let lo=0u64
+    let hi=s.lyricLines.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if s.lyricLines[mid].ms>s.position {hi=mid} else {lo=mid+1}
     }
-    at
+    lowered(lo,1)
 }
 fn pcReadLyrics(mut s:PcState,body:str) {
     s.lyricLines=Vec.new<LyricPc>()
@@ -250,6 +438,19 @@ fn pcReadLyrics(mut s:PcState,body:str) {
             let (time,line)=pcPair(entry,9)
             if line!="" {s.lyricLines.push(LyricPc {text:line.clone(),ms:pcInt(time)})}
         }
+        // Repeated choruses can place a future timestamp before a verse.
+        // Sort only disordered input. Original position breaks equal-time ties.
+        let count=s.lyricLines.len()
+        for i in 1..count {
+            if s.lyricLines[i].ms>=s.lyricLines[i-1].ms {continue}
+            let keys=Vec.new<u64>()
+            for j in 0..count {keys.push(s.lyricLines[j].ms*count+j)}
+            keys.sort()
+            let sorted=Vec.new<LyricPc>()
+            for key in keys {sorted.push(s.lyricLines[key%count].clone())}
+            s.lyricLines=sorted
+            break
+        }
         s.lyricState="synced"
     } else {
         for line in body.lines() {
@@ -258,6 +459,17 @@ fn pcReadLyrics(mut s:PcState,body:str) {
         s.lyricState="text"
     }
     if s.lyricLines.len()==0 {s.lyricState="empty"}
+}
+test "PC repeated chorus stays sorted through seeks" {
+    let s=PcState {}
+    pcReadLyrics(mut s,"[00:02][00:14]chorus\n[00:07]verse\n[00:07]translation\n[offset:100]")
+    assert s.lyricLines.len()==4 && s.lyricLines[0].ms==1900 && s.lyricLines[1].text=="verse"
+    s.position=6900
+    assert pcLineIndex(s)==2 && s.lyricLines[2].text=="translation"
+    s.position=14000
+    assert pcLineIndex(s)==3 && s.lyricLines[3].ms==13900
+    s.position=2400
+    assert pcLineIndex(s)==0
 }
 fn loadLyrics(mut s:PcState) needs { Host } {
     if !hasSong(s) || s.lyricState!="" {return}
@@ -298,6 +510,18 @@ test "play seek and previous revoke late playlist and wave jumps" {
     assert s.at==0 && s.order.len()==2 && s.order[1]==1
 }
 
+test "PC undo shuffle preserves the exact repeated occurrence" {
+    let s=PcState {}
+    s.songs.push(Song {id:"a"})
+    s.songs.push(Song {id:"b"})
+    for id in [0u64,1,0,1] {s.order.push(id)}
+    s.sequence=s.order.clone()
+    s.at=2
+    shufflePc(mut s)
+    assert s.order[0]==0 && s.slots[0]==2
+    shufflePc(mut s)
+    assert s.at==2 && s.slots.len()==0
+}
 test "PC queue keeps the playing song through shuffle and undo" {
     let s=PcState {}
     for i in 0..11 {addLocal(mut s,"/t$i.mp3\tSong $i\tBand\t55000")}
@@ -319,4 +543,29 @@ test "PC player reads a sidecar and finds the playing line" {
     pcReadLyrics(mut s,"[00:00.01]Начало\n[00:01.40]Вторая строка\n")
     s.position=1400
     assert pcLineIndex(s)==1 && s.lyricLines[1].text=="Вторая строка"
+}
+
+fn listOutputsPc(mut s:PcState,source:str) {
+    let (active,options)=pcPair(source,10)
+    s.outputs=Vec.new<str>()
+    s.outputs.push("Системный")
+    for option in options.lines() {
+        if s.outputs.len()>=33 {break}
+        s.outputs.push(if option=="" {"Аудиоустройство"} else {option.clone()})
+    }
+    s.outputIndex=if active=="-1" {99u64} else {pcInt(active)}
+    if s.outputIndex<s.outputs.len() {
+        s.outputName=s.outputs[s.outputIndex].clone()
+        s.outputStart=s.outputIndex/6*6
+    } else {s.outputStart=0
+        s.outputName="Недоступен"}
+}
+test "PC device sheet keeps native indices and never silently selects a missing sink" {
+    let s=PcState {}
+    listOutputsPc(mut s,"2\nКарта 1\n耳机\n")
+    assert s.outputIndex==2 && s.outputName=="耳机" && s.outputs.len()==3
+    listOutputsPc(mut s,"-1\nКарта 1\n")
+    assert s.outputIndex>=s.outputs.len() && s.outputStart==0
+    listOutputsPc(mut s,"0\n")
+    assert s.outputIndex==0 && s.outputs.len()==1
 }

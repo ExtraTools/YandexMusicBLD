@@ -1,14 +1,14 @@
 namespace bld
 fn pcWave(s:PcState,x:i32,y:i32,r:i32,h:i32) needs { Host } {
     Host.motion(x-r,y-h,r*2,h*2)
-    let v=if s.animations {s.pulse.t} else {0.0f32}
+    let v=if motionPc(s) {s.pulse.t} else {0.0f32}
     let t=(pcSin(v*1.5)*r.to_f32()*0.13).to_i32()
     let k=(s.pulse.level[0]*h.to_f32()*0.13).to_i32()
     Host.glow(x-r,y-h,2*r,2*h,0xc80c29,135)
     Host.glow(x-r*3/4+t,y-h*2/3,r+k,h+17,0xfa0452,207)
     Host.glow(x-r/3-t,y-h*2/5-t/2,r,h+8,0xfc171c,248)
     Host.glow(x-r/2,y-h/4+t/3,r,h*2/3+k,0xff5420,172)
-    let rays=if s.animations {s.pulse.level[2]} else {0.0f32}
+    let rays=if motionPc(s) {s.pulse.level[2]} else {0.0f32}
     let diameter=h*42/100+(rays*12.0).to_i32()
     glyph("sun",x,y,diameter,0xffeb0f)
 }
@@ -19,7 +19,7 @@ fn progressLine(s:PcState,x:i32,y:i32,w:i32,big:bool) needs { Host } {
     let amount=fraction.to_i32()
     let focus=Host.hot("seek")>0
     let height=if big || focus {5i32} else {3i32}
-    let live=s.playing && s.animations
+    let live=s.playing && motionPc(s)
     let t=if live {s.pulse.t} else {0.0f32}
     Host.box(x,y-height/2,w,height,2,s.c.quiet,63)
     let freq=if big {0.124f32} else {0.087f32}
@@ -49,11 +49,52 @@ fn pcControls(s:PcState,cx:i32,cy:i32,wide:bool,mini:bool) needs { Host } {
 }
 fn pcSound(s:PcState,x:i32,y:i32,w:i32) needs { Host } {
     circleBtn(s,"mute",if s.volume==0 {"mute"} else {"volume"},x-23,y,34,22,4)
-    let lit=w*s.volume.to_i32()/100
-    solid(x,y-2,w,4,2,s.c.faded)
-    if lit>0 {solid(x,y-2,lit,4,2,s.c.text)}
-    if Host.hot("volume")>0 {solid(x+lit-5,y-5,10,10,5,s.c.tint)}
-    Host.hit("volume",x,y-15,w,30,3)
+    let active=Host.hot("volume")>0 || s.overlay=="volumeOpen"
+    let lit=(w*s.volume.to_i32()+50)/100
+    let h=if active {8i32} else {5i32}
+    let ink=if active {s.c.mark} else {s.c.text}
+    Host.box(x,y-h/2,w,h,h/2,s.c.quiet,80)
+    if lit>0 {solid(x,y-h/2,lit,h,h/2,ink)}
+    let r=if active {7i32} else {4i32}
+    solid(x+lit-r,y-r,2*r,2*r,r,ink)
+    Host.hit("volume",x,y-17,w+1,35,3)
+}
+fn codecWidthPc(s:PcState) -> i32 {
+    if !s.ready || s.signalName=="" || s.signalCodec=="" {return 0}
+    if s.signalCodec=="FLAC" {46} else {40}
+}
+fn bylinePc(s:PcState,id:u64,x:i32,y:i32,w:i32) needs { Host } {
+    let code=codecWidthPc(s)
+    if code>0 {
+        let over=Host.hot("inspectAudio")>0
+        if w<111 {
+            // At 900 dp and in small mini windows, give the artist the
+            // entire line. Keep the same action on the cover instead.
+            let left=x-12-code
+            Host.box(left,y-5,code,18,6,0x08080c,if over {255} else {218})
+            center(s.signalCodec,left,y+4,code,11,2,if over {0xffe000u32} else {0xffffffu32})
+            click("inspectAudio",left-3,y-9,code+6,25)
+            code=0
+        } else {
+            solid(x,y-9,code-5,18,6,if over {s.c.tint} else {s.c.hover})
+            center(s.signalCodec,x,y,code-5,11,2,if over {s.c.on} else {s.c.mark})
+            click("inspectAudio",x-1,y-12,code-3,26)
+        }
+    }
+    let subtitle=if s.waiting && !s.ready {"Загружаем трек…"} else {s.songs[id].artist.clone()}
+    put(subtitle,x+code,y,w-code,14,0,s.c.quiet)
+}
+test "PC dock shows only the current decoder with space for the artist" {
+    let s=PcState {}
+    s.signalName="FLAC · 96 кГц"
+    s.signalCodec="FLAC"
+    assert codecWidthPc(s)==0
+    s.ready=true
+    assert codecWidthPc(s)==46
+    s.signalCodec="MP3"
+    assert codecWidthPc(s)==40
+    s.signalName=""
+    assert codecWidthPc(s)==0
 }
 fn pcBar(mut s:PcState) needs { Host } {
     if !hasSong(s) {return}
@@ -62,20 +103,22 @@ fn pcBar(mut s:PcState) needs { Host } {
     let cy=s.height-52
     let w=s.width-x-14
     let centerX=x+w/2
-    let roomy=w>=860
     let available=w/2-245
     solid(x,cy-40,w,82,19,s.c.bar)
     let cy2=cy+3
     songTile(mut s,id,x+12,cy2-29,58,11)
     put(s.songs[id].title,x+83,cy2-10,available-13,16,2,s.c.text)
-    let subtitle=if s.waiting {"Загружаем трек…"} else {s.songs[id].artist.clone()}
-    put(subtitle,x+83,cy2+12,available-13,14,0,s.c.quiet)
     click("full",x+5,cy-30,available+72,64)
+    bylinePc(s,id,x+83,cy2+12,available-13)
     showLike(s,id,centerX-151,cy2,40)
     pcControls(s,centerX,cy2,false,false)
-    let end=x+w-25
-    let vw=if roomy {87i32} else {47i32}
+    let end=x+w-71
+    let vw=clampPc(w/2-292,48,128)
     pcSound(s,end-vw,cy2,vw)
+    let hovering=Host.hot("volumeOpen")>0
+    if hovering {solid(end+9,cy2-16,52,32,12,s.c.hover)}
+    center("${s.volume}%",end+9,cy2,52,13,1,if hovering {s.c.mark} else {s.c.text})
+    click("volumeOpen",end+9,cy2-16,52,32)
     let buttons=end-vw-69
     circleBtn(s,"queue","queue",buttons,cy2,38,24,if s.page=="queue" {3} else {4})
     if buttons-43>centerX+146 {circleBtn(s,"words","lyrics",buttons-43,cy2,38,22,4)}
@@ -93,8 +136,8 @@ fn miniPc(mut s:PcState) needs { Host } {
     let y=s.height/2+6
     songTile(mut s,id,13,y-31,62,11)
     put(s.songs[id].title,87,y-12,w-270,16,2,s.c.text)
-    put(s.songs[id].artist,87,y+12,w-270,14,0,s.c.quiet)
     click("normal",10,y-35,w-182,67)
+    bylinePc(s,id,87,y+12,w-270)
     pcControls(s,w-88,y,false,true)
     circleBtn(s,"normal","expand",w-20,15,28,15,4)
     progressLine(s,14,s.height-9,w-28,false)
@@ -114,7 +157,7 @@ fn lyricsPanel(s:PcState,x:i32,y:i32,w:i32,h:i32) needs { Host } {
     let start=if synced {lowered(cur,(h/step/2).to_u64())} else {std.num.min((s.scroll/step).to_u64(),lowered(s.lyricLines.len(),(h/step).to_u64()))}
     let end=std.num.min(start+(h/step).to_u64(),s.lyricLines.len())
     for i in start..end {
-        let active=synced && i==cur
+        let active=synced && s.position>=s.lyricLines[cur].ms && s.lyricLines[i].ms==s.lyricLines[cur].ms
         let cy=y+(i-start).to_i32()*step+step/2
         let ink=if active {s.c.mark} else if Host.hot("line:$i")>0 {s.c.text} else {s.c.quiet}
         put(s.lyricLines[i].text,x,cy,w,if active {24} else {20},if active {2} else {1},ink)
@@ -140,7 +183,10 @@ fn fullPc(mut s:PcState) needs { Host } {
     circleBtn(s,"mini","lower",w-135,top,40,22,2)
     circleBtn(s,"screen","expand",w-88,top,40,20,2)
     circleBtn(s,"queue","queue",w-41,top,40,22,2)
-    center(if s.songs[id].local {"На компьютере"} else {"Яндекс Музыка"},cx-152,top,304,16,1,s.c.quiet)
+    let source=if s.songs[id].local {"На компьютере"} else {"Яндекс Музыка"}
+    let signal=if s.ready && s.signalName!="" {s.signalName.clone()} else if s.waiting {"Загружаем трек…"} else {source}
+    center(signal,cx-124,top,248,16,1,if Host.hot("quality")>0 {s.c.mark} else {s.c.quiet})
+    click("quality",cx-102,top-16,204,32)
     songTile(mut s,id,artX,artY,size,clampPc(size/14,17,31))
     let maxName=controls-91
     put(s.songs[id].title,x,meta,maxName,26,2,s.c.text)

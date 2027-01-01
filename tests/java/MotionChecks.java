@@ -911,6 +911,16 @@ final class MotionChecks {
         });
         settled("likes");
         result.accept("player-back-likes-reversal");
+        ui(()->m.list.setSelectionFromTop(145,-dp(9)));
+        settled("likes");
+        String[] row={"",""};
+        ui(()->{row[0]=((RsSongRow)m.list.getChildAt(0)).currentId();row[1]=m.visible.get(15).id;m.act("player");});
+        settled("player");
+        ui(()->{likes.remove(row[1]);m.act("back");});
+        settled("likes");
+        ui(()->require(m.list.getChildAt(0) instanceof RsSongRow&&
+            row[0].equals(((RsSongRow)m.list.getChildAt(0)).currentId()),"lost anchor when another like removed"));
+        result.accept("likes-anchor-after-sync");
     }
     void run(){
         require(m.checkSelfPermission("android.permission.INTERNET")!=0&&Fixtures.user.equals(Net.uid()),"fixture only");

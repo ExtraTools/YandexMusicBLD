@@ -17,7 +17,11 @@ final class AudioHeader {
         return (hz%1000==0?String.valueOf(hz/1000):String.valueOf(hz/1000f).replace('.',','))+" кГц";
     }
     String describe(String label){
-        if(label==null||label.isEmpty()||label.equals("M4A")||(!suffix.equals("m4a")&&!label.startsWith(codec)))label=codec;
+        // A named codec in the sample entry wins over a stale catalog or
+        // download label. Generic M4A is only a container, never a codec.
+        if(label==null||label.isEmpty()||label.startsWith("save:")||label.startsWith("Формат пока")||
+            (!"M4A".equals(codec)&&!label.equals(codec)&&!label.startsWith(codec+" · ")))label=codec;
+        if(hz>0&&label.contains("кГц")&&!label.contains(" · "+rate(hz)))label=codec;
         return hz>0&&!label.contains("кГц")?label+" · "+rate(hz):label;
     }
     static AudioHeader inspect(File file)throws IOException{

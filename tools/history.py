@@ -13,7 +13,8 @@ TRIPLE = rf'{PART}\.{PART}\.{PART}'
 NUMBER = rf'{TRIPLE}(?:\.{PART})?'
 LETTER = r'[A-Za-z]'
 SERIAL = r'[1-9][0-9]{0,2}'
-STABLE = rf'{NUMBER}(?:{LETTER}(?:{SERIAL})?)?'
+FIX = rf'[Ff][Ii][Xx](?:{SERIAL})?'
+STABLE = rf'(?:{NUMBER}(?:{LETTER}(?:{SERIAL})?)?|{TRIPLE}{FIX})'
 STABLE_PARTS = re.compile(rf'({NUMBER})(?:({LETTER})({SERIAL})?)?')
 BETA = r'cbt[1-9][0-9]?(?:p[1-9][0-9]?)?'
 VERSION = re.compile(rf'^## \[({STABLE})\]\(([^)]+)\)$')
@@ -22,6 +23,9 @@ PREVIEW = re.compile(rf'^### \[({TRIPLE})({BETA})\]\(([^)]+)\)$')
 
 def stable_rank(version):
     """Match the Android client's numeric comparison and case-insensitive suffix."""
+    word = re.fullmatch(rf'({TRIPLE})[Ff][Ii][Xx]({SERIAL})?', version)
+    if word and word[1] != '0.0.0':
+        version = word[1] + '.' + (word[2] or '1')
     match = STABLE_PARTS.fullmatch(version)
     if not match:
         raise ValueError(f'Bad version: {version}')

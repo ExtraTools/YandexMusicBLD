@@ -15,6 +15,9 @@ final class Deck {
     // A provider can ignore cancellation or present offline files backed by
     // cloud storage. Never block network/downloaded tracks behind its IPC.
     private static final ExecutorService documents=Workers.pool("document",2);
+    // A long account sync must not keep the current title waiting for
+    // optional audio details. This one worker retires when it is idle.
+    private static final ExecutorService signals=Workers.pool("signal",1);
     private static final ExecutorService closing=Workers.pool("close",1);
     private volatile CancellationSignal documentRequest;
     final Track track;
@@ -119,6 +122,19 @@ final class Deck {
     private volatile boolean directOnly;
     int routeAttempts;
     String label="",url="";
+    String pendingLabel="";
+    // This immutable header and its label are published together on the UI
+    // thread. Do not read the worker's metadata until the player is bound.
+    AudioHeader pendingHeader;
+    private void announce(String chosen,AudioHeader header){
+        if(chosen==null||chosen.isEmpty()||chosen.startsWith("save:")||chosen.startsWith("Формат пока"))return;
+        Net.ui.post(()->{
+            if(closed||ready||epoch!=Net.epoch)return;
+            if(pendingHeader==header&&chosen.equals(pendingLabel))return;
+            pendingLabel=chosen;pendingHeader=header;
+            service.sourceKnown(this);
+        });
+    }
     volatile String medium="";
     int channels,bits;
     private AudioHeader metadata;
@@ -186,10 +202,18 @@ final class Deck {
                             if(src==null)src=link==null?Net.source(track,quality):link.get();
                             if(!resolving.compareAndSet(true,false))return;
                             if(resolved==null)Journal.event("stream_resolved_ms",Journal.elapsed(began),new TraceLine().n("flow",flow).n("lead",reused?1:0));
+                            File fallback=StreamCache.fallback(track,quality,src);
+                            if(fallback!=null){
+                                if(lead!=null)lead.cancel();
+                                fallback.setLastModified(System.currentTimeMillis());
+                                medium="cache";source=Uri.fromFile(fallback).toString();
+                                fmt=StreamCache.label(fallback);saved=true;break;
+                            }
                             source=src.url;fmt=src.label;
                             if(closed||epoch!=Net.epoch||on("offline"))throw new InterruptedIOException();
                             url=source;label=fmt;
                             if(deferForWifi(src,null))return;
+                            announce(fmt,null);
                             long openingCache=Journal.now();
                             if(reused)data=lead.transfer();
                             if(data!=null){
@@ -250,7 +274,9 @@ final class Deck {
                     if(input!=null)try(RandomAccessFile opened=input){
                         sizeBytes=opened.length();
                         try{metadata=AudioHeader.inspect(opened);}catch(IOException ignored){}
-                        p.setDataSource(opened.getFD());
+                        if(metadata!=null)announce(metadata.describe(fmt),metadata);
+                        if(metadata==null||!"FLAC".equals(metadata.codec)||!"m4a".equals(metadata.suffix)
+                                ||!FlacFile.bind(p,opened.getFD(),0,sizeBytes))p.setDataSource(opened.getFD());
                     }
                 }
                 if("offline".equals(medium)&&metadata==null)fmt=DownloadStore.label(Net.uid(),track.id);
@@ -265,11 +291,21 @@ final class Deck {
                             if(fd==null)throw new IOException();
                             sizeBytes=fd.getLength();
                             Journal.event("document_open_ms",Journal.elapsed(documentAt),new TraceLine().n("flow",flow));
-                            p.setDataSource(fd);
+                            metadata=FlacFile.inspect(fd.getFileDescriptor(),fd.getStartOffset(),sizeBytes);
+                            if(metadata!=null)fmt=metadata.describe(fmt);
+                            announce(fmt,metadata);
+                            if(!fmt.startsWith("FLAC")||!FlacFile.bind(p,fd.getFileDescriptor(),fd.getStartOffset(),sizeBytes))
+                                p.setDataSource(fd);
                         }
                     }finally{documentRequest=null;}
                 }
-                else if(data!=null){sizeBytes=data.getSize();p.setDataSource(data);}
+                else if(data!=null){
+                    sizeBytes=data.getSize();
+                    MediaDataSource decoder=data.decoder();
+                    AudioHeader header=data.audio();
+                    if(header!=null)announce(header.describe(fmt),header);
+                    p.setDataSource(decoder);
+                }
                 else if(!source.startsWith("file:"))p.setDataSource(Net.url(source).toString());
                 MediaPlayer handle=p;StreamCache stream=data;String result=fmt,path=source;boolean fileSource=saved;
                 bindMs=Journal.elapsed(bindStart);
@@ -378,6 +414,18 @@ final class Deck {
             .n("measured",measured?1:0).n("cache",cache!=null&&cache.persistent()?1:0)
             .n("memory_stream",cache!=null&&!cache.persistent()?1:0));
         service.prepared(this);
+        if(service.ownsSignal(this))traceFormat(true);
+    }
+    private String loggedCodec="";
+    void traceFormat(boolean ready){
+        if(!Journal.enabled())return;
+        String fmt=ready?label:pendingLabel;
+        int split=fmt.indexOf(" · ");
+        String codec=split<0?fmt:fmt.substring(0,split);
+        if(!codec.isEmpty()&&loggedCodec.equals(codec))return;
+        loggedCodec=codec;
+        AudioHeader early=ready?null:pendingHeader;
+        Journal.audioFormat(fmt,Journal.elapsed(openedAt),flow,early==null?bits:early.bits,early==null?channels:early.channels,ready);
     }
     private void averageBitrate(){
         // File size includes container overhead. Label it as an estimate.
@@ -403,7 +451,8 @@ final class Deck {
         signalRequest=new MediaRequest();
         final String link=url;
         final StreamCache buffered=cache;
-        Net.async(epoch,signalRequest,()->{
+        MediaRequest request=signalRequest;
+        signals.execute(()->Net.run(epoch,()->request.run(()->{
             try{
                 SignalProbe probe=new SignalProbe(link,buffered,()->!closed&&Net.epoch==epoch);
                 AudioHeader data=probe.read();
@@ -420,7 +469,7 @@ final class Deck {
                 // Optional detail. Failure must not pause or replace the stream.
                 if(!closed&&Net.epoch==epoch)Journal.event("audio_header_miss",0);
             }
-        });
+        })));
     }
     private void identify(){
         if(cache!=null)metadata=cache.audio();

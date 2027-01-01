@@ -66,18 +66,24 @@ final class DownloadPanel {
             labels[i]=t.title+" · "+t.artist;
         }
         String owner=Net.uid();
+        int epoch=Net.epoch;
         new RsPrompt(host).setTitle(failed?"Ошибки загрузки":"Очередь загрузок")
             .setItems(labels,(d,i)->{
-                if(!Net.uid().equals(owner))return;
+                if(epoch!=Net.epoch||!Net.uid().equals(owner))return;
                 Track item=saved.get(i);
+                if(!Transfers.liveRow(item,failed)){host.toast("Список уже изменился");return;}
                 RsPrompt actions=new RsPrompt(host).setTitle(item.title)
-                    .setMessage(failed?"Не удалось скачать этот трек.":"Убрать трек из очереди загрузок?")
+                    .setMessage(failed?"Не удалось скачать этот трек. Выбери действие.":item.artist+"  ·  "+(i+1)+" из "+saved.size())
                     .setNeutralButton("Назад",null)
                     .setNegativeButton("Убрать",(x,t)->{
-                        if(Net.uid().equals(owner)&&!Transfers.remove(item,failed))host.toast("Список уже изменился");
+                        if(epoch==Net.epoch&&Net.uid().equals(owner)&&(!Transfers.liveRow(item,failed)||!Transfers.remove(item,failed)))host.toast("Список уже изменился");
                     });
                 if(failed)actions.setPositiveButton("Повторить",(x,t)->{
-                    if(Net.uid().equals(owner))Transfers.enqueue(Collections.singletonList(item));
+                    if(epoch==Net.epoch&&Net.uid().equals(owner)&&Transfers.liveRow(item,true))Transfers.enqueue(Collections.singletonList(item));
+                });
+                else if(i>0)actions.setPositiveButton("В начало очереди",(x,t)->{
+                    if(epoch!=Net.epoch||!Net.uid().equals(owner))return;
+                    host.toast(Transfers.prioritize(item)?"Приоритет повышен":"Список уже изменился");
                 });
                 actions.show();
             }).setNegativeButton("Закрыть",null).show();

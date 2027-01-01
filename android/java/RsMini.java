@@ -75,6 +75,7 @@ final class RsMini {
             if(song==now&&span==width&&owner==Net.epoch&&palette.equals(Art.paletteKey())&&
                 error.equals(failure)&&cover==art&&local==saved&&font==type(700)&&!host.changingSong){
                 controls.button.transport(Playback.playing());
+                controls.signal();
                 controls.strip.animationPolicy();
                 // Its thumbnail can have completed while the view was detached.
                 if(controls.cover!=null)host.artwork(controls.cover,now,144);
@@ -94,12 +95,40 @@ final class RsMini {
             host.stash(this);
         }
     }
+    static String codec(String format){
+        int sep=format.indexOf(" · ");
+        String tag=sep<0?format:format.substring(0,sep);
+        switch(tag){
+            case "FLAC":case "ALAC":case "MP3":case "AAC":case "WAV":
+            case "OGG":case "Opus":case "OPUS":case "M4A":case "PCM":return tag;
+            default:return "";
+        }
+    }
     static final class Overlay {
         Art button;
         SeekStrip strip;
         CoverView cover;
         View slide;
+        TextView badge,artist;
+        View target;
+        String description;
+        int lineWidth,revision;
+        Track owner;
+        void signal(){
+            if(owner==null||owner!=current()||Playback.signalRevision==revision)return;
+            revision=Playback.signalRevision;
+            String value=codec(Playback.formatFor(owner));
+            target.setContentDescription(value.isEmpty()?description:description+". "+value);
+            if(badge==null||value.contentEquals(badge.getText()))return;
+            badge.setText(value);
+            badge.setVisibility(value.isEmpty()?View.GONE:View.VISIBLE);
+            if(artist==null)return; // badge is on the cover, artist width is unchanged
+            ViewGroup.LayoutParams lp=artist.getLayoutParams();
+            lp.width=dp(lineWidth-(value.isEmpty()?0:43));
+            artist.setLayoutParams(lp);
+        }
         void sync(){
+            signal();
             if(button!=null)button.transport(Playback.playing());
             if(strip!=null)strip.set(Playback.elapsed(),Playback.duration(),Playback.visualSpeed());
         }
@@ -142,6 +171,28 @@ final class RsMini {
         else{
             tap.setContentDescription("Вернуться к плееру. "+description);
             tap.setOnClickListener(v->{if(reveal!=null)reveal.run();else if(m.scroll!=null)m.scroll.smoothScrollTo(0,0);});
+        }
+        if(controls!=null){
+            controls.badge=null;controls.artist=null;
+            controls.owner=failed?null:t;
+            controls.target=tap;
+            controls.description=tap.getContentDescription()==null?description:tap.getContentDescription().toString();
+            controls.revision=Playback.signalRevision-1;
+            // Keep the title and favorite/play targets at full width. Only
+            // shorten the artist when a real decoder label is available.
+            boolean onCover=cover&&(byline.isEmpty()||lineWidth<106);
+            if(!failed&&(onCover||!byline.isEmpty()&&lineWidth>=82)){
+                TextView badge=m.layer(slide,m.one("",10,800,onCover?0xffffffff:mark),38,17,0,
+                    onCover?13:start+text-38,onCover?36:bottom+(artist-17)/2);
+                badge.setAutoSizeTextTypeUniformWithConfiguration(8,10,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
+                badge.setGravity(Gravity.CENTER);
+                badge.setBackground(rounded(onCover?0xe5101015:(mark&0xffffff)|0x1d000000,dp(5)));
+                badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                badge.setVisibility(View.GONE);
+                controls.badge=badge;controls.lineWidth=lineWidth;
+                if(!onCover)controls.artist=detail;
+            }
+            controls.signal();
         }
         if(m.changingSong)RsMotion.reveal(slide,dp(8),0);
         new RsStrip(m,tap,slide,t);

@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.*;
 import android.net.Uri;
 import android.os.PersistableBundle;
+import android.os.SystemClock;
 import static app.local.yandexmusicbld.Core.*;
 
 /** Lives for one authorization request. Do not retain Android windows across
@@ -13,6 +14,10 @@ final class LoginPanel implements Net.Login {
     Dialog dialog;
     private String challenge="",failure="";
     private boolean done,ended,dirty;
+    private long validUntil;
+    private final Runnable expiry=()->{
+        if(!ended&&!done&&!challenge.isEmpty()&&SystemClock.elapsedRealtime()>=validUntil)code("",0);
+    };
     private RsLogin screenView;
     void start(Main screen){
         host=screen;
@@ -21,6 +26,8 @@ final class LoginPanel implements Net.Login {
     void attach(Main screen){
         if(ended)return;
         host=screen;
+        // elapsedRealtime also advances while Android suspends the UI timer.
+        if(!challenge.isEmpty()&&SystemClock.elapsedRealtime()>=validUntil){code("",0);return;}
         if(!dirty&&dialog!=null)return;
         render();
     }
@@ -36,28 +43,37 @@ final class LoginPanel implements Net.Login {
     private void cancel(){
         if(ended)return;
         if(!done)Net.invalidate();
+        Net.ui.removeCallbacks(expiry);
         ended=true;challenge="";closeWindow();
         if(host!=null)host.signIn=null;
         host=null;
     }
-    public void code(String value){
-        if(ended)return;
-        challenge=value;render();
+    public void code(String value,long deadline){
+        if(ended||done)return;
+        Net.ui.removeCallbacks(expiry);
+        validUntil=deadline;
+        long left=deadline-SystemClock.elapsedRealtime();
+        challenge=left>0?value:"";
+        if(!challenge.isEmpty())Net.ui.postDelayed(expiry,left);
+        render();
     }
     public void complete(String message){
         if(ended)return;
+        Net.ui.removeCallbacks(expiry);
         done=true;challenge="";failure=message;
         render();
     }
-    boolean ready(){return !ended&&!done&&!challenge.isEmpty()&&dialog!=null;}
+    boolean ready(){return !ended&&!done&&!challenge.isEmpty()&&dialog!=null&&SystemClock.elapsedRealtime()<validUntil;}
     private void copy(){
         if(!ready()||host==null)return;
         ClipData data=ClipData.newPlainText("Код входа в Яндекс",challenge);
         PersistableBundle meta=new PersistableBundle();
         meta.putBoolean("android.content.extra.IS_SENSITIVE",true);
         data.getDescription().setExtras(meta);
-        host.getSystemService(ClipboardManager.class).setPrimaryClip(data);
-        if(android.os.Build.VERSION.SDK_INT<33)host.toast("Код скопирован");
+        try{
+            host.getSystemService(ClipboardManager.class).setPrimaryClip(data);
+            if(android.os.Build.VERSION.SDK_INT<33)host.toast("Код скопирован");
+        }catch(SecurityException denied){host.toast("Буфер обмена недоступен. Введи код вручную");}
     }
     private void open(){
         if(!ready()||host==null)return;

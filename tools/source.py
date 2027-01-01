@@ -14,10 +14,12 @@ from history import current_version, installed_base
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
+    "docs/brand/sound-0.2.1.webp", "docs/screens/player-0.2.1.png", "docs/screens/signal-0.2.1.png",
     "docs/brand/fix2-0.2.0.webp", "docs/brand/fix-0.2.0.webp", "docs/brand/pc-0.2.0.webp", "docs/brand/cover-0.1.3.webp", "docs/brand/release-0.1.3.webp",
     "docs/brand/cover-0.1.2f1.webp", "docs/brand/release-0.1.2f1.webp",
     "docs/brand/cover-0.1.2.webp", "docs/brand/release-0.1.2.webp", "docs/brand/android-0.1.2.webp",
     "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png",
+    "android/flac.c", "blood/flac_mp4.h",
     "android/AndroidManifest.xml", "android/bridge.c", "android/pulse.c", "android/res/drawable-nodpi/bld_sun.webp", "android/res/drawable-nodpi/bld_logo.png",
     "android/res/drawable-nodpi/alpha_bld.webp",
     "android/assets/Manrope.ttf", "android/assets/update-wave.png", "android/assets/pulse-chrome.webp", "android/assets/pulse.frag", "android/assets/wave.agsl", "tools/paths.json", "tests/clang",
@@ -28,6 +30,7 @@ GLOBS = [
     "android/java/*.java", "android/assets/*.txt", "android/res/values*/*.xml", "android/res/drawable/*.xml", "android/res/mipmap-anydpi-*/*.xml", "blood/*.blood",
     "tests/compare.html", "tests/*.py", "tests/*.sh", "tests/*.c", "tests/*.java", "tests/java/*.java", "tests/clock/*.java",
     "desktop/README.md", "desktop/build.py", "desktop/blood/*.blood",
+    "desktop/assets/fallback.ufz", "desktop/assets/OFL-Unifont.txt",
     "desktop/assets/*.png", "desktop/assets/*.ico", "desktop/assets/**/*.svg",
     "desktop/src/**/*.c", "desktop/src/**/*.h", "desktop/src/audio/THIRD_PARTY.audio.txt",
     "desktop/src/audio/tests/README.md", "desktop/src/audio/tests/*.sh", "desktop/src/audio/tests/*.py",

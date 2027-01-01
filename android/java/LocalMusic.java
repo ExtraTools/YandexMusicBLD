@@ -22,6 +22,12 @@ final class LocalMusic {
     private final Main host;
     private final AtomicBoolean cancelled=new AtomicBoolean();
     private android.app.Dialog progress;
+    private CancellationSignal signal;
+    private long nextProgress;
+    private void cancel(){
+        cancelled.set(true);
+        if(signal!=null)signal.cancel();
+    }
     LocalMusic(Main host){this.host=host;}
     void choose(){
         if(progress!=null)return;
@@ -55,7 +61,7 @@ final class LocalMusic {
         if(uris.isEmpty())host.toast("Файлы не выбраны");else scan(null,uris);
     }
     void destroy(){
-        cancelled.set(true);
+        cancel();
         if(progress!=null){progress.dismiss();progress=null;}
     }
     // A provider with our own uid requires no grant. A normal SAF selection
@@ -75,8 +81,10 @@ final class LocalMusic {
     private void scan(Uri tree,Set<Uri> selection){
         if(progress!=null)return;
         cancelled.set(false);
+        signal=new CancellationSignal();
+        nextProgress=0;
         progress=new RsPrompt(host).setTitle("Добавление музыки").setMessage("Ищем треки…")
-            .setNegativeButton("Отмена",(d,i)->cancelled.set(true)).setOnCancelListener(d->cancelled.set(true)).show();
+            .setNegativeButton("Отмена",(d,i)->cancel()).setOnCancelListener(d->cancel()).show();
         scanner.execute(()->{
             ArrayList<Track> found=new ArrayList<>();String failure="";
             try{
@@ -97,57 +105,90 @@ final class LocalMusic {
             catch(Exception exception){failure="Не удалось прочитать список файлов";}
             String issue=failure;
             Net.ui.post(()->{
+                signal=null;
                 if(progress!=null){progress.dismiss();progress=null;}
                 if(cancelled.get()||host.isDestroyed())return;
                 if(found.isEmpty()){host.toast(issue.isEmpty()?"Аудиофайлы не найдены":issue);return;}
                 int before=library.size();Core.merge(found,true);saveLibrary();Artwork.invalidate();
                 int added=library.size()-before;
+                String limit=found.size()>=MAX?"\nДостигнут лимит. Для остальных треков выбери отдельную папку":"";
                 Journal.event("imported",added);
-                host.toast("Найдено · "+found.size()+"   Новых · "+added+(issue.isEmpty()?"":"\n"+issue));
+                host.toast("Найдено · "+found.size()+"   Новых · "+added+limit+(issue.isEmpty()?"":"\n"+issue));
                 if(host.active&&!host.page.equals("local")&&!host.rsSaved.enabled())host.go("local");
                 Offline.refresh();update();
             });
         });
     }
-    private void add(ArrayList<Track> list,Track t){
-        if(t==null)return;
+    private void add(List<Track> list,Track t){
+        if(t==null||cancelled.get())return;
         list.add(t);int count=list.size();
-        if(count%25==0)Net.ui.post(()->{if(progress!=null&&!cancelled.get())((android.widget.TextView)progress.findViewById(android.R.id.message)).setText("Найдено треков · "+count);});
+        if(count%25!=0)return;
+        long now=SystemClock.uptimeMillis();
+        if(now<nextProgress)return;
+        nextProgress=now+250;
+        Net.ui.post(()->{
+            if(progress==null||cancelled.get())return;
+            TextView counter=progress.findViewById(android.R.id.message);
+            if(counter!=null)counter.setText("Найдено треков · "+count);
+        });
     }
     private void audioStore(List<Track> dest){
         Uri audio=MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
         String[] columns={"_id","title","artist","duration","mime_type","_display_name","_size"};
-        try(Cursor row=app.getContentResolver().query(audio,columns,"is_music != 0",null,"date_added DESC")){
+        HashSet<Long> seen=new HashSet<>();
+        try(Cursor row=app.getContentResolver().query(audio,columns,"is_music != 0",null,"date_added DESC",signal)){
             if(row==null)return;
             while(!cancelled.get()&&row.moveToNext()&&dest.size()<MAX){
-                String uri=ContentUris.withAppendedId(audio,row.getLong(0)).toString();
+                long key=row.getLong(0);
+                if(key<0||!seen.add(key))continue;
+                long bytes=row.getColumnCount()>6&&!row.isNull(6)?row.getLong(6):-1;
+                if(bytes==0)continue;
+                String uri=ContentUris.withAppendedId(audio,key).toString();
                 String title=row.getString(1),artist=row.getString(2),mime=row.getString(4);
                 if(title==null||title.isEmpty())title=row.getString(5);
-                if(artist==null||artist.equals("<unknown>"))artist="На устройстве";
-                String label=call("audioLabel","mime",mime);
-                if(!label.isEmpty())dest.add(Track.document(uri,title,artist,label,Math.max(0,row.getInt(3)),row.getColumnCount()>6?row.getLong(6):0));
+                if(title==null||title.trim().isEmpty())title="Без названия";
+                if(artist==null||artist.trim().isEmpty()||artist.equals("<unknown>"))artist="На устройстве";
+                String label=call("audioLabel","mime",mime==null?"":mime.toLowerCase(Locale.ROOT));
+                if(!label.isEmpty())add(dest,Track.document(uri,title,artist,label,duration(row.getString(3)),bytes));
             }
         }
     }
     private void folder(Uri base,ArrayList<Track> found){
-        ArrayDeque<String> pending=new ArrayDeque<>();Set<String> seen=new HashSet<>();
+        ArrayDeque<String> pending=new ArrayDeque<>();Set<String> seen=new HashSet<>(),songs=new HashSet<>();
         pending.add(DocumentsContract.getTreeDocumentId(base));
         int inspected=0;
         while(!pending.isEmpty()&&!cancelled.get()&&found.size()<MAX&&inspected<MAX*3){
             String key=pending.removeFirst();
             if(!seen.add(key))continue;
             Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(base,key);
-            try(Cursor c=app.getContentResolver().query(children,new String[]{COLUMN_DOCUMENT_ID,COLUMN_DISPLAY_NAME,COLUMN_MIME_TYPE},null,null,null)){
+            try(Cursor c=app.getContentResolver().query(children,new String[]{COLUMN_DOCUMENT_ID,COLUMN_DISPLAY_NAME,COLUMN_MIME_TYPE},null,null,null,signal)){
                 if(c==null)continue;
                 while(c.moveToNext()&&!cancelled.get()&&found.size()<MAX&&++inspected<=MAX*3){
                     String id=c.getString(0),name=c.getString(1),mime=c.getString(2);
                     if(id==null||mime==null||name==null||name.startsWith("."))continue;
-                    if(MIME_TYPE_DIR.equals(mime))pending.addLast(id);
-                    else if(mime.startsWith("audio/")||mime.equals("application/ogg")||mime.equals("application/flac"))
+                    mime=mime.toLowerCase(Locale.ROOT);
+                    if(MIME_TYPE_DIR.equals(mime)){pending.addLast(id);continue;}
+                    if(candidate(mime,name)&&songs.add(id))
                         add(found,metadata(DocumentsContract.buildDocumentUriUsingTree(base,id),name));
                 }
             }catch(Exception e){Journal.event("folder_unavailable",0);}
         }
+    }
+    static boolean candidate(String mime,String name){
+        if(mime.startsWith("audio/")||mime.equals("application/ogg")||mime.equals("application/flac"))return true;
+        if(!mime.equals("application/octet-stream")&&!mime.isEmpty())return false;
+        int dot=name.lastIndexOf('.');
+        if(dot<=0)return false;
+        switch(name.substring(dot).toLowerCase(Locale.ROOT)){
+            case ".flac":case ".mp3":case ".m4a":case ".wav":case ".ogg":case ".oga":case ".opus":case ".aac":return true;
+            default:return false;
+        }
+    }
+    static int duration(String raw){
+        try{
+            long value=Long.parseLong(raw);
+            return value>0&&value<=Integer.MAX_VALUE?(int)value:0;
+        }catch(NumberFormatException missing){return 0;}
     }
     static Track metadata(Uri uri,String fallback){
         if(!"content".equals(uri.getScheme()))return null;
@@ -175,8 +216,9 @@ final class LocalMusic {
             if(name==null)try(Cursor row=app.getContentResolver().query(uri,new String[]{"_display_name"},null,null,null)){
                 if(row!=null&&row.moveToFirst())name=row.getString(0);
             }catch(RuntimeException ignored){/* The audio is still playable without a display name. */}
-            return Track.document(uri.toString(),name==null?"Без названия":name,artist==null?"На устройстве":artist,label,
-                duration==null?0:Integer.parseInt(duration),bytes);
+            return Track.document(uri.toString(),name==null||name.trim().isEmpty()?"Без названия":name,
+                artist==null||artist.trim().isEmpty()||artist.equals("<unknown>")?"На устройстве":artist,label,
+                duration(duration),bytes);
         }catch(Exception unavailable){return null;}
         finally{try{m.release();}catch(Exception ignored){}}
     }

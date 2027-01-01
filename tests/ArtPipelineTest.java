@@ -373,7 +373,22 @@ public final class ArtPipelineTest {
         if(verify){offline();detached();scrolling();identity();}
         saturated(verify,false);saturated(verify,true);
         if(verify){resumeDetail(true);resumeDetail(false);resumePortrait();sharedLegacy();sharedRows();}
-        if(verify)System.out.println("Artwork pipeline OK");
+        if(verify){
+            Artwork.trim(true);
+            Artwork.pressure(10);
+            Track a=track(8091),b=track(8092);
+            fixture(ArtKey.source(a),1600);fixture(ArtKey.source(b),1600);
+            CoverView one=bind(a,1100),two=bind(b,1100);
+            ImageView.nextFrame();
+            check(Workers.ready.size()==1,"reduced thumbnail concurrency");
+            drain();
+            check(bitmap(one).getWidth()<=832&&bitmap(two).getWidth()<=832,"memory warning decode budget");
+            android.os.SystemClock.now+=61000;
+            Artwork.pressure(20);
+            CoverView recovered=bind(a,1100);drain();
+            check(bitmap(recovered).getWidth()>832,"recover after pressure, ignore UI hidden");
+            System.out.println("Artwork pipeline OK");
+        }
     }
 }
 

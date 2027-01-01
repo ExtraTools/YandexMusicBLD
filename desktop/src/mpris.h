@@ -48,20 +48,21 @@ static struct {
 #undef MP_DECLARE
     void *lib;
     sd_bus *bus;
-    int owned,broken,stopped,volume,changed,seeked;
+    int owned,broken,stopped,volume,changed,seeked,shuffle,loop;
     uint64_t serial;
     int64_t seek_us,last_length;
     const char *last_status;
     char title[1024],artist[1024],track[96];
 } mp;
 
-enum { MP_STATUS=1, MP_TRACK=2, MP_VOLUME=4 };
+enum { MP_STATUS=1, MP_TRACK=2, MP_VOLUME=4, MP_ORDER=8 };
 #define MP_ROOT_FIELDS(X) \
  X(CanQuit,b,0,read) X(CanRaise,b,0,read) X(HasTrackList,b,0,read) \
  X(Identity,s,0,read) X(DesktopEntry,s,0,read) \
  X(SupportedUriSchemes,as,0,read) X(SupportedMimeTypes,as,0,read)
 #define MP_PLAYER_FIELDS(X) \
  X(PlaybackStatus,s,MP_STATUS,read) X(Metadata,a{sv},MP_TRACK,read) \
+ X(LoopStatus,s,MP_ORDER,readwrite) X(Shuffle,b,MP_ORDER,readwrite) \
  X(Volume,d,MP_VOLUME,readwrite) X(Position,x,0,read) X(Rate,d,0,read) \
  X(MinimumRate,d,0,read) X(MaximumRate,d,0,read) \
  X(CanControl,b,0,read) X(CanPlay,b,0,read) X(CanPause,b,MP_STATUS,read) \
@@ -126,6 +127,13 @@ static void mp_set_track(const char *text){
 
 static int mp_command(const char *cmd,const char *s){
     if(equal(cmd,"media"))mp_set_track(s);
+    else if(equal(cmd,"mediaOrder")){
+        int loop=s[0]=='1'?1:s[0]=='2'?2:0;
+        int shuffle=*s&&s[1]=='1';
+        if(mp.loop!=loop||mp.shuffle!=shuffle){
+            mp.loop=loop;mp.shuffle=shuffle;mp.changed|=MP_ORDER;
+        }
+    }
     else if(equal(cmd,"mediaVolume")){
         /* The host sends an integer percentage. Keep the X11 adapter usable
          * on glibc 2.34 too: atoi under _GNU_SOURCE can import C23 strtol. */
@@ -159,12 +167,14 @@ static int mp_value(MpMessage *m,const char *k,const char *type){
     }else if(equal(type,"b")){
         int b=1;
         if(equal(k,"HasTrackList"))b=0;
+        if(equal(k,"Shuffle"))b=mp.shuffle;
         if(equal(k,"CanSeek"))b=mp_seekable();
         if(equal(k,"CanGoNext")||equal(k,"CanGoPrevious")||equal(k,"CanPause"))b=mp.track[0]!=0;
         MP_TRY(mp.message_append(m,"b",b));
     }else if(equal(type,"s")){
         const char *s=equal(k,"Identity")?"Яндекс Музыка BLD":
-            equal(k,"DesktopEntry")?"io.github.ExtraTools.YandexMusicBLD":mp_status();
+            equal(k,"DesktopEntry")?"io.github.ExtraTools.YandexMusicBLD":
+            equal(k,"LoopStatus")?(mp.loop==1?"Track":mp.loop==2?"Playlist":"None"):mp_status();
         MP_TRY(mp.message_append(m,"s",s));
     }else if(equal(type,"d")){
         MP_TRY(mp.message_append(m,"d",equal(k,"Volume")?mp.volume/100.0:1.0));
@@ -213,6 +223,19 @@ static int mp_props(MpMessage *m,const char *method){
         if(!f->key)return mp_error(m,"org.freedesktop.DBus.Error.UnknownProperty");
     }
     if(set){
+        if(equal(key,"LoopStatus")){
+            const char *v=NULL;
+            if(mp.message_enter_container(m,'v',"s")<=0||mp.message_read(m,"s",&v)<=0)return MP_BAD(m);
+            if(equal(v,"Track"))return mp_event(m,"setRepeat","one");
+            if(equal(v,"Playlist"))return mp_event(m,"setRepeat","all");
+            if(equal(v,"None"))return mp_event(m,"setRepeat","off");
+            return MP_BAD(m);
+        }
+        if(equal(key,"Shuffle")){
+            int yes=0;
+            if(mp.message_enter_container(m,'v',"b")<=0||mp.message_read(m,"b",&yes)<=0)return MP_BAD(m);
+            return mp_event(m,"setShuffle",yes?"1":"0");
+        }
         double vol;
         if(!equal(key,"Volume"))return mp_error(m,"org.freedesktop.DBus.Error.PropertyReadOnly");
         if(mp.message_enter_container(m,'v',"d")<=0||mp.message_read(m,"d",&vol)<=0||!isfinite(vol))

@@ -64,7 +64,19 @@ public final class ReleaseDigitsTest {
         same("FIX to FIX2 keeps chrome accents",6,ReleaseDigits.mask(
             ReleaseDigits.titleNumber(name),ReleaseDigits.titleNumber(next),6));
         same("new package despite same chrome",8,ReleaseDigits.changes(name,next));
-        for(String ordinary:new String[]{"0.2.0","0.2.0.10","0.2.0.1f1","0.2.0.2f1","0.2.1.1","0.1.2f1"}){
+        same("next fix before install","0.2.1 FIX",ReleaseDigits.label("0.2.1.1"));
+        same("future fix","0.2.0 FIX10",ReleaseDigits.label("0.2.0.10"));
+        same("explicit fix","0.2.0 FIX",ReleaseDigits.label("0.2.0fix"));
+        same("explicit fix one","0.2.0 FIX",ReleaseDigits.label("0.2.0FIx1"));
+        same("explicit fix two","0.2.0 FIX2",ReleaseDigits.label("0.2.0Fix2"));
+        same("explicit fix bar","0.2.0",ReleaseDigits.titleNumber("0.2.0FIX999"));
+        for(String bad:new String[]{"0.2.0fix0","0.2.0FIX01","0.2.0.1fix2","0.0.0fix","0.2.0fix1000"})
+            same("invalid word fix "+bad,"",ReleaseDigits.base(bad));
+        same("future digits","0.2.1",ReleaseDigits.titleNumber("0.2.1.7"));
+        same("technical rank intact","0.2.1.7",ReleaseDigits.base("0.2.1.7"));
+        same("literal suffix","0.1.2 F1",ReleaseDigits.label("0.1.2f1"));
+        same("fourth and letter","0.2.0.2 F1",ReleaseDigits.label("0.2.0.2f1"));
+        for(String ordinary:new String[]{"0.2.0","0.2.0.0"}){
             same("no alias for "+ordinary,ordinary,ReleaseDigits.label(ordinary));
             same("ordinary chrome "+ordinary,ReleaseDigits.base(ordinary),ReleaseDigits.titleNumber(ordinary));
         }

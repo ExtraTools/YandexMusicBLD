@@ -113,6 +113,9 @@ final class UpdateMirrorTest {
         check(read(make("broken","ok"),false,true).equals("github"));
         check(read(make(other,"forbidden"),false,true).equals("github"));
         UpdateMirror good=make(pair,"ok");
+        check(UpdateMirror.prefer(good,()->false,s->s==null?23:22,x->true,(a,b)->a>=b)==23);
+        check(UpdateMirror.prefer(good,()->false,s->s==null?22:23,x->true,(a,b)->a>=b)==23);
+        check(UpdateMirror.prefer(good,()->false,s->s==null?"git":"vps",x->true,(a,b)->true).equals("vps"));
         watch(good,other);
         check(read(good,false,true).equals("mirror"));
         check(read(good,true,true).equals("github"));

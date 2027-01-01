@@ -4,9 +4,7 @@ fn preference(s:PcState,key:str,label:str,icon:str,value:str,x:i32,y:i32,w:i32) 
     if Host.hot(key)>0 { solid(x,y-26,w,52,13,s.c.hover) }
     glyph(icon,x+26,y,22,s.c.quiet)
     put(label,x+52,y,w-270,16,1,s.c.text)
-    if key=="updates" {
-        fixLabelPc(s,"0.2.0",value,x+w-47,y,14,s.c.quiet,true)
-    } else {rightLabel(value,x+w-240,y,193,14,1,s.c.quiet)}
+    rightLabel(value,x+w-240,y,193,14,1,s.c.quiet)
     glyph("right",x+w-23,y,17,s.c.quiet)
     click(key,x,y-26,w,52)
 }
@@ -29,7 +27,7 @@ fn settingsPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     let edge=clampPc(w/17,30,87)
     let box=x+edge
     let content=w-edge*2
-    let height=792i32
+    let height=955i32
     let start=y+77
     s.maxScroll=clampPc(height-(bottom-start),0,10000)
     s.scroll=clampPc(s.scroll,0,s.maxScroll)
@@ -50,6 +48,7 @@ fn settingsPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
         button(s,"profile","Профиль","",box+content-154,t+63,128,42,false)
     }
     put("Оформление",box,t+161,245,21,2,s.c.text)
+    button(s,"performance",if s.economy {"Экономия"} else {"Оптимизация"},"bolt",box+content-184,t+161,184,39,s.economy)
     let themes=["dark","amoled","light"]
     let each=(content-24)/3
     for i in 0..3 {
@@ -71,18 +70,20 @@ fn settingsPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     preference(s,"eq","Эквалайзер","same",if s.eq==0 {"Выключен"} else {"Включён"},box+5,t+415,content-10)
     preference(s,"folderPick","Музыка на компьютере","folder",pcCount(s.local.len()),box+5,t+469,content-10)
     put("Приложение",box,t+545,245,21,2,s.c.text)
-    solid(box,t+573,content,173,16,s.c.surface)
+    solid(box,t+573,content,335,16,s.c.surface)
     flipSetting(s,"motion","Жидкий металл и анимации","bolt",s.animations,box+5,t+605,content-10)
     flipSetting(s,"notify","Показывать уведомления","info",s.notices,box+5,t+659,content-10)
-    preference(s,"updates","Обновления","refresh","·   Сборка 20",box+5,t+713,content-10)
+    preference(s,"updates","Обновления","refresh","0.2.1   ·   Сборка 21",box+5,t+713,content-10)
+    preference(s,"journal","Журнал диагностики","info","Просмотр и отправка",box+5,t+767,content-10)
+    flipSetting(s,"rememberQueue","Запоминать очередь и позицию","queue",s.rememberQueue,box+5,t+821,content-10)
+    preference(s,"outputs","Вывод звука","volume",s.outputName,box+5,t+875,content-10)
     Host.clip(0,0,s.width,s.height)
     versionPc(s,x+w-196,y+23,130,32,true)
     click("updates",x+w-201,y+16,141,46)
     circleBtn(s,"updates","refresh",x+w-40,y+39,37,21,2)
     scrollBar(s,start,bottom-16,x+w-12)
 }
-// The fourth field stays numeric in release IDs. Use the same italic mark
-// in the banner, history and small captions on both platforms.
+// Only the history rows use the red FIX artwork.
 fn fixWidthPc(h:i32,second:bool) -> i32 {
     if second {h*16/5} else {h*12/5}
 }
@@ -95,25 +96,46 @@ fn fixPc(x:i32,y:i32,h:i32,light:bool,outline:bool,second:bool) needs { Host } {
     let ink=if light {0xbe1530u32} else {0xff4658u32}
     let _mark=Host.image(icon,x,y,w,h,0,ink,255)
 }
-fn fixLabelPc(s:PcState,prefix:str,suffix:str,x:i32,y:i32,size:i32,ink:u32,right:bool) needs { Host } {
-    let h=size*3/4
-    let a=measure(prefix,size,1)
-    let b=measure(suffix,size,1)
-    let w=fixWidthPc(h,true)
-    let left=if right {x-a-w-b-10} else {x}
-    put(prefix,left,y,a+2,size,1,ink)
-    fixPc(left+a+4,y-h/2,h,s.c.light,false,true)
-    if suffix!="" {put(suffix,left+a+w+10,y,b+2,size,1,ink)}
+// Keep the signed package version and URLs untouched. Only labels split
+// off a letter or a numeric hotfix. The hero uses the first field.
+fn pcVersionLabel(v:str) -> str {
+    if versionRank(v,false).base==0 {return v.clone()}
+    let i=0u64
+    while i<v.len() {
+        let c=v.byte(i)
+        if c!=46 && (c<48 || c>57) {
+            let serial=wordFix(v[i..])
+            if serial==1 {return "${v[..i]} FIX"}
+            if serial>1 {return "${v[..i]} FIX$serial"}
+            let letter=std.bytes.Bytes.with_capacity(1)
+            letter.push_byte(if c>=97 {c-32} else {c})
+            let tag=letter.to_str() ?? ""
+            return "${v[..i]} $tag${v[i+1..]}"
+        }
+        i=i+1
+    }
+    let parts=v.split(".")
+    if parts.len()!=4 || parts[3]=="0" {return v.clone()}
+    let suffix=if parts[3]=="1" {"FIX"} else {"FIX${parts[3]}"}
+    "${parts[0]}.${parts[1]}.${parts[2]} $suffix"
+}
+test "display-only release suffixes in the desktop updater" {
+    assert pcVersionLabel("0.2.1")=="0.2.1"
+    assert pcVersionLabel("0.2.1.1")=="0.2.1 FIX"
+    assert pcVersionLabel("0.2.1.23")=="0.2.1 FIX23"
+    assert pcVersionLabel("0.2.1f1")=="0.2.1 F1"
+    assert pcVersionLabel("0.2.1Fix2")=="0.2.1 FIX2"
+    assert pcVersionLabel("0.2.1fix1")=="0.2.1 FIX"
+    assert pcVersionLabel("0.3.2.3A5")=="0.3.2.3 A5"
 }
 fn versionPc(s:PcState,x:i32,y:i32,maxWidth:i32,h:i32,small:bool) needs { Host } {
-    let pending=!small && s.updateName!="" && s.updateName!="0.2.0.2"
-    let version=if pending {s.updateName.clone()} else {"0.2.0"}
-    let before=if pending {"0.2.0.2"} else {"0.1.3"}
+    let pending=!small && s.updateName!="" && s.updateName!="0.2.1"
+    let version=if pending {pcPair(pcVersionLabel(s.updateName),32).0} else {"0.2.1"}
+    let before=if pending {"0.2.1"} else {"0.2.0"}
     let fields=version.split(".")
     let prior=before.split(".")
     // Budget the star, suffix and gaps together so long releases also fit.
     let units=if small {0i32} else {274i32}
-    if !pending {units=units+fixWidthPc(66,true)+8}
     for i in 0..version.len() {
         let b=version.byte(i)
         units=units+if b==46 {48i32} else if b==49 {75i32} else {124i32}
@@ -131,24 +153,11 @@ fn versionPc(s:PcState,x:i32,y:i32,maxWidth:i32,h:i32,small:bool) needs { Host }
         }
         let digits=fields[i]
         for j in 0..digits.len() {
-            if digits.byte(j)<48 || digits.byte(j)>57 {
-                let suffix=digits[j..].clone()
-                let size=scale/4
-                let span=measure(suffix,size,2)+4
-                put(suffix,pos,top+scale*7/10,span,size,2,0xff4658)
-                pos=pos+span
-                break
-            }
             let ch=digits[j..j+1]
             let w=scale*if ch=="1" {75} else {124}/176
             let _ok=pic("@digits/$kind-$ch",pos,top,w,scale,0)
             pos=pos+w+2
         }
-    }
-    if !pending {
-        let high=scale*66/176
-        fixPc(pos+scale/22,top+scale*80/176,high,small && s.c.light,!small,true)
-        pos=pos+scale/22+fixWidthPc(high,true)
     }
     if !small {
         let _ok=pic("@digits/alpha-star",pos+scale/18,top,scale*3/2,scale,0)
@@ -157,20 +166,46 @@ fn versionPc(s:PcState,x:i32,y:i32,maxWidth:i32,h:i32,small:bool) needs { Host }
 fn releaseRowPc(s:PcState,x:i32,y:i32,w:i32,key:str) needs { Host } {
     let current=key=="fold"
     let fix=key=="foldFix"
-    let open=if current {!s.folded} else if fix {s.fixOpen} else {s.priorOpen}
+    let second=key=="foldFix2"
+    let open=if current {!s.folded} else if fix {s.fixOpen} else if second {s.fix2Open} else {s.priorOpen}
     if Host.hot(key)>0 {solid(x,y,w,42,14,s.c.hover)}
     solid(x+4,y+14,14,14,7,if current {s.c.mark} else {s.c.faded})
-    put("0.2.0",x+35,y+21,84,22,2,s.c.text)
-    if current || fix {fixPc(x+98,y+14,15,s.c.light,false,current)}
-    let start=if current || fix {x+112+fixWidthPc(15,current)} else {x+111}
-    let label=if current {"Только Android"} else if fix {"Android и ПК"} else {"Только ПК"}
+    put(if current {"0.2.1"} else {"0.2.0"},x+35,y+21,84,22,2,s.c.text)
+    if second || fix {fixPc(x+98,y+14,15,s.c.light,false,second)}
+    let start=if second || fix {x+112+fixWidthPc(15,second)} else {x+111}
+    let label=if second {"Только Android"} else if fix || current {"Android и ПК"} else {"Только ПК"}
     let width=measure(label,14,1)+32
-    let color=if current {if s.c.light {0x08754cu32} else {0x62edb2u32}} else if fix {s.c.mark} else if s.c.light {0x104e91u32} else {0x9ccaffu32}
-    let tint=if current {0x19b77bu32} else if fix {s.c.tint} else {0x448efau32}
+    let color=if second {if s.c.light {0x08754cu32} else {0x62edb2u32}} else if fix || current {s.c.mark} else if s.c.light {0x104e91u32} else {0x9ccaffu32}
+    let tint=if second {0x19b77bu32} else if fix || current {s.c.tint} else {0x448efau32}
     Host.box(start,y+6,width,30,15,tint,if s.c.light {48} else {36})
     center(label,start,y+21,width,14,1,color)
     glyph(if open {"up"} else {"down"},x+w-16,y+21,19,s.c.quiet)
     click(key,x,y,w,42)
+}
+fn offeredReleasePc(s:PcState,x:i32,y:i32,w:i32,height:i32) needs { Host } {
+    let (version,suffix)=pcPair(pcVersionLabel(s.updateName),32)
+    let room=clampPc(measure(version,22,2)+6,64,w-208)
+    solid(x+4,y+14,14,14,7,0x52f6bb)
+    if Host.hot("foldAvailable")>0 {solid(x+26,y,w-26,42,12,s.c.hover)}
+    put(version,x+35,y+21,room,22,2,s.c.text)
+    let start=x+39+room
+    if suffix=="FIX" || suffix=="FIX2" {
+        fixPc(start,y+14,15,s.c.light,false,suffix=="FIX2")
+        start=start+fixWidthPc(15,suffix=="FIX2")+15
+    } else if suffix!="" {
+        let span=measure(suffix,18,2)+10
+        put(suffix,start,y+21,span,18,2,if s.c.light {0xbe1530u32} else {0xff4658u32})
+        start=start+span
+    }
+    let source="Сборка ${s.updateBuild} · ${s.updateSource}"
+    put(source,start,y+21,w-(start-x)-37,14,1,s.c.quiet)
+    glyph(if s.updateFolded {"down"} else {"up"},x+w-16,y+21,19,s.c.quiet)
+    click("foldAvailable",x,y,w,42)
+    if !s.updateFolded {
+        let body=if s.updateNotes!="" {s.updateNotes.clone()} else {"Подробности на странице выпуска"}
+        let _bottom=paragraphs(body,x+35,y+59,w-49,if height<125 {2u64} else {3u64},15,s.c.quiet)
+    }
+    Host.box(x+10,y+31,2,height-20,1,s.c.quiet,105)
 }
 fn updatesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     let left=x+37
@@ -184,7 +219,9 @@ fn updatesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     let banner=if compact {clampPc(visible-204,88,154)} else {clampPc(visible-266,128,218)}
     let currentHeight=if s.folded {54i32} else if compact {100i32} else {142i32}
     let fixHeight=if !s.fixOpen {54i32} else if compact {100i32} else {142i32}
-    let total=banner+heading+currentHeight+fixHeight+if s.priorOpen {174i32} else {46i32}
+    let secondHeight=if !s.fix2Open {54i32} else if compact {100i32} else {142i32}
+    let offered=if s.updateName=="" {0i32} else if s.updateFolded {54i32} else if compact {106i32} else {132i32}
+    let total=banner+heading+offered+currentHeight+secondHeight+fixHeight+if s.priorOpen {174i32} else {46i32}
     s.maxScroll=clampPc(total-visible,0,5000)
     s.scroll=clampPc(s.scroll,0,s.maxScroll)
     let top=view-s.scroll
@@ -193,7 +230,7 @@ fn updatesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     Host.clip(left,view,area,visible)
     solid(left,top,area,banner,20,0x0b0b0f)
     let _silk=pic("@silk",left,top,area,banner,20)
-    let caption=if s.updateName=="" || s.updateName=="0.2.0.2" {"$platform   /   Сборка 20"} else {"Доступно для $platform"}
+    let caption=if s.updateName=="" || s.updateName=="0.2.1" {"$platform   /   Сборка 21"} else {"Доступно для $platform"}
     let badge=measure(caption,14,1)+26
     let bx=if compact {left+area-badge-20} else {left+22}
     let mid=if compact {top+banner/2} else {top+banner-28}
@@ -205,15 +242,25 @@ fn updatesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     let hist=top+banner+heading/2
     put("История версий",left,hist,area-205,22,2,s.c.text)
     button(s,"releases","Выпуски на GitHub","link",left+area-195,hist,195,39,false)
-    let start=top+banner+heading
-    let fixStart=start+currentHeight
+    if offered>0 {offeredReleasePc(s,left,top+banner+heading,area,offered)}
+    let start=top+banner+heading+offered
+    let secondStart=start+currentHeight
+    let fixStart=secondStart+secondHeight
     let prior=fixStart+fixHeight
     Host.box(left+10,start+31,2,currentHeight-20,1,s.c.quiet,105)
+    Host.box(left+10,secondStart+31,2,secondHeight-20,1,s.c.quiet,105)
     Host.box(left+10,fixStart+31,2,fixHeight-20,1,s.c.quiet,105)
     releaseRowPc(s,left,start,area,"fold")
     if !s.folded {
-        if !compact {put("Настройки обновлений на Android",left+35,start+62,area-48,16,1,s.c.text)}
+        if !compact {put("Звук, обложки и диагностика",left+35,start+62,area-48,16,1,s.c.text)}
         let note=if compact {start+54} else {start+90}
+        put("FLAC в MP4, адаптивный кэш и точная громкость",left+35,note,area-48,15,0,s.c.quiet)
+        put("Больше языков и обложек. В настройках появился журнал",left+35,note+if compact {23} else {27},area-48,15,0,s.c.quiet)
+    }
+    releaseRowPc(s,left,secondStart,area,"foldFix2")
+    if s.fix2Open {
+        if !compact {put("Настройки обновлений на Android",left+35,secondStart+62,area-48,16,1,s.c.text)}
+        let note=if compact {secondStart+54} else {secondStart+90}
         put("Уведомления о выпусках включены по умолчанию на Android",left+35,note,area-48,15,0,s.c.quiet)
         put("Для Windows и Linux изменился только номер версии",left+35,note+if compact {23} else {27},area-48,15,0,s.c.quiet)
     }
@@ -233,9 +280,12 @@ fn updatesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     }
     Host.clip(0,0,s.width,s.height)
     scrollBar(s,view,end,x+w-12)
-    if s.updateState=="" {fixLabelPc(s,"BLD 0.2.0","для $platform",left,by,15,s.c.quiet,false)}
+    if s.updateState=="" {put("BLD 0.2.1 для $platform",left,by,area-278,15,1,s.c.quiet)}
     else {put(s.updateState,left,by,area-278,15,1,s.c.quiet)}
-    if s.updateName!="" {button(s,"releaseOpen","Открыть выпуск","link",left+area-264,by,264,50,true)}
+    if s.updateName!="" {
+        if !s.checking {circleBtn(s,"releaseCheck","refresh",left+area-238,by,44,21,2)}
+        button(s,"releaseOpen","Открыть выпуск","link",left+area-210,by,210,50,true)
+    }
     else {button(s,"releaseCheck",if s.checking {"Проверяем…"} else {"Проверить обновления"},"",left+area-263,by,263,50,true)}
 }
 fn notesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {

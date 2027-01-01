@@ -24,6 +24,7 @@ BldService *bld_create(const BldOptions *options){
 }
 void bld_destroy(BldService *s){
     if(!s)return;
+    free(s->index[0]);free(s->index[1]);
     platform_done(s);free(s->data_dir);free(s->cache_dir);wipe(s,sizeof *s);free(s);
 }
 void bld_cancel(BldService *s){
@@ -196,6 +197,7 @@ int bld_login(BldService *s,BldCode show,void *user,BldText *account){
     }
     TRY(read_keys(&next,token.data));
     TRY(authenticate(s,&next,account));
+    if(interrupted(s)){rc=BLD_CANCELLED;goto done;}
     TRY(store_save(s,&next));
     s->auth=next;
 done:

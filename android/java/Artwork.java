@@ -157,7 +157,17 @@ final class Artwork {
     // Values are keys, not second references to large bitmaps.
     private static final android.util.LruCache<String,String> previews=new android.util.LruCache<>(256);
     // Tiny covers, notifications and the mini-player share one bitmap.
+    private static volatile long reducedUntil;
+    static void pressure(int level){
+        // UI_HIDDEN is a visibility change, not a RAM warning.
+        if(level>=10&&level!=20)reducedUntil=Math.max(reducedUntil,
+            android.os.SystemClock.elapsedRealtime()+(level>=15?120000L:60000L));
+    }
+    private static boolean reduced(){
+        return on("eco")||android.os.SystemClock.elapsedRealtime()<reducedUntil;
+    }
     private static int bucket(int size){
+        if(reduced())size=Math.min(520,size);
         return size<=THUMBNAIL?THUMBNAIL:size<=520?520:size<=800?800:1100;
     }
     static void trim(boolean severe){
@@ -332,6 +342,7 @@ final class Artwork {
         try{
             String url=address;
             if(address.contains("%%")){
+                if(reduced())size=Math.min(520,size);
                 int tile=size<=200?200:size<=520?400:size<=800?600:1000;
                 String shape=address.contains("/get-music-feed-promotion/")?"m1000x1000":tile+"x"+tile;
                 url=address.replace("%%",shape);
@@ -508,7 +519,10 @@ final class Artwork {
         pump(null);
     }
     private static void pump(Job prior){
-        while(reading.size()<3){
+        // Keep a slot for now-playing artwork. Under memory pressure,
+        // restrict new list work, without cancelling useful reads or hits.
+        final int rows=reduced()?1:2;
+        while(reading.size()<=rows){
             Job choice=null;
             int best=0;
             boolean share=false;
@@ -518,7 +532,7 @@ final class Artwork {
                 // A continuation decodes the bytes we just fetched. It can
                 // finish in the same slot without starting a third list I/O.
                 // The current track and notification always take precedence.
-                if(!ready&&job.priority()==1&&(reading.size()>=2||choice!=null))continue;
+                if(!ready&&job.priority()==1&&(reading.size()>=rows||choice!=null))continue;
                 if(reading.containsKey(job.source))continue;
                 if(!job.live()){it.remove();continue;}
                 if(!ready&&job.deferred&&job.track.cover.equals(deferredCover))continue;
@@ -528,7 +542,7 @@ final class Artwork {
                 }
                 if(best==3)break;
             }
-            if(choice==null||reading.size()>=2&&best<2)return;
+            if(choice==null||reading.size()>=rows&&best<2)return;
             // A second resolution can use the bytes without another network
             // or disk read, even when persistent cover storage is disabled.
             Job selected=choice;

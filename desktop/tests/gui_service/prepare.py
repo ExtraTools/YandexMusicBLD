@@ -26,7 +26,7 @@ def sync(a,b):
     if any(p.is_symlink() for p in a.rglob('*')):raise SystemExit('Expected plain source directory')
     if b.exists():shutil.rmtree(b)
     shutil.copytree(a,b)
-for name in ['src','vendor','blood']:sync(desk/name,copy/name)
+for name in ['src','vendor','blood','tools']:sync(desk/name,copy/name)
 sync(desk.parent/'blood',work/'blood')
 if args.assets:
     sync(args.assets.resolve(),dist/'assets')
@@ -118,10 +118,10 @@ with header.open('w') as f:
         f.write('static const char *const fixture_'+label+'[]={\n')
         for row in rows:f.write(encode(row if isinstance(row,str) else encode(row))+',\n')
         f.write('};\n')
-tag='v0.2.1-build21'
+tag='v0.2.1.1-build22'
 updates=[dict(tag_name='v0.9.9-build88',draft=False,prerelease=False,assets=[dict(name='mobile.apk',size=72000)]),
          dict(tag_name=tag,draft=False,prerelease=False,html_url=f'https://github.com/ExtraTools/YandexMusicBLD/releases/tag/{tag}',
-              body='- Тестовая карточка обновления\n- Установка отключена',assets=[dict(name='YandexMusicBLD-0.2.1-Linux-x86_64.tar.gz',state='uploaded',size=10763452)])]
+              body='- Тестовая карточка обновления\n- Установка отключена',assets=[dict(name='YandexMusicBLD-0.2.1.1-Linux-x86_64.tar.gz',state='uploaded',size=10763452)])]
 article=('<p>Длинная статья для проверки колеса мыши и клавиатуры.</p>'+
          ''.join(f'<p>Раздел {n}. В каталоге есть записи, подборки и альбомы. Откройте первую карточку и вернитесь к результатам поиска.</p>' for n in range(1,13))+
          '<p>Конец статьи. Переход к обновлениям остаётся доступен.</p>')

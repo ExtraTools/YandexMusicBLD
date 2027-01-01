@@ -11,6 +11,10 @@ static int zone(const char *host,const char *suffix) {
 }
 int allowed_url(Audience kind,const char *url) {
     if(!ascii_token(url,16384)||strncmp(url,"https://",8)||strpbrk(url,"#\\\"")) return 0;
+    if(kind==REPORT){
+        size_t n=strlen(svc_mirror);
+        return n && *svc_anchor && *svc_pin && !strncmp(url,svc_mirror,n) && IS(url+n,"/v1/diagnostics");
+    }
     if(kind==WATCH){
         size_t n=strlen(svc_mirror);
         if(!n||!*svc_anchor||strncmp(url,svc_mirror,n)||strncmp(url+n,WATCH_PATH,sizeof WATCH_PATH-1))return 0;
@@ -48,8 +52,9 @@ int allowed_url(Audience kind,const char *url) {
 int recv_bytes(const HttpRequest *r,HttpResult *out,const void *data,size_t n) {
     if(n>r->max-out->received)return BLD_LIMIT;
     out->received+=n;
-    if(out->code!=200 && !(r->audience==AUTH&&out->code==400))return BLD_OK;
+    if(out->code!=200 && !(r->audience==REPORT&&out->code==201) && !(r->audience==AUTH&&out->code==400))return BLD_OK;
     if(r->sink){
+        if(r->audience==AUDIO && r->filter)return r->filter(r->filter_state,data,n);
         if(fwrite(data,1,n,r->sink)!=n)return BLD_IO;
         if(n&&r->audience==AUDIO&&r->progress&&
            r->progress->append(r->progress->user,r->sink,out->received)<0)return BLD_IO;
@@ -72,6 +77,10 @@ int request(BldService *s,HttpRequest req,BldText *out) {
     if(!req.max || (req.audience!=MUSIC && (req.token||req.client||req.device)) ||
        (req.audience!=MUSIC && req.audience!=AUTH && req.body) ||
        (req.audience==MUSIC && (!ascii_token(req.token,MAX_KEY)||!req.client))) return BLD_INVALID;
+    if(req.audience==REPORT){
+        if(!req.upload||req.upload_len<18||req.upload_len>100000000||req.max!=16||
+           req.progress||req.sink||req.filter||req.json)return BLD_INVALID;
+    }else if(req.upload||req.upload_len)return BLD_INVALID;
     if(req.audience==WATCH&&(req.sink||req.progress||req.json))return BLD_INVALID;
     int rc=BLD_HTTP;
     BldText next={0};
@@ -90,7 +99,7 @@ int request(BldService *s,HttpRequest req,BldText *out) {
             rc=BLD_HTTP;continue;
         }
         if(!rc) {
-            if(res.code==200 || (req.audience==WATCH&&res.code==204&&!res.received) ||
+            if((req.audience==REPORT?res.code==201:res.code==200) || (req.audience==WATCH&&res.code==204&&!res.received) ||
                 (req.audience==AUTH&&res.code==400) ||
                 (req.audience==MUSIC&&(res.code==201||res.code==204))) {
                 if(out){ *out=res.body;res.body=(BldText){0}; }
@@ -104,6 +113,19 @@ int request(BldService *s,HttpRequest req,BldText *out) {
         break;
     }
     erase(&next);return rc;
+}
+int bld_report(BldService *s,const unsigned char *gzip,size_t length,BldText *out){
+    int rc=start(s,out);
+    if(rc||!out||!gzip||length<18||gzip[0]!=31||gzip[1]!=139||gzip[2]!=8)return rc?rc:BLD_INVALID;
+    if(length>100000000)return BLD_LIMIT;
+    if(!*svc_mirror||!*svc_anchor||!*svc_pin)return BLD_UNAVAILABLE;
+    BldText url={0};
+    TRY(format(&url,"%s/v1/diagnostics",svc_mirror));
+    HttpRequest req={.audience=REPORT,.url=url.data,.max=16,.upload=gzip,.upload_len=length};
+    TRY(request(s,req,out));
+    if(out->len!=16||strspn(out->data,"0123456789abcdef")!=16){erase(out);rc=BLD_FORMAT;}
+done:
+    erase(&url);return rc;
 }
 int bld_public(BldService *s,const char *kind,BldText *out) {
     int rc=start(s,out);

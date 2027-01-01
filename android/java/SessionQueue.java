@@ -50,11 +50,11 @@ final class SessionQueue {
     int resolve(long id){
         if(revision!=lineupRevision||id<base+first||id>=base+end)return -1;
         int target=(int)(id-base);
-        if(target<0||target>=queue.size())return -1;
+        if(!QueueOrder.canJump(target))return -1;
         boolean offline=on("offline");
         String picked=call("mediaCommand","action","jump","current",1,"offset",target-first,"first",first,
             "size",end-first,"count",queue.size(),"offline",offline?1:0,
-            "playable",!offline||Offline.playable(queue.get(target))?1:0);
+            "playable",1);
         return picked.isEmpty()?-1:Integer.parseInt(picked);
     }
 }

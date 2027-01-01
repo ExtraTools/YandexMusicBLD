@@ -1,4 +1,6 @@
 #include "internal.h"
+static char fixture_pin[]="fixture-certificate";
+#define svc_pin fixture_pin
 static char host_fixture[384],pem_fixture[16385];
 #define svc_mirror host_fixture
 #define svc_anchor pem_fixture
@@ -25,7 +27,12 @@ int main(void){
         FILE *f=fopen(pem,"rb");if(!f)return 3;
         size_t bytes=fread(pem_fixture,1,sizeof pem_fixture-1,f);fclose(f);pem_fixture[bytes]=0;
         BldText out={0};int rc;
-        if(!strncmp(resource,"block",5)){
+        if(IS(resource,"report")){
+            unsigned char payload[50000];
+            for(unsigned i=0;i<sizeof payload;i++)payload[i]=(unsigned char)i;
+            payload[0]=31;payload[1]=139;payload[2]=8;
+            rc=bld_report(&service,payload,sizeof payload,&out);
+        }else if(!strncmp(resource,"block",5)){
             char url[600];snprintf(url,sizeof url,"%s/v1/updates/releases.json%s",host_fixture,IS(resource,"blockpath")?"?unexpected":"");
             HttpRequest req={.audience=MIRROR,.url=url,.max=1024};
             if(IS(resource,"blocktoken"))req.token="test";

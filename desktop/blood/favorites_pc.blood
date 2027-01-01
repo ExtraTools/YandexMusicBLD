@@ -1,0 +1,71 @@
+namespace bld
+// The small settings file is rewritten on a volume/appearance change.
+// Local favorites are append-only between occasional atomic compactions.
+fn readStarsPc(mut s:PcState,source:str) {
+    if !source.starts_with("BLD1\n") || !source.ends_with("\n") {s.starsBlocked=true
+        return}
+    let rows=Map.new<str,bool>()
+    let removed=0u64
+    for line in source[5..].lines() {
+        if line=="" {continue}
+        if line.len()<=2 || !(line.starts_with("+\t") || line.starts_with("-\t")) || !cleanField(line[2..]) {
+            s.starsBlocked=true
+            return
+        }
+        let add=line.byte(0)==43
+        if !add {removed=removed+1}
+        rows.insert(line[2..].clone(),add)
+    }
+    s.favorites=move rows
+    s.starEdits=removed
+    s.starsBytes=source.len()
+}
+fn packStarsPc(s:PcState) -> str {
+    let v="BLD1\n"
+    for path in s.favorites.keys_view() {
+        if s.favorites.get(path) ?? false {
+            if !cleanField(path) || path=="" || v.len()+path.len()+3>16777216 {return ""}
+            v.push("+\t$path\n")
+        }
+    }
+    v
+}
+fn compactStarsPc(mut s:PcState) -> bool needs { Host } {
+    let snapshot=packStarsPc(s)
+    if snapshot=="" || Host.send("stars",snapshot)==0 {return false}
+    s.starsBytes=snapshot.len()
+    s.starEdits=0
+    true
+}
+fn writeStarPc(mut s:PcState,path:str,add:bool) -> bool needs { Host } {
+    if path=="" || !cleanField(path) || s.starsBlocked {return false}
+    let sign=if add {"+"} else {"-"}
+    let line="$sign\t$path\n"
+    if s.starsBytes==0 || s.starEdits>=2048 || s.starsBytes+line.len()>16777216 {
+        let old=s.favorites.get(path) ?? false
+        s.favorites.insert(path.clone(),add)
+        if compactStarsPc(mut s) {return true}
+        s.favorites.insert(path.clone(),old)
+        return false
+    }
+    if Host.send("star",line)==0 {return false}
+    s.favorites.insert(path.clone(),add)
+    s.starsBytes=s.starsBytes+line.len()
+    if !add {s.starEdits=s.starEdits+1}
+    true
+}
+test "PC large local favorites survive settings changes, removals and repeated paths" {
+    let s=PcState {}
+    readStarsPc(mut s,"BLD1\n+\t/曲.flac\n+\t/пример.mp3\n-\t/曲.flac\n+\t/пример.mp3\n")
+    assert s.starEdits==1 && !s.starsBlocked && packStarsPc(s)=="BLD1\n+\t/пример.mp3\n"
+    for i in 0..12000 {
+        s.favorites.insert("/home/Пример/Музыка/Любимые треки/Вторая коллекция/Музыка Лета/$i.flac",true)
+    }
+    let snapshot=packStarsPc(s)
+    assert snapshot.len()>1048576
+    let restored=PcState {}
+    readStarsPc(mut restored,snapshot)
+    assert !restored.starsBlocked && (restored.favorites.get("/home/Пример/Музыка/Любимые треки/Вторая коллекция/Музыка Лета/11999.flac") ?? false)
+    readStarsPc(mut restored,"BLD1\n+\tbad\n-\tpartial")
+    assert restored.starsBlocked && (restored.favorites.get("/пример.mp3") ?? false)
+}

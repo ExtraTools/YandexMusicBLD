@@ -24,10 +24,10 @@ final class ReportPanel extends LinearLayout {
     private static ReportUpload running;
     private static boolean stopping,forgetResult;
     private static int resultEpoch;
-    private static String result="";
+    private static String result="",receipt="";
     private static int percent;
     private final Main host;
-    private final TextView button,details;
+    private final TextView button,details,copy;
     private boolean sizing;
     private Dialog sheet;
     Dialog dialog(){return sheet;}
@@ -53,6 +53,17 @@ final class ReportPanel extends LinearLayout {
         details.setGravity(Gravity.CENTER);details.setPadding(dp(6),dp(10),dp(6),0);
         details.setTextIsSelectable(true);
         details.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        copy=host.add(this,host.one("Скопировать номер отчёта",14,700,MARK),F,48);
+        copy.setGravity(Gravity.CENTER);
+        copy.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,TypedValue.COMPLEX_UNIT_DIP);
+        copy.setOnClickListener(v->{
+            if(!current()||running!=null||resultEpoch!=Net.epoch||receipt.isEmpty())return;
+            try{
+                android.content.ClipData clip=android.content.ClipData.newPlainText("Номер отчёта BLD",receipt);
+                host.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(clip);
+                if(android.os.Build.VERSION.SDK_INT<33)host.toast("Номер отчёта скопирован");
+            }catch(SecurityException unavailable){host.toast("Буфер обмена недоступен");}
+        });
         setTag("rs-journal-send");
         refresh();
     }
@@ -66,7 +77,8 @@ final class ReportPanel extends LinearLayout {
         super.onDetachedFromWindow();
     }
     private void refresh(){
-        if(resultEpoch!=Net.epoch)result="";
+        if(resultEpoch!=Net.epoch)result=receipt="";
+        copy.setVisibility(running==null&&!receipt.isEmpty()?VISIBLE:GONE);
         String label=running==null?"Отправить журнал":stopping?"Останавливаем…":
             percent<0?"Отменить подготовку":"Отменить отправку · "+percent+"%";
         button.setText(label);button.setContentDescription(label);
@@ -118,18 +130,22 @@ final class ReportPanel extends LinearLayout {
         stopping=true;running.cancel();redraw();
     }
     static void forget(){
-        result="";forgetResult=true;cancel();redraw();
+        result=receipt="";forgetResult=true;cancel();redraw();
     }
     private static void start(ReportUpload.Endpoint server,int account){
         ReportUpload job=new ReportUpload(server,Updates.name(),app.getCacheDir(),
             url->(HttpsURLConnection)url.openConnection(),()->account!=Net.epoch||on("offline"));
-        running=job;stopping=forgetResult=false;percent=-1;result="";redraw();
+        running=job;stopping=forgetResult=false;percent=-1;result=receipt="";redraw();
         Journal.transfer(report->job.send(
             report::writeTo,
             value->Net.ui.post(()->{if(running==job&&!stopping){percent=value;redraw();}})),ok->{
                 if(running!=job)return;
                 resultEpoch=account;
-                result=forgetResult||account!=Net.epoch?"":ok?"Журнал отправлен · № "+job.receipt:failure(job);
+                boolean show=!forgetResult&&account==Net.epoch;
+                receipt=show&&ok?job.receipt:"";
+                String sent=job.wireBytes<1_000_000?Math.max(1,(job.wireBytes+999)/1000)+" КБ":
+                    String.format(java.util.Locale.forLanguageTag("ru"),"%.1f МБ",job.wireBytes/1_000_000f);
+                result=!show?"":ok?"Журнал отправлен · "+sent+"\n№ "+receipt:failure(job);
                 running=null;stopping=false;redraw();
             });
     }

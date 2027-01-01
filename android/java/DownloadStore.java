@@ -106,6 +106,15 @@ final class DownloadStore extends SQLiteOpenHelper {
         ArrayList<Track> snapshot=new ArrayList<>(added);
         commit(owner,db->{items(db,owner,snapshot,false);count(db,owner,total);});
     }
+    // Change at most two sequence numbers, even in a very large queue.
+    // The automatic allocator continues to append after the existing tail.
+    static void promote(String owner,String id,String active){
+        commit(owner,db->{
+            String first="UPDATE queue SET seq=(SELECT MIN(seq)-1 FROM queue) WHERE owner=? AND tid=? AND failed=0";
+            db.execSQL(first,new String[]{owner,id});
+            if(!active.isEmpty())db.execSQL(first,new String[]{owner,active});
+        });
+    }
     static void finish(String owner,Track t,String label){
         commit(owner,db->{
             if(label.isEmpty())items(db,owner,Collections.singletonList(t),true);

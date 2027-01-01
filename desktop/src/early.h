@@ -4,7 +4,7 @@
  * invalidates that serial; a late network callback cannot restart a song. */
 typedef struct {
     PcAudioFeed *feed;
-    int disabled;
+    int disabled,looked,saving;
 } Transfer;
 static struct {
     PcAudioFeed *available;
@@ -25,6 +25,10 @@ static void early_id_locked(const char *payload){
 }
 static int feed_append(void *user,FILE *writer,uint64_t total){
     Transfer *t=user;
+    if(t->saving){
+        atomic_store_explicit(&save_kib,(int)(total/1024u),memory_order_relaxed);
+        return 0;
+    }
     if(t->disabled)return 0;
     if(!t->feed){
         t->feed=pc_audio_feed_new(writer);
@@ -46,6 +50,7 @@ static int feed_append(void *user,FILE *writer,uint64_t total){
 }
 static void feed_finish(void *user,int ok){
     Transfer *t=user;
+    if(t->saving&&!ok)atomic_store(&save_kib,0);
     if(t->feed){
         pc_audio_feed_finish(t->feed,ok);
         LOCK();

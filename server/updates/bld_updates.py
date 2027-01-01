@@ -40,7 +40,7 @@ PUBLIC = Path('v1/updates')
 RELEASES, NEWS = 'releases.json', 'announcement-v2.json'
 MAX_RELEASES, MAX_NEWS, MAX_FILE = 3_072_000, 1_550_000, 134_217_728
 MAX_TOTAL = 1 << 30
-VERSION = r'(?:0|[1-9][0-9]{0,3})(?:[.](?:0|[1-9][0-9]{0,3})){2,3}(?:[A-Za-z](?:[1-9][0-9]{0,2})?)?'
+VERSION = r'(?:0|[1-9][0-9]{0,3})(?:[.](?:0|[1-9][0-9]{0,3})){2}(?:[Ff][Ii][Xx](?:[1-9][0-9]{0,2})?|(?:[.](?:0|[1-9][0-9]{0,3}))?(?:[A-Za-z](?:[1-9][0-9]{0,2})?)?)'
 TAG = re.compile(r'v(' + VERSION + r')-build([1-9][0-9]{0,8})')
 SNAPSHOT = re.compile(r'[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}')
 PINNED_HOSTS = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com',
@@ -94,6 +94,8 @@ def version(value):
     require(any(int(v) for v in digits.split('.')), 'Нулевая версия')
     base = tuple(map(int,digits.split('.')))
     suffix = value[len(digits):]
+    if suffix.lower().startswith('fix'):
+        return (base+(int(suffix[3:] or 1),),'',0)
     return (base+(0,)*(4-len(base)),suffix[:1].lower(),int(suffix[1:] or 0))
 
 
@@ -906,7 +908,7 @@ def is_service(action):
 
 
 def nginx_config(live=False):
-    version_rx = r'[0-9]{1,4}(?:[.][0-9]{1,4}){2,3}(?:[a-zA-Z][0-9]{0,3})?'
+    version_rx = VERSION
     code = r'[1-9][0-9]{0,8}'
     files = (f'(?:YandexMusicBLD-{version_rx}-(?:arm64-v8a[.]apk|Windows-x64-(?:Setup[.]exe|Portable[.]zip)|'
              f'Linux-x86_64[.]tar[.]gz)|YandexMusicBLD-{code}-to-{code}[.]ympatch|'

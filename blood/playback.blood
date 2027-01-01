@@ -13,6 +13,9 @@ fn transition(s:Map<str,str>) -> str {
     let pos=n(s,"position")
     if duration<3500 || pos>=duration { return "" }
     let remaining=duration-pos
+    // At 1x a timer expiring during this song supersedes an overlap.
+    // Avoid a hidden stream request when nothing else will be played.
+    if yes(s,"timed") && n(s,"sleepLeft")<=remaining { return "" }
     let requested=std.num.min(n(s,"fade"),12)*1000
     let half=if nextLen>0 { std.num.min(duration,nextLen)/2 } else { duration/2 }
     let fade=std.num.min(requested,half)
@@ -79,6 +82,9 @@ test "one wave continuation is scheduled before decoder preparation" {
     assert dispatch(warm)=="alarm\t40000"
     assert dispatch("${warm}position\t72000\n")=="prime"
     assert dispatch("${warm}sleepEnd\t1\n")==""
+    assert dispatch("${warm}timed\t1\nsleepLeft\t60000")==""
+    assert dispatch("${warm}timed\t1\nsleepLeft\t59999")==""
+    assert dispatch("${warm}timed\t1\nsleepLeft\t60001")==dispatch(warm)
     assert dispatch("${warm}offline\t1\n")==""
     assert dispatch("${warm}eco\t1\n")==""
     assert dispatch("${warm}episode\t1\n")==""

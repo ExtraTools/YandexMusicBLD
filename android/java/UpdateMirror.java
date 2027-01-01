@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.function.BiPredicate;
 import java.util.function.IntConsumer;
 import java.security.MessageDigest;
 import javax.net.ssl.HttpsURLConnection;
@@ -37,6 +38,10 @@ final class UpdateMirror {
      * invalidate the first one. */
     static <T> T prefer(UpdateMirror mirror,BooleanSupplier stopped,Attempt<T> request,
                         Predicate<T> crossCheck)throws Exception{
+        return prefer(mirror,stopped,request,crossCheck,(primary,secondary)->false);
+    }
+    static <T> T prefer(UpdateMirror mirror,BooleanSupplier stopped,Attempt<T> request,
+                        Predicate<T> crossCheck,BiPredicate<T,T> keepPrimary)throws Exception{
         if(stopped.getAsBoolean())throw new InterruptedIOException();
         T first=null;
         if(mirror!=null){
@@ -45,8 +50,11 @@ final class UpdateMirror {
             if(stopped.getAsBoolean())throw new InterruptedIOException();
             if(first!=null&&!crossCheck.test(first))return first;
         }
-        try{return request.run(null);}
-        catch(Exception unavailable){
+        try{
+            T alternate=request.run(null);
+            if(stopped.getAsBoolean())throw new InterruptedIOException();
+            return first!=null&&(alternate==null||keepPrimary.test(first,alternate))?first:alternate;
+        }catch(Exception unavailable){
             if(first==null||stopped.getAsBoolean())throw unavailable;
             return first;
         }

@@ -49,6 +49,16 @@ final class FirstWave {
         if(slot!=null&&slot.requester!=null&&slot.result==null)return;
         invalidate();
     }
+    static void cancelRequested(){
+        // Pause, seek or a manual skip after starting a radio request
+        // belongs to the listener. A later batch cannot undo that action.
+        FirstWave v=slot;
+        if(v==null||v.requester==null)return;
+        slot=null;
+        v.pending.cancel();
+        if(v.file!=null)v.file.cancel();
+        if(v.showLoading&&current()==null)update();
+    }
     static void invalidate(){
         if(slot!=null){
             slot.pending.cancel();
@@ -116,6 +126,22 @@ final class FirstWave {
             if(!host.showPendingWave())update();
         }else host.toast("Настраиваем волну…");
     }
+    // Keep service order within each group. A station may echo the last
+    // played song or repeat keys in a batch. Do not lose a small station
+    // merely because all its songs have appeared before.
+    static void preferFresh(Net.Batch page,String history){
+        if(page.tracks.size()<2)return;
+        java.util.HashSet<String> recent=new java.util.HashSet<>(java.util.Arrays.asList(history.split(",")));
+        String last=history.substring(history.lastIndexOf(',')+1);
+        java.util.LinkedHashMap<String,Track> fresh=new java.util.LinkedHashMap<>(),past=new java.util.LinkedHashMap<>();
+        Track previous=null;
+        for(Track t:page.tracks){
+            if(t.id.equals(last)){if(previous==null)previous=t;continue;}
+            (recent.contains(t.id)?past:fresh).putIfAbsent(t.id,t);
+        }
+        page.tracks.clear();page.tracks.addAll(fresh.values());page.tracks.addAll(past.values());
+        if(previous!=null)page.tracks.add(previous);
+    }
     private void fetch(){
         Net.station(epoch,pending,()->{
             try{
@@ -172,6 +198,7 @@ final class FirstWave {
             if(owner!=null&&owner.active)owner.toast(error);
             return;
         }
+        preferFresh(batch,current()==null?"":current().id);
         result=batch;
         if(requester!=null){launch();return;}
         if(!on("preload")||on("private")||on("eco")&&!on("savePrefetch")||on("wifi")&&Net.transport()!=2){
@@ -197,7 +224,10 @@ final class FirstWave {
         if(!valid())return;
         Main host=requester.get();
         slot=null;
-        if(host==null||!host.active||host.isDestroyed())return;
+        if(host==null||!host.active||host.isDestroyed()){
+            if(file!=null)file.cancel();
+            return;
+        }
         // An explicit Play can resolve the selected URL while Android
         // creates the foreground service. Never open audio during a preview.
         Track first=result.tracks.get(0);

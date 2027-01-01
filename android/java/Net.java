@@ -30,7 +30,7 @@ final class Net {
     private static String lastWaveOptions;
     private static long optionsUntil;
     static int invalidate(){
-        synchronized(sessions){lastWaveOptions=null;return ++epoch;}
+        synchronized(sessions){lastWaveOptions=null;sessions.notifyAll();return ++epoch;}
     }
     static void run(int expected,Runnable work){
         if(expected!=epoch)return;
@@ -221,13 +221,15 @@ final class Net {
     }
     static String access()throws Exception{
         if(!signed())throw new Status(401);
-        String token=SessionSecrets.open(get("access"));if(token==null)throw new Status(401);return token;
+        String token=SessionSecrets.open("token",get("access"));if(token==null)throw new Status(401);return token;
     }
     static synchronized void refresh(String old)throws Exception{
         if(!signed()||get("refreshToken").isEmpty())throw new Status(401);
         if(!old.equals(access()))return;
         int e=epoch;
-        JSONObject obj=oauth("/token","grant_type","refresh_token","refresh_token",SessionSecrets.open(get("refreshToken")),
+        String refresh=SessionSecrets.open("refresh",get("refreshToken"));
+        if(refresh==null||e!=epoch)throw new Status(401);
+        JSONObject obj=oauth("/token","grant_type","refresh_token","refresh_token",refresh,
             "client_id",ApiConfig.OAUTH_CLIENT_ID,"client_secret",ApiConfig.OAUTH_CLIENT_SECRET);
         if(!obj.has("access_token")||e!=epoch)throw new Status(401);
         String next=SessionSecrets.seal("token",obj.getString("access_token"));
@@ -248,7 +250,7 @@ final class Net {
     static void revokeAfterLogout(int expected,String sealed){
         try{
             if(expected!=epoch||signed()||sealed.isEmpty()||on("offline"))return;
-            String old=SessionSecrets.open(sealed);
+            String old=SessionSecrets.open("token",sealed);
             if(old==null||old.isEmpty()||expected!=epoch||signed()||on("offline"))return;
             JSONObject result=oauth("/revoke_token","access_token",old,"client_id",
                 ApiConfig.OAUTH_CLIENT_ID,"client_secret",ApiConfig.OAUTH_CLIENT_SECRET);
@@ -276,7 +278,7 @@ final class Net {
         return parsed;
     }
     interface Login {
-        void code(String code);
+        void code(String code,long deadline);
         void complete(String failure);
     }
     static void login(Login callback){
@@ -289,9 +291,24 @@ final class Net {
                 String code=data.getString("user_code"),device=data.getString("device_code");
                 int interval=Math.max(2,Math.min(60,data.optInt("interval",5)));
                 long start=SystemClock.elapsedRealtime(),ttl=Math.min(3600,data.optInt("expires_in",300));
-                ui.post(()->{if(e==epoch)callback.code(code);});
+                if(!code.matches("[A-Za-z0-9_-]{1,64}")||device.isEmpty()||device.length()>4096)throw new IOException();
+                long deadline=start+ttl*1000L;
+                if(ttl>0)ui.post(()->{if(e==epoch)callback.code(code,deadline);});
                 while(e==epoch){
-                    Thread.sleep(interval*1000L);if(e!=epoch)return;
+                    long nextPoll=Math.min(deadline,SystemClock.elapsedRealtime()+interval*1000L);
+                    // A dismissed login should release its API worker promptly even
+                    // during OAuth slow_down. Never send a poll after expiration.
+                    synchronized(sessions){
+                        while(e==epoch){
+                            long left=nextPoll-SystemClock.elapsedRealtime();
+                            if(left<=0)break;
+                            sessions.wait(left);
+                        }
+                    }
+                    if(e!=epoch)return;
+                    if(SystemClock.elapsedRealtime()>=deadline){
+                        ui.post(()->{if(e==epoch)callback.complete("Срок действия кода истёк");});return;
+                    }
                     JSONObject reply=new JSONObject();
                     String status;
                     try{
@@ -302,6 +319,7 @@ final class Net {
                     if(e!=epoch)return;
                     if(next.equals("account")){
                         String token=reply.getString("access_token");
+                        ui.post(()->{if(e==epoch)callback.code("",0);});
                         if(on("offline"))throw new InterruptedIOException();
                         String[] who=decode("account",request(token,"account","","")).split("\t",-1);
                         if((who.length!=2&&who.length!=4)||!Store.numeric(who[0]))throw new IOException();
@@ -328,8 +346,11 @@ final class Net {
         });
     }
     static final class Stream{
-        final String url,label,rate;
-        Stream(String url,String label,String rate){this.url=url;this.label=label;this.rate=rate;}
+        final String url,label,rate,tier;
+        Stream(String url,String label,String rate){this(url,label,rate,"");}
+        Stream(String url,String label,String rate,String tier){
+            this.url=url;this.label=label;this.rate=rate;this.tier=tier;
+        }
     }
     static Stream source(Track t)throws Exception{
         return source(t,get("quality"));
@@ -350,9 +371,10 @@ final class Net {
                 try{r=decode("stream",raw).split("\t",-1);}
                 catch(IOException missing){last=missing;continue;}
                 if(r.length!=3||saving&&!accepts(pref,r[0],r[1]))continue;
+                if(q.equals("lossless")&&!r[0].equals("flac")&&!r[0].equals("flac-mp4"))continue;
                 String name=r[0].replace("-mp4","").toUpperCase(Locale.ROOT);
                 if(!r[1].equals("0")&&!name.equals("FLAC"))name+=" · "+r[1]+" кбит/с";
-                return new Stream(url(r[2]).toString(),name,r[1]);
+                return new Stream(url(r[2]).toString(),name,r[1],q.replace("save-",""));
             }catch(Status s){if(!"format".equals(s.disposition))throw s;last=s;}
         }
         throw last;

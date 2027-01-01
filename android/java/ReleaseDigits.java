@@ -9,6 +9,7 @@ final class ReleaseDigits {
     private static final String FIELD="(?:0|[1-9][0-9]{0,3})";
     private static final String THREE=FIELD+"[.]"+FIELD+"[.]"+FIELD;
     private static final Pattern NAME=Pattern.compile("("+THREE+"(?:[.]"+FIELD+")?)([a-zA-Z](?:[1-9][0-9]{0,2})?)?");
+    private static final Pattern FIX=Pattern.compile("("+THREE+")[fF][iI][xX](?:[1-9][0-9]{0,2})?");
     private static final Pattern CBT=Pattern.compile("("+THREE+")cbt[1-9][0-9]?(?:p[1-9][0-9]?)?");
     static final int DOT=50;
     private static final String[] MATERIALS={"yellow","green","red","green-pulse","red-pulse"};
@@ -17,22 +18,29 @@ final class ReleaseDigits {
     static String base(String full){
         if(full==null||full.length()>23)return "";
         Matcher m=(full.contains("cbt")?CBT:NAME).matcher(full);
-        if(!m.matches())return "";
+        if(!m.matches()){
+            m=FIX.matcher(full);
+            if(!m.matches())return "";
+        }
         String number=m.group(1);
         return "0.0.0".equals(number)||"0.0.0.0".equals(number)?"":number;
     }
-    // Only the released FIX aliases change the artwork. Version ordering,
-    // package validation and download URLs keep all four numeric groups.
+    // A standalone positive fourth component is the serial of a hotfix.
+    // Tags, APK paths, comparisons and signer checks keep the exact version.
     private static String fixSuffix(String full){
-        if("0.2.0.1".equals(full))return "FIX";
-        if("0.2.0.2".equals(full))return "FIX2";
-        return "";
+        String number=base(full);
+        if(number.isEmpty()||!number.equals(full)||number.split("[.]").length!=4)return "";
+        String serial=number.substring(number.lastIndexOf('.')+1);
+        if(serial.equals("0"))return "";
+        return serial.equals("1")?"FIX":"FIX"+serial;
     }
     static String label(String full){
-        String tag=fixSuffix(full);
-        return tag.isEmpty()?full:"0.2.0 "+tag;
+        String tag=suffix(full);
+        return tag.isEmpty()?full:titleNumber(full)+" "+tag;
     }
-    static String titleNumber(String full){return fixSuffix(full).isEmpty()?base(full):"0.2.0";}
+    static String titleNumber(String full){
+        return fixSuffix(full).isEmpty()?base(full):full.substring(0,full.lastIndexOf('.'));
+    }
 
     // Only the drawn label is capitalized. Keep release tags and asset names exact.
     static String suffix(String full){
@@ -40,7 +48,8 @@ final class ReleaseDigits {
         if(!tag.isEmpty())return tag;
         String number=base(full);
         if(number.isEmpty()||full.length()==number.length()||full.contains("cbt"))return "";
-        return full.substring(number.length()).toUpperCase(java.util.Locale.ROOT);
+        String name=full.substring(number.length()).toUpperCase(java.util.Locale.ROOT);
+        return "FIX1".equals(name)?"FIX":name;
     }
     static int changes(String before,String after){
         String from=base(before),to=base(after);
@@ -55,7 +64,7 @@ final class ReleaseDigits {
     static int mask(String observed,String current,int prior){
         String before=base(observed),now=base(current);
         if(now.isEmpty())return 0;
-        if(before.isEmpty())return "0.1.1".equals(now)||"0.1.2".equals(now)?4:0;
+        if(before.isEmpty())return "0.1.1".equals(now)||"0.1.2".equals(now)||"0.2.1".equals(now)?4:0;
         return before.equals(now)?prior&(now.split("[.]").length==4?15:7):changes(before,now);
     }
     static int[] tiles(String numeric,int changed,boolean pending){

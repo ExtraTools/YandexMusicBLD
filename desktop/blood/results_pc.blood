@@ -1,4 +1,41 @@
 namespace bld
+fn requestLikesPc(mut s:PcState) needs { Host } {
+    if s.likesPending || s.uid=="" {return}
+    let id=serialPc(mut s)
+    s.likesPending=Host.send("job.favorites","$id\t")>0
+    if s.likesPending {s.likesId=id}
+}
+fn usableCodePc(s:PcState) -> bool {
+    s.overlay=="sign" && s.authPending && s.authId>0 && s.code!="" && s.now<s.authUntil
+}
+fn codeReceivedPc(mut s:PcState,value:str) {
+    let (request,rest)=pcPair(value,9)
+    let (code,expiry)=pcPair(rest,9)
+    let end=pcInt(expiry)
+    if s.overlay=="sign" && s.authPending && s.authId>0 && s.authId==pcInt(request)
+        && end>s.now && end<=s.now+3600000 && code.len()<=64 && cleanField(code) {
+        s.code=code.clone()
+        s.authUntil=end
+    }
+}
+test "PC rejects delayed codes from closed dialogs and cannot copy expired codes" {
+    let s=PcState {}
+    s.authPending=true
+    s.authId=5
+    s.now=101
+    s.overlay="sign"
+    codeReceivedPc(mut s,"4\tOLD\t250")
+    codeReceivedPc(mut s,"5\tOLD\t101")
+    codeReceivedPc(mut s,"5\tINVALID\t5000001")
+    assert s.code==""
+    codeReceivedPc(mut s,"5\tNEW\t1100")
+    assert usableCodePc(s) && s.code=="NEW"
+    s.overlay=""
+    assert !usableCodePc(s)
+    s.overlay="sign"
+    s.now=1100
+    assert !usableCodePc(s)
+}
 fn profileReceived(mut s:PcState,body:str) needs { Host } {
     let v=body.split("\t")
     if v.len()<2 || v[0]=="" {return}
@@ -10,22 +47,35 @@ fn profileReceived(mut s:PcState,body:str) needs { Host } {
     savePc(s)
     s.authPending=false
     s.code=""
-    s.overlay=""
+    if s.overlay=="sign" {s.overlay=""}
     if s.page=="welcome" || s.page=="profile" || s.page=="library" && !s.playing {
         cloudAction(mut s,"wave","")
     }
-    s.likesPending=Host.send("job.favorites","0\t")>0
+    restoreQueuePc(mut s)
+    requestLikesPc(mut s)
 }
 fn cloudAnswer(mut s:PcState,action:str,id:u64,status:u64,body:str) needs { Host } {
     match action {
+        "report"=>journalResultPc(mut s,status,body),
         "scan"=>scanResult(mut s,id,status,body),
-        "updates" | "updatesGit"=>publicPc(mut s,action,status,body),
+        "saved"=>savedResultPc(mut s,id,status,body),
+        "saveTrack"=>savedTrackPc(mut s,id,status),
+        "updates" | "updatesGit"=>if id>0 && id==s.updateId {publicPc(mut s,action,status,body)},
         "news" | "newsGit" | "watch"=>if id>0 && id==s.newsId {publicPc(mut s,action,status,body)},
         "fetch"=>finishCatalog(mut s,id,status,body),
         "extend"=>extendDone(mut s,id,status,body),
-        "continue"=>finishTailPc(mut s,id,status,body),
+        "continue"=>if id>0 && id==s.resumeId {resumeReplyPc(mut s,id,status,body)}
+            else {finishTailPc(mut s,id,status,body)},
         "login" | "restore"=>{
-            if action=="login" && !s.authPending {return}
+            if id==0 || s.uid!="" {return}
+            if action=="login" {
+                if !s.authPending || id!=s.authId {return}
+                s.authId=0
+                s.authUntil=0
+            } else {
+                if id!=s.restoreId {return}
+                s.restoreId=0
+            }
             s.authPending=false
             if status==0 {profileReceived(mut s,body)}
             else if action=="login" {
@@ -35,6 +85,7 @@ fn cloudAnswer(mut s:PcState,action:str,id:u64,status:u64,body:str) needs { Host
         },
         "logout"=>if status!=0 {notifyPc(mut s,"Не удалось удалить токен из системного хранилища")},
         "stream"=>if id==s.playId && id>0 && (s.waiting || s.partialId==id) && hasSong(s) {
+            if status==0 && s.now>s.transferAt+250 {s.lastTransferMs=s.now-s.transferAt}
             let partial=s.partialId==id
             let opened=partial && s.ready
             let broken=opened && Host.audio(0)==4
@@ -45,7 +96,9 @@ fn cloudAnswer(mut s:PcState,action:str,id:u64,status:u64,body:str) needs { Host
             s.waiting=false
             if status==0 && body!="" {
                 let item=s.order[s.at]
-                if s.streamQuality==s.quality {s.songs[item].path=body.clone()}
+                if s.streamQuality==s.quality && (s.quality!="lossless" || body.ends_with(".flac")) {
+                    s.songs[item].path=body.clone()
+                }
                 if (play || retry) && (Host.send("audio.open",body)==0 || !startDecoderPc(mut s,play)) {
                     s.ready=false
                     s.playing=false
@@ -79,7 +132,8 @@ fn cloudAnswer(mut s:PcState,action:str,id:u64,status:u64,body:str) needs { Host
             } else if status!=0 {notifyPc(mut s,pcIssue(status))}
             s.songs[id].pendingLike=false
         },
-        "favorites"=>if s.uid!="" {
+        "favorites"=>if s.uid!="" && id==s.likesId && id>0 {
+            s.likesId=0
             s.likesPending=false
             if status==0 {
                 s.likesLoaded=true
@@ -113,22 +167,22 @@ fn cloudAnswer(mut s:PcState,action:str,id:u64,status:u64,body:str) needs { Host
 fn backgroundPc(mut s:PcState,action:str,value:str) needs { Host } {
     if action=="tile" || action=="miss" {
         let (kind,number)=pcPair(value,58)
-        let id=pcInt(number)
-        let until=if action=="miss" {s.now+90000} else {0u64}
+        let (index,revision)=pcPair(number,58)
+        let id=pcInt(index)
+        let until=if action=="miss" {s.now+15000} else {0u64}
         if kind=="card" {
             for c in mut s.cards {if c.serial==id {c.tile=until}}
         } else if kind=="entity" {
             if s.coverId==id {s.entityTile=until}
         } else if kind=="portrait" {s.avatarAt=until}
-        else if id<s.songs.len() {
+        else if id<s.songs.len() && pcInt(revision)==s.songs[id].artRevision {
             if kind=="large" {s.songs[id].large=until}
             else {s.songs[id].tile=until}
         }
         return
     }
-    if action=="authCode" && s.authPending {
-        let (code,_ttl)=pcPair(value,9)
-        s.code=code.clone()
+    if action=="authCode" {
+        codeReceivedPc(mut s,value)
         return
     }
     if action.starts_with("result.") {

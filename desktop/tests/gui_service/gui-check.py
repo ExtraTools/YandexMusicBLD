@@ -39,10 +39,10 @@ def tone(expected):
             except sp.TimeoutExpired:reader.kill()
     raise RuntimeError(f'Missing expected {expected} Hz signal in virtual sink')
 
-def wait(op,seconds=8):
+def wait(op,seconds=8,count=1):
     deadline=time.monotonic()+seconds
     while time.monotonic()<deadline and app.poll() is None:
-        if ('fixture: '+op) in Path('trace.log').read_text():return
+        if Path('trace.log').read_text().splitlines().count('fixture: '+op)>=count:return
         time.sleep(.1)
     snap('failed')
     raise RuntimeError('No expected fixture event '+op)
@@ -118,7 +118,10 @@ with open('trace.log','wb') as log:
         snap('07-end')
         key('Return')
         click(1110,640)
-        wait('updates.json')
+        # A manual check compares both feeds to handle a lagging mirror.
+        # The automatic news lookup still skips GitHub on mirror success.
+        mode=os.environ.get('BLD_GUI_MODE','normal')
+        wait('updates.json',count=2 if mode=='normal' else 1)
         loglines=Path('trace.log').read_text().splitlines()
         if 'fixture: unsupported' in loglines:
             raise RuntimeError('Unexpected catalogue operation')
@@ -126,9 +129,11 @@ with open('trace.log','wb') as log:
         backups=loglines.count('fixture: github')
         if mirrors < 2:
             raise RuntimeError('Update feeds were not requested through the mirror')
-        mode=os.environ.get('BLD_GUI_MODE','normal')
-        if (mode=='fallback' and backups<2) or (mode=='normal' and backups):
+        if (mode=='fallback' and backups<2) or (mode=='normal' and backups!=1):
             raise RuntimeError('Unexpected fallback pattern')
+        if mode=='normal':
+            order=[s for s in loglines if s in ('fixture: mirror','fixture: github','fixture: updates.json')]
+            assert order[-4:]==['fixture: mirror','fixture: updates.json','fixture: github','fixture: updates.json'],order
         snap('07-updates')
         click(95,759)
         snap('08-profile')

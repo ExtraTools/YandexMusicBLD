@@ -28,7 +28,7 @@ final class Updates {
     static String message="";
     static volatile boolean checking,staging,cancellable,cancelled,automaticStage;
     private static long networkAt;
-    static String version="0.2.0.2",verifiedVersion="";
+    static String version="0.2.1",verifiedVersion="";
     private static volatile int installedCode;
     private static String installedName;
     private static volatile String verifiedDigest="";
@@ -325,8 +325,18 @@ final class Updates {
         });
     }
     private static boolean secondOpinion(UpdateMirror.Feed<List<Release>> feed,boolean manual){
-        for(Release r:feed.value)if(r.available)return false;
+        // A still-valid mirror can be one hotfix behind during a rollout.
+        // Query both on demand. A fresh automatic check uses only the VPS.
         return manual||feed.value.get(0).code<build()||feed.stale(System.currentTimeMillis());
+    }
+    static boolean keepMirror(UpdateMirror.Feed<List<Release>> primary,UpdateMirror.Feed<List<Release>> backup){
+        int a=0,b=0;
+        for(Release r:primary.value)if(r.available){a=r.code;break;}
+        for(Release r:backup.value)if(r.available){b=r.code;break;}
+        // Never mix an APK/patch descriptor from one feed with a digest
+        // from the other. On equal eligible builds the primary wins.
+        if(a!=0||b!=0)return a>=b;
+        return primary.value.get(0).code>backup.value.get(0).code;
     }
     static void check(boolean automatic,Runnable after){
         if(checking||staging||on("offline")){
@@ -343,10 +353,11 @@ final class Updates {
         Net.io.execute(()->{
             try{
                 UpdateMirror.Feed<List<Release>> feed=UpdateMirror.prefer(mirror(),()->on("offline"),
-                    Updates::releases,first->secondOpinion(first,!automatic));
+                    Updates::releases,first->secondOpinion(first,!automatic),Updates::keepMirror);
                 List<Release> list=feed.value;
                 String raw=feed.raw;
                 Net.ui.post(()->{
+                    if(on("offline")){message="Офлайн-режим включён";finishCheck(after);return;}
                     set(list);checked=!list.isEmpty();
                     Journal.event("update_result",list.size(),Journal.span(began).n("available",next==null?0:next.code));
                     // A large successful response supersedes the older feed,

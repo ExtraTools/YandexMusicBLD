@@ -129,12 +129,21 @@ final class Gestures {
         }
     }
     static final class Songs extends ListView {
-        private boolean moving,busy,pressed,braking;
+        private boolean moving,busy,pressed,braking,scheduled;
         private Runnable pending;
+        private final Runnable deliver=()->{
+            scheduled=false;
+            if(!isAttachedToWindow()||busy||pressed||pending==null)return;
+            Runnable action=pending;pending=null;action.run();
+        };
+        private void cancelRefresh(){
+            pending=null;
+            if(scheduled){removeCallbacks(deliver);scheduled=false;}
+        }
         void freezeRows(){
             // A fading page stays attached. Stop AbsListView's own posted
             // fling before its adapter can see the next page's track list.
-            pending=null;
+            cancelRefresh();
             if(busy||moving)smoothScrollBy(0,0);
             cancelPendingInputEvents();
         }
@@ -143,9 +152,9 @@ final class Gestures {
             pending=action;return true;
         }
         void flush(){
-            if(!pressed&&!busy&&pending!=null){Runnable action=pending;pending=null;postOnAnimation(action);}
+            if(!pressed&&!busy&&!scheduled&&pending!=null){scheduled=true;postOnAnimation(deliver);}
         }
-        @Override protected void onDetachedFromWindow(){pending=null;super.onDetachedFromWindow();}
+        @Override protected void onDetachedFromWindow(){cancelRefresh();super.onDetachedFromWindow();}
         void scrolling(int state){
             busy=state!=OnScrollListener.SCROLL_STATE_IDLE;
             moving=state==OnScrollListener.SCROLL_STATE_FLING;

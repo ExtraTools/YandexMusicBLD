@@ -30,11 +30,13 @@ fn paragraphs(text:str,x:i32,y:i32,w:i32,maxLines:u64,size:i32,ink:u32) -> i32 n
 fn modal(s:PcState) needs { Host } {
     let name=s.overlay.clone()
     if name=="" || s.mini {return}
-    let width=match name {"eq"=>635i32,"folder" | "notice"=>548,"sign"=>472,"track"=>368,_=>394,}
-    let height=match name {"eq"=>550i32,"sign"=>362,"notice"=>postHeight(s),"folder"=>274,"logout"=>240,
-        "track"=>if s.menuItem<s.songs.len() && s.songs[s.menuItem].local {273} else {399},
-        "timer"=>394,"quality"=>278,"volumeOpen"=>135,_=>222,}
+    let width=match name {"downloads"=>548i32,"outputs"=>496i32,"performance"=>524i32,"eq"=>635i32,"journal"=>664,"journalConfirm"=>564,"folder" | "notice"=>548,"sign"=>472,"track"=>368,_=>394,}
+    let height=match name {"downloads"=>518i32,"outputs"=>430i32,"performance"=>548i32,"eq"=>550i32,"journal"=>550,"journalConfirm"=>300,"sign"=>362,"notice"=>postHeight(s),"folder"=>274,"logout"=>240,
+        "track"=>if s.menuItem<s.songs.len() && s.songs[s.menuItem].local {273} else {443},
+        "timer"=>394,"quality"=>388,"volumeOpen"=>270,_=>222,}
     let title=match name {
+        "downloads"=>"Очередь загрузок","outputs"=>"Вывод звука","performance"=>"Оптимизация",
+        "journal"=>"Журнал диагностики","journalConfirm"=>"Отправить отчёт?",
         "sign"=>"Вход через Яндекс","folder"=>"Папка с музыкой","eq"=>"Эквалайзер",
         "timer"=>"Таймер сна","logout"=>"Выйти из аккаунта?","quality"=>"Качество звука",
         "volumeOpen"=>"Громкость","track"=>"О треке","notice"=>if s.noticeKind=="important" {"Важное"} else {"Новости BLD"},_=>"",}
@@ -50,10 +52,13 @@ fn modal(s:PcState) needs { Host } {
     Host.hit("surface",x,y,width,height,0)
     put(title,tx,y+37,w-46,23,2,s.c.text)
     circleBtn(s,"dismiss","close",x+width-36,y+37,34,20,4)
-    if name=="sign" {
-        if s.code!="" {
+    if name=="journal" || name=="journalConfirm" {journalDialogPc(s,tx,y,w)}
+    else if name=="sign" {
+        if usableCodePc(s) {
             center("Введите код на ya.ru/device",tx,y+91,w,17,0,s.c.quiet)
             center(s.code,tx,y+151,w,43,2,s.c.mark)
+            let left=pcTime(s.authUntil-s.now+999)
+            center("Код действует ещё $left",tx,y+196,w,14,0,s.c.quiet)
             button(s,"openCode","Открыть Яндекс ID","link",tx,y+231,w,50,true)
             button(s,"copyCode","Скопировать код","",tx,y+293,w,47,false)
         } else if s.authProblem!="" {
@@ -71,11 +76,36 @@ fn modal(s:PcState) needs { Host } {
         put("Укажите путь или перетащите папку в окно",tx,y+87,w,16,0,s.c.quiet)
         textField(s,"path",s.edited,"Путь к папке",tx,y+135,w)
         button(s,"useFolder","Открыть","folder",tx,y+211,w,46,true)
+    } else if name=="downloads" {saveListPc(s,tx,y,w)}
+    else if name=="performance" {
+        put("Лимит кадров анимации",tx,y+89,w,16,1,s.c.text)
+        let rates=[0u64,15,24,30,45,60]
+        let step=w/6
+        for i in 0..rates.len() {
+            let rate=rates[i]
+            button(s,"fps:$rate",if rate==0 {"Авто"} else {"$rate"},"",tx+i.to_i32()*step,y+132,step-5,36,s.frameLimit==rate)
+        }
+        let pad=x+13
+        flipSetting(s,"economy","Режим экономии","bolt",s.economy,pad,y+195,width-26)
+        put("Что оставить в режиме экономии",tx,y+249,w,14,1,s.c.quiet)
+        flipSetting(s,"keepCovers","Обложки списков из сети","disc",s.keepCovers,pad,y+289,width-26)
+        flipSetting(s,"keepPreload","Предзагрузка трека","next",s.keepPreload,pad,y+344,width-26)
+        flipSetting(s,"keepMotion","Анимации до 15 кадров/с","bolt",s.keepMotion,pad,y+399,width-26)
+        put("Плавный переход между треками",tx,y+454,w,16,1,s.c.text)
+        let spans=[0u64,1000,3000,5000]
+        for j in 0..spans.len() {
+            let ms=spans[j]
+            button(s,"blend:$ms",if ms==0 {"Выкл"} else {"${ms/1000} с"},"",tx+j.to_i32()*(w/4),y+499,w/4-6,36,s.fadeMs==ms)
+        }
     } else if name=="quality" {
+        let current=if s.ready && s.signalName!="" {s.signalName.clone()} else if s.waiting {"Определяем формат…"} else {"Нет активного источника"}
+        put(current,tx,y+82,w,17,2,s.c.mark)
+        if s.ready {put(s.signalDetail,tx,y+108,w,13,1,s.c.quiet)}
+        put("Для следующих треков",tx,y+145,w,14,1,s.c.quiet)
         let labels=["Экономное","Оптимальное","Высокое","Без потерь"]
         let keys=["low","normal","high","lossless"]
         for i in 0..4 {
-            listAction(s,"qualitySet:${keys[i]}",labels[i],"",x+15,y+93+i.to_i32()*44,width-30,s.quality==keys[i])
+            listAction(s,"qualitySet:${keys[i]}",labels[i],"",x+15,y+184+i.to_i32()*44,width-30,s.quality==keys[i])
         }
     } else if name=="eq" {
         let options=presets().lines()
@@ -92,9 +122,29 @@ fn modal(s:PcState) needs { Host } {
         for i in 0..4 {listAction(s,"timerSet:${periods[i]}","${periods[i]} минут","history",x+16,y+125+i.to_i32()*43,width-32,false)}
         listAction(s,"timerSet:end","В конце трека","note",x+16,y+298,width-32,s.sleepEnd)
         listAction(s,"timerSet:0","Выключить таймер","close",x+16,y+342,width-32,false)
+    } else if name=="outputs" {
+        let start=s.outputStart
+        let end=std.num.min(s.outputs.len(),start+6)
+        for k in start..end {
+            listAction(s,"chooseOutput:$k",s.outputs[k],"volume",x+14,y+88+(k-start).to_i32()*44,width-28,k==s.outputIndex)
+        }
+        let hint=if s.outputIndex>=s.outputs.len() {"Предыдущий выход недоступен"} else {"До выхода из приложения"}
+        put(hint,tx,y+348,w,13,0,s.c.quiet)
+        if start>0 {button(s,"outputPage:${lowered(start,6)}","Назад","left",tx,y+391,116,36,false)}
+        if end<s.outputs.len() {button(s,"outputPage:$end","Дальше","right",x+width-142,y+391,116,36,false)}
+        circleBtn(s,"outputs","refresh",cx,y+391,37,22,4)
     } else if name=="volumeOpen" {
-        pcSound(s,tx+35,y+88,w-100)
-        rightLabel("${s.volume}%",x+width-78,y+88,50,14,1,s.c.quiet)
+        rightLabel("${s.volume}%",x+width-161,y+37,87,23,2,s.c.mark)
+        pcSound(s,tx+39,y+86,w-47)
+        for k in 0..4 {
+            let percent=(k+1)*25
+            let left=tx+k.to_i32()*88
+            let active=s.volume==percent
+            if !active {solid(left,y+119,78,36,14,s.c.hover)}
+            button(s,"level:$percent","$percent%","",left,y+137,78,36,active)
+        }
+        center("Колесо ±2%     •     ← → ±1%     •     ↑ ↓ ±5%",tx,y+182,w,13,1,s.c.quiet)
+        button(s,"outputs","Вывод звука","volume",tx,y+229,w,40,false)
     } else if name=="track" && s.menuItem<s.songs.len() {
         let track=s.songs[s.menuItem]
         listAction(s,"menuPlay","Слушать","triangle",x+14,y+87,width-28,false)
@@ -106,6 +156,7 @@ fn modal(s:PcState) needs { Host } {
             listAction(s,"similar","Похожие треки","same",x+14,y+263,width-28,false)
             if track.artistId!="" {listAction(s,"artist","К исполнителю","person",x+14,y+307,width-28,false)}
             if track.album!="" {listAction(s,"album","К альбому","disc",x+14,y+351,width-28,false)}
+            listAction(s,"saveTrack",if pendingSavePc(s,track.id) {"Открыть очередь загрузок"} else {"Скачать на ПК"},"download",x+14,y+395,width-28,false)
         }
     } else if name=="notice" {
         postPanel(s,tx,y,w,height)

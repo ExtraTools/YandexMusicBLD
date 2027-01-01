@@ -18,6 +18,7 @@ struct Song {
     pin:bool = false
     tile:u64 = 0
     large:u64 = 0
+    artRevision:u64 = 0
 }
 struct CoverCard {
     title:str = ""
@@ -70,6 +71,7 @@ struct PcState {
     backPage:str="library"
     previous:str=""
     visits:Vec<Visit> = Vec.new<Visit>()
+    forward:Vec<Visit> = Vec.new<Visit>()
     pageNumber:u64=0
     morePages:bool=false
     appending:bool=false
@@ -85,6 +87,16 @@ struct PcState {
     pendingRefs:str=""
     coverId:u64=0
     overlay:str=""
+    logPage:u64=0
+    logPages:u64=0
+    logCount:u64=0
+    logRows:str=""
+    logStatus:str=""
+    logReceipt:str=""
+    logBusy:bool=false
+    logStopping:bool=false
+    logIssues:bool=false
+    logErrors:u64=0
     section:str="tracks"
     theme:str="dark"
     pulse:Pulse=Pulse {}
@@ -98,10 +110,32 @@ struct PcState {
     extendId:u64=0
     extendAfter:u64=0
     preloadId:u64=0
+    stagedId:u64=0
+    triedJoin:bool=false
+    fadeMs:u64=0
+    slots:Vec<u64> = Vec.new<u64>()
+    transferAt:u64=0
+    lastTransferMs:u64=0
     preloadTrack:u64=0
     partialId:u64=0
     retryPosition:u64=0
+    rememberQueue:bool=true
+    resumeId:u64=0
+    resumeAt:u64=0
+    resumePending:bool=false
+    outputs:Vec<str> = Vec.new<str>()
+    outputIndex:u64=0
+    outputStart:u64=0
+    publishedOrder:u64=99
+    outputName:str="Системный"
+    pendingQueue:str=""
+    lastQueue:str=""
+    restored:bool=false
     streamQuality:str=""
+    signalName:str=""
+    signalCodec:str=""
+    signalDetail:str=""
+    signalRate:u64=0
     likedIds:Vec<str> = Vec.new<str>()
     likesLoaded:bool=false
     likesPending:bool=false
@@ -138,12 +172,21 @@ struct PcState {
     avatarAt:u64=0
     code:str=""
     authPending:bool=false
+    authId:u64=0
+    restoreId:u64=0
+    authUntil:u64=0
+    likesId:u64=0
     authProblem:str=""
     previousQuery:str=""
     autoPlay:bool=false
     newsBusy:bool=false
     newsRows:str=""
-    mirrorValid:bool=false
+    mirrorOffer:str=""
+    updateId:u64=0
+    updateBuild:u64=0
+    updateNotes:str=""
+    updateFolded:bool=false
+    updateSource:str=""
     volume:u64=75
     audible:u64=75
     repeat:str="off"
@@ -171,6 +214,11 @@ struct PcState {
     sleepUntil:u64=0
     sleepEnd:bool=false
     animations:bool=true
+    economy:bool=false
+    keepCovers:bool=false
+    keepMotion:bool=false
+    keepPreload:bool=false
+    frameLimit:u64=0
     quality:str="normal"
     toast:str=""
     messageUntil:u64=0
@@ -202,15 +250,28 @@ struct PcState {
     folded:bool=false
     fixOpen:bool=false
     priorOpen:bool=false
+    fix2Open:bool=false
     songs:Vec<Song> = Vec.new<Song>()
     keys:Map<str,u64> = Map.new<str,u64>()
+    artOwners:Map<str,u64> = Map.new<str,u64>()
     local:Vec<u64> = Vec.new<u64>()
+    saved:Vec<u64> = Vec.new<u64>()
+    savedScan:u64=0
+    savedReady:bool=false
+    saveTrackId:u64=0
+    saveKib:i32=-1
+    saveQueue:Vec<SaveEntryPc> = Vec.new<SaveEntryPc>()
+    savePage:u64=0
+    cancelSaving:bool=false
     cloud:Vec<u64> = Vec.new<u64>()
     shown:Vec<u64> = Vec.new<u64>()
     order:Vec<u64> = Vec.new<u64>()
     sequence:Vec<u64> = Vec.new<u64>()
     cards:Vec<CoverCard> = Vec.new<CoverCard>()
     likes:Map<str,bool> = Map.new<str,bool>()
+    starsBytes:u64=0
+    starEdits:u64=0
+    starsBlocked:bool=false
     favorites:Map<str,bool> = Map.new<str,bool>()
 }
 fn pcInt(text:str) -> u64 { std.num.parse_u64(text) ?? 0 }
@@ -245,32 +306,18 @@ fn pcPair(text:str,sep:u8) -> (str,str) {
     }
     (text.clone(),"")
 }
+// Keep original metadata for display. Only the local index and the query
+// use Unicode case folding. Preserve the familiar Russian е/ё search.
 fn toKey(text:str) -> str {
-    let b=std.bytes.Bytes.with_capacity(text.len())
-    let i=0u64
-    while i<text.len() {
-        let c=text.byte(i)
-        if c>=65 && c<=90 {
-            b.push_byte(c+32)
-        } else if c==208 && i+1<text.len() && text.byte(i+1)==129 {
-            b.push_byte(208)
-            b.push_byte(181)
-            i=i+1
-        } else if c==209 && i+1<text.len() && text.byte(i+1)==145 {
-            b.push_byte(208)
-            b.push_byte(181)
-            i=i+1
-        } else if c==208 && i+1<text.len() && text.byte(i+1)>=144 && text.byte(i+1)<176 {
-            let code=text.byte(i+1)
-            if code<160 { b.push_byte(208)
-                b.push_byte(code+32) }
-            else { b.push_byte(209)
-                b.push_byte(code-32) }
-            i=i+1
-        } else { b.push_byte(c) }
-        i=i+1
+    let b=std.text.Builder.with_capacity(text.len())
+    for c in text.chars() {
+        let folded=std.text.fold_char(c)
+        if folded==1105 {b.push_char(std.text.Char(1077))}
+        else if folded==223 {b.push_str("ss")}
+        else if folded==304 {b.push_char(std.text.Char(105))}
+        else {b.push_char(folded)}
     }
-    b.to_str() ?? ""
+    std.text.Builder.finish(move b)
 }
 
 fn hasSong(s:PcState) -> bool { s.at<s.order.len() && s.order[s.at]<s.songs.len() }
@@ -283,7 +330,10 @@ fn notifyPc(mut s:PcState,text:str) {
 fn localFilter(mut s:PcState) {
     let q=toKey(s.query.trim())
     let list=Vec.new<u64>()
-    for id in s.local {
+    let saved=s.page=="saved"
+    let count=if saved {s.saved.len()} else {s.local.len()}
+    for i in 0..count {
+        let id=if saved {s.saved[i]} else {s.local[i]}
         if s.page=="favorites" && !s.songs[id].liked { continue }
         if q.is_empty() || s.songs[id].words.contains(q) { list.push(id) }
     }
@@ -294,7 +344,8 @@ fn localFilter(mut s:PcState) {
 fn showPage(mut s:PcState,route:str) {
     if s.page!=route {
         if route!="queue" && route!="full" {
-            if route=="welcome" {s.visits=Vec.new<Visit>()} else {rememberPc(mut s)}
+            if route=="welcome" {s.visits=Vec.new<Visit>()
+                s.forward=Vec.new<Visit>()} else {rememberPc(mut s)}
             clearViewPc(mut s)
         }
         s.previous=s.page.clone()
@@ -306,7 +357,7 @@ fn showPage(mut s:PcState,route:str) {
     s.overlay=""
     s.focus=""
     s.selected=false
-    if route=="library" || route=="favorites" && s.uid=="" {
+    if route=="library" || route=="saved" || route=="favorites" && s.uid=="" {
         s.query=""
         localFilter(mut s)
     }
@@ -315,6 +366,8 @@ fn showPage(mut s:PcState,route:str) {
 }
 test "PC search and Cyrillic graphemes" {
     assert toKey("СИЯЙ, МОЁ ЛЕТО / Dj")=="сияй, мое лето / dj"
+    assert toKey("ΕΛΛΗΝΙΚΌΣ · Straße · İZMİR")==toKey("ελληνικός · STRASSE · izmir")
+    assert toKey("真夜中 · 사랑 · П’ЄСА · ÉTÉ")=="真夜中 · 사랑 · п’єса · été"
     assert pcPop("Звук 🎧")=="Звук "
     assert pcPop("Звук")=="Зву"
     assert pcCount(111)=="111 треков"

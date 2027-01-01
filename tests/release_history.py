@@ -18,8 +18,8 @@ class HistoryTests(unittest.TestCase):
             out = Path(tmp) / 'notes'
             history.write(out)
             rows = [line.split('\t') for line in out.read_text(encoding='utf-8').splitlines()]
-        self.assertEqual([(r[0],int(r[1])) for r in rows], [('0.2.0.2',20),('0.2.0.1',19),('0.2.0',18),('0.1.3',17),('0.1.2f1',16),('0.1.2',15),('0.1.1',14),('0.1.0',2)])
-        self.assertEqual([r[3] for r in rows], ['android','all','pc'] + ['android'] * 5)
+        self.assertEqual([(r[0],int(r[1])) for r in rows], [('0.2.1',21),('0.2.0.2',20),('0.2.0.1',19),('0.2.0',18),('0.1.3',17),('0.1.2f1',16),('0.1.2',15),('0.1.1',14),('0.1.0',2)])
+        self.assertEqual([r[3] for r in rows], ['all','android','all','pc'] + ['android'] * 5)
         self.assertTrue(all('<!--' not in r[2] and 'https://' not in r[2] for r in rows))
         old = history.preview_records(self.text, '0.1.1', '0.1.1', 14)
         self.assertEqual([r[1] for r in old], [13,12,11,10,9,8,6,5,4,3])
@@ -69,6 +69,15 @@ class HistoryTests(unittest.TestCase):
         for name in names:
             self.assertEqual(history.installed_base(name), name)
         self.assertEqual(history.installed_base('0.1.2cbt10p1'), '0.1.2')
+
+    def test_explicit_fix_aliases(self):
+        for tag,code in [('fix',1),('FIX1',1),('Fix2',2),('fIx999',999)]:
+            self.assertEqual(history.stable_rank('0.2.1'+tag),history.stable_rank(f'0.2.1.{code}'))
+        names = ('0.2.1FIX2','0.2.1fix','0.2.1f1','0.2.1')
+        self.assertEqual([r[0] for r in history.records(self.changelog(*names))],list(names))
+        for bad in ('0.0.0fix','0.2.1.1fix','0.2.1fix0','0.2.1Fix01','0.2.1FIX1000'):
+            with self.assertRaises(ValueError):
+                history.stable_rank(bad)
 
     def test_duplicate_and_reversed_order(self):
         for names in [('0.1.2', '0.1.2.0'), ('0.1.2F1', '0.1.2f1'), ('0.1.2f2', '0.1.2f10')]:

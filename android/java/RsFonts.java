@@ -56,7 +56,7 @@ final class RsFonts {
         if(!f.isFile()||f.length()>FontContainer.MAX_OUTPUT)return null;
         try{
             read(new FileInputStream(f),FontContainer.MAX_OUTPUT,ASSETS[n][2]);
-            return new Typeface.Builder(f).build();
+            return new Typeface.Builder(f).setFallback("sans-serif").build();
         }catch(Exception invalid){return null;}
     }
     static void restore(Context context){

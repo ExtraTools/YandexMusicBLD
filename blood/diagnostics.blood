@@ -143,6 +143,15 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "player_start" => "Плеер · Запуск",
         "audio_source" => "Источник · $name",
         "audio_ready" => "Подготовка трека · $value мс",
+        "signal_flac" => "Определён FLAC · $value мс",
+        "signal_alac" => "Определён ALAC · $value мс",
+        "signal_mpeg" => "Определён MP3 · $value мс",
+        "signal_aac" => "Определён AAC или M4A · $value мс",
+        "signal_pcm" => "Определён PCM или WAV · $value мс",
+        "signal_ogg" => "Определён OGG или Opus · $value мс",
+        "signal_unknown" => "Декодер не сообщил формат · $value мс",
+        "audio_header" => if value=="0" {"Аудио · Уточнены параметры"} else {"Частота источника · $value Гц"},
+        "audio_header_miss" => "Дополнительные данные звука недоступны",
         "play_request" => "Плеер · $name",
         "play_failed" => "Не удалось запустить трек",
         "stall_interrupted" => "Ожидание звука прервано · $value мс",
@@ -239,6 +248,7 @@ fn journalLabels(raw:str) -> str {
     out
 }
 test "journal screen and localized events preserve errors without raw arguments" {
+    assert dispatch("op\tlogLabels\n18:33:59 signal_flac 38\n18:34:00 audio_header stream 96000\n").contains("Определён FLAC · 38 мс")
     let labels=dispatch("op\tlogLabels\n18:34:12 api_error tracks 403\n18:34:51 paused 1\n18:35:12 timer_minutes -1\n")
     assert labels.contains("18:34:12   Сеть · Треки · HTTP 403") && labels.contains("Плеер · Пауза")
     assert labels.contains("До конца трека")

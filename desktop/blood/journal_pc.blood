@@ -1,0 +1,130 @@
+namespace bld
+
+// Only seven already sanitized rows are copied into the view. The complete
+// snapshot stays frozen in the host until the user refreshes it.
+fn journalViewPc(mut s:PcState,value:str) {
+    let (meta,rows)=pcPair(value,10)
+    let fields=meta.split("\t")
+    if fields.len()!=5 {return}
+    s.logErrors=pcInt(fields[3])
+    s.logIssues=fields[4]=="1"
+    s.logPage=pcInt(fields[0])
+    s.logPages=pcInt(fields[1])
+    s.logCount=pcInt(fields[2])
+    s.logRows=rows.clone()
+    s.repaint=true
+}
+fn moveJournalPc(mut s:PcState,older:bool) needs { Host } {
+    if s.overlay!="journal" {return}
+    if older && s.logPage+1<s.logPages {emit("journal.page","${s.logPage+1}")}
+    if !older && s.logPage>0 {emit("journal.page","${s.logPage-1}")}
+}
+fn journalResultPc(mut s:PcState,status:u64,receipt:str) {
+    s.logBusy=false
+    s.logStopping=false
+    s.logReceipt=""
+    s.logStatus=match status {
+        0=>if receipt.len()==16 {"Отчёт принят   ·   $receipt"} else {"Сервер не подтвердил получение"},
+        1=>"Остановлено. Подтверждения сервера нет",
+        9=>"Время ожидания истекло",
+        11=>"Сервер диагностики недоступен",
+        14=>"Нет соединения с сервером",
+        15=>"Слишком много отчётов. Попробуй позже",
+        _=>"Сервер не подтвердил получение",
+    }
+    if status==0 && receipt.len()==16 {s.logReceipt=receipt.clone()}
+    if s.overlay!="journal" {notifyPc(mut s,s.logStatus)}
+}
+fn journalEventPc(mut s:PcState,action:str) needs { Host } {
+    if action=="journal" {
+        if Host.send("journal.capture",if s.logIssues {"issues"} else {"all"})>0 {s.overlay="journal"}
+        else {notifyPc(mut s,"Журнал пока пуст")}
+        return
+    }
+    if s.overlay=="journalConfirm" {
+        if action=="journalBack" {exitOverlay(mut s)}
+        if action=="sendReport" && !s.logBusy {
+            s.overlay="journal"
+            s.logReceipt=""
+            s.logBusy=Host.send("journal.submit","")>0
+            s.logStatus=if s.logBusy {"Отправляем отчёт…"} else {"Не удалось отправить отчёт"}
+        }
+        return
+    }
+    if s.overlay!="journal" {return}
+    match action {
+        "olderLog"=>moveJournalPc(mut s,true),
+        "newerLog"=>moveJournalPc(mut s,false),
+        "refreshLog"=>emit("journal.capture",if s.logIssues {"issues"} else {"all"}),
+        "filterLog"=>emit("journal.filter",if s.logIssues {"all"} else {"issues"}),
+        "stopReport"=>if s.logBusy && !s.logStopping {
+            s.logStopping=Host.send("journal.stop","")>0
+            if s.logStopping {s.logStatus="Останавливаем отправку…"}
+        },
+        "copyReceipt"=>if s.logReceipt!="" {emit("copy",s.logReceipt)
+            s.logStatus="Номер скопирован   ·   ${s.logReceipt}"},
+        "exportLog"=>{
+            let ok=Host.send("journal.export","")>0
+            if !s.logBusy {
+                s.logReceipt=""
+                s.logStatus=if ok {"Сохранено в BLD-diagnostics.txt"} else {"Не удалось сохранить TXT"}
+            }
+        },
+        "confirmReport"=>if !s.logBusy && Host.send("journal.confirm","")>0 {s.overlay="journalConfirm"},
+        _=>{},
+    }
+}
+fn journalDialogPc(s:PcState,x:i32,y:i32,w:i32) needs { Host } {
+    if s.overlay=="journalConfirm" {
+        put("Весь журнал для сервера BLD · ${s.logCount} записей",x,y+90,w,17,1,s.c.text)
+        put("В отчёте есть версия BLD, платформа, время,",x,y+129,w,16,0,s.c.quiet)
+        put("длительность событий и коды ошибок.",x,y+154,w,16,0,s.c.quiet)
+        put("Имена, треки, пути и токены в отчёт не входят.",x,y+185,w,15,0,s.c.quiet)
+        put("При отправке сервер увидит твой IP-адрес.",x,y+209,w,15,0,s.c.quiet)
+        button(s,"journalBack","Отмена","",x,y+252,w/2-6,48,false)
+        button(s,"sendReport","Отправить","",x+w/2+6,y+252,w/2-6,48,true)
+        return
+    }
+    put("BLD 0.2.1   /   ${pcPlatform(s)}   ·   Записей ${s.logCount}",x,y+76,w-211,15,1,s.c.quiet)
+    let filter=if s.logIssues {"Все события"} else {"Ошибки · ${s.logErrors}"}
+    button(s,"filterLog",filter,"",x+w-193,y+76,145,34,s.logIssues)
+    circleBtn(s,"refreshLog","refresh",x+w-19,y+76,34,19,4)
+    solid(x,y+104,w,273,16,s.c.bg)
+    put("МСК",x+17,y+126,85,13,2,s.c.quiet)
+    put("Событие",x+120,y+126,w-330,13,2,s.c.quiet)
+    rightLabel("Время",x+w-214,y+126,105,13,2,s.c.quiet)
+    rightLabel("Статус",x+w-104,y+126,86,13,2,s.c.quiet)
+    if s.logIssues && s.logErrors==0 {center("В этом журнале ошибок нет",x,y+233,w,17,1,s.c.quiet)}
+    let rows=s.logRows.lines()
+    for i in 0..rows.len() {
+        if i>=7 {break}
+        let parts=rows[i].split("\t")
+        if parts.len()!=4 {continue}
+        let line=y+159+i.to_i32()*33
+        put(parts[0],x+17,line,96,14,1,s.c.quiet)
+        put(parts[1],x+120,line,w-330,15,1,s.c.text)
+        rightLabel(parts[2],x+w-214,line,105,14,0,s.c.quiet)
+        rightLabel(parts[3],x+w-104,line,86,14,1,if parts[3]=="OK" {s.c.mark} else {s.c.text})
+    }
+    if s.logPage>0 {button(s,"newerLog","Новее","",x,y+405,84,38,false)}
+    center("${s.logPage+1}   /   ${s.logPages}",x+86,y+405,w-172,15,1,s.c.quiet)
+    if s.logPage+1<s.logPages {button(s,"olderLog","Старее","",x+w-84,y+405,84,38,false)}
+    let info=if s.logStatus!="" {s.logStatus.clone()} else if s.logIssues {"Фильтр только для просмотра. В TXT и отчёт попадёт весь журнал."} else {"Хранятся последние 2 048 событий. Отправка с твоего согласия."}
+    put(info,x,y+445,w-if s.logReceipt!="" {145} else {0},14,1,s.c.quiet)
+    if s.logReceipt!="" {button(s,"copyReceipt","Копировать","",x+w-132,y+445,132,34,false)}
+    button(s,"exportLog","Сохранить TXT","folder",x,y+501,w/2-6,48,false)
+    if !s.logBusy {button(s,"confirmReport","Отправить отчёт","",x+w/2+6,y+501,w/2-6,48,true)}
+    else if !s.logStopping {button(s,"stopReport","Остановить","",x+w/2+6,y+501,w/2-6,48,false)}
+}
+test "journal pages use fixed metadata and preserve receipts" {
+    let state=PcState {}
+    journalViewPc(mut state,"2\t3\t17\t2\t0\n10:00:00\tТрек из кэша\t1 мс\tOK")
+    assert state.logPage==2 && state.logCount==17 && state.logPages==3
+    assert state.logRows.contains("Трек из кэша") && state.logErrors==2 && !state.logIssues
+    journalViewPc(mut state,"0\t1\t17\t0\t1")
+    assert state.logIssues && state.logRows==""
+    journalResultPc(mut state,0,"1234567890abcdef")
+    assert state.logReceipt=="1234567890abcdef"
+    journalResultPc(mut state,14,"")
+    assert state.logReceipt=="" && !state.logBusy
+}

@@ -161,7 +161,6 @@ final class RsPreferences {
     private Meter logMeter;
     private TextView logData,crashDetail;
     private LinearLayout crashBox;
-    private boolean timingsOnly;
     void journal(){
         m.spacer(m.body,12);
         crashBox=block(m.col(),W,0,12);
@@ -191,8 +190,7 @@ final class RsPreferences {
         logData.setLineSpacing(dp(5),1);
         logData.setFontFeatureSettings("tnum");
         logData.setTag("rs-journal-preview");
-        journalButtons(filters);
-        journalButton(reload,"Обновить список",false,this::journalRead);
+        journalButtons(filters,reload);
     }
     private void bindCrash(){
         String row=Journal.latest();
@@ -202,7 +200,7 @@ final class RsPreferences {
     }
     private void journalRead(){
         int request=++logTicket;
-        Journal.preview(m.issuesOnly,timingsOnly,true,(size,rows)->{
+        Journal.preview(m.issuesOnly,m.timingsOnly,m.audioOnly,true,(size,rows)->{
             if(request==logTicket)bindLog(size,rows);
         });
     }
@@ -240,8 +238,15 @@ final class RsPreferences {
         }
         return text;
     }
-    private void journalButtons(LinearLayout filters){
-        filters.removeAllViews();
+    private void journalButtons(LinearLayout filters,LinearLayout reload){
+        filters.removeAllViews();reload.removeAllViews();
+        TextView audio=journalButton(reload,"Звук",m.audioOnly,()->{
+            m.audioOnly=!m.audioOnly;m.timingsOnly=m.issuesOnly=false;
+            journalButtons(filters,reload);
+        });
+        audio.setSelected(m.audioOnly);
+        ((LinearLayout.LayoutParams)audio.getLayoutParams()).weight=.7f;
+        journalButton(reload,"Обновить список",false,this::journalRead);
         // Keep the text at one optical size. A longer label gets a wider
         // target instead of a different font size in each segment.
         TextView[] buttons=new TextView[3];
@@ -249,9 +254,9 @@ final class RsPreferences {
         float common=dp(16);
         for(int i=0;i<3;i++){
             boolean problems=i==2,timings=i==1;
-            boolean selected=problems==m.issuesOnly&&timingsOnly==timings;
+            boolean selected=!m.audioOnly&&problems==m.issuesOnly&&m.timingsOnly==timings;
             TextView option=journalButton(filters,problems?"Проблемы":timings?"Замеры":"Все события",selected,()->{
-                if(!selected){m.issuesOnly=problems;timingsOnly=timings;journalButtons(filters);}
+                if(!selected){m.audioOnly=false;m.issuesOnly=problems;m.timingsOnly=timings;journalButtons(filters,reload);}
             });
             option.setSelected(selected);
             if(span<248&&i==0)option.setText("Все");

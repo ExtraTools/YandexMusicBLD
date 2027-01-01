@@ -55,9 +55,16 @@ uint64_t audio_read(int id);
 int audio_command(const char *cmd,const char *value);
 void worker_start(void);
 void worker_collect(void);
+int worker_save_progress(void);
 int worker_command(const char *cmd,const char *value);
 int worker_play_early(const char *id_and_duration);
 void worker_shutdown(void);
 void post_event(const char *action,char *value); /* UI thread, takes ownership */
+void journal_start(void);
+void journal_tick(void);
+void journal_save(void);
+void journal_finished(void);
+int journal_action(const char *cmd,const char *value);
+unsigned char *journal_gzip(const char *text,size_t *n);
 void debug_metric(const char *tag,uint64_t ms,int result);
 #endif

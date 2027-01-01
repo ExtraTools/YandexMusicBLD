@@ -197,6 +197,25 @@ public final class Transfers extends Service {
     static List<Track> queueSnapshot(boolean failures){
         initQueue();return new ArrayList<>((failures?failed:pending).values());
     }
+    static boolean liveRow(Track row,boolean error){
+        initQueue();
+        return !loading&&owner.equals(Net.uid())&&(error?failed:pending).get(row.id)==row;
+    }
+    // Never abort a transfer in progress just to change the next item.
+    static boolean prioritize(Track row){
+        if(!liveRow(row,false)||pending.isEmpty())return false;
+        Track head=first();
+        if(row==head)return true;
+        boolean keep=self!=null&&self.running;
+        LinkedHashMap<String,Track> next=new LinkedHashMap<>(pending.size()+2);
+        if(keep)next.put(head.id,head);
+        next.put(row.id,row);next.putAll(pending);pending=next;
+        DownloadStore.promote(owner,row.id,keep?head.id:"");
+        Journal.event("download_priority",keep?1:0);
+        updateTransfers();
+        if(self!=null&&!keep)self.pump();
+        return true;
+    }
     static boolean remove(Track track,boolean failure){
         initQueue();
         Map<String,Track> from=failure?failed:pending;
@@ -216,6 +235,7 @@ public final class Transfers extends Service {
             java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:^|\\s)([0-9]{1,4}) кбит/с").matcher(label);
             if(m.find())rate=m.group(1);
         }
+        if("lossless".equals(quality)&&!"FLAC".equals(header.codec)&&!on("offline"))return false;
         return Net.accepts(quality,header.codec,rate);
     }
     static String preferredQuality(){

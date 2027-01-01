@@ -27,6 +27,13 @@ static wchar_t *wide(const char *text) {
     if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text,-1,p,n)){free(p);return NULL;}
     return p;
 }
+uint64_t cache_available(const char *dir){
+    wchar_t *path=wide(dir);
+    ULARGE_INTEGER available;
+    int ok=path&&GetDiskFreeSpaceExW(path,&available,NULL,NULL);
+    free(path);
+    return ok?available.QuadPart:UINT64_MAX;
+}
 int random_bytes(uint8_t *dst,size_t n) {
     if(n>UINT32_MAX)return BLD_LIMIT;
     return BCryptGenRandom(NULL,dst,(ULONG)n,BCRYPT_USE_SYSTEM_PREFERRED_RNG)==0?BLD_OK:BLD_STORAGE;
@@ -259,30 +266,47 @@ static int mirror_handshake(MirrorTLS *t,const char *host){
     CertFreeCertificateContext(remote);
     return verified;
 }
-static int mirror_get(MirrorTLS *t,const char *path){
+static int mirror_records(MirrorTLS *t,const SecPkgContext_StreamSizes *sz,const unsigned char *data,size_t length){
+    size_t cap=sizeof t->plain-sz->cbHeader-sz->cbTrailer;
+    if(cap>sz->cbMaximumMessage)cap=sz->cbMaximumMessage;
+    if(!cap)return 0;
+    while(length){
+        ULONG n=(ULONG)(length<cap?length:cap);
+        memcpy(t->plain+sz->cbHeader,data,n);
+        SecBuffer fields[4]={{sz->cbHeader,SECBUFFER_STREAM_HEADER,t->plain},
+            {n,SECBUFFER_DATA,t->plain+sz->cbHeader},
+            {sz->cbTrailer,SECBUFFER_STREAM_TRAILER,t->plain+sz->cbHeader+n},{0,SECBUFFER_EMPTY,NULL}};
+        SecBufferDesc message={SECBUFFER_VERSION,4,fields};
+        if(EncryptMessage(&t->ctx,0,&message,0)!=SEC_E_OK)return 0;
+        for(int i=0;i<3;i++)if(!mirror_send(t,fields[i].pvBuffer,fields[i].cbBuffer))return 0;
+        data+=n;length-=n;
+    }
+    return 1;
+}
+static int mirror_request(MirrorTLS *t,const HttpRequest *req){
     SecPkgContext_StreamSizes sizes;
     if(QueryContextAttributesA(&t->ctx,SECPKG_ATTR_STREAM_SIZES,&sizes)!=SEC_E_OK||
        sizes.cbHeader>16384 || sizes.cbTrailer>16384)return 0;
-    int n=snprintf((char*)t->plain+sizes.cbHeader,1024,
-        "GET %s HTTP/1.1\r\nHost: %s\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",path,svc_mirror+8);
-    if(n<=0||n>=1024||(ULONG)n>sizes.cbMaximumMessage)return 0;
-    SecBuffer fields[4]={{sizes.cbHeader,SECBUFFER_STREAM_HEADER,t->plain},
-        {(ULONG)n,SECBUFFER_DATA,t->plain+sizes.cbHeader},
-        {sizes.cbTrailer,SECBUFFER_STREAM_TRAILER,t->plain+sizes.cbHeader+n},{0,SECBUFFER_EMPTY,NULL}};
-    SecBufferDesc message={SECBUFFER_VERSION,4,fields};
-    if(EncryptMessage(&t->ctx,0,&message,0)!=SEC_E_OK)return 0;
-    for(int i=0;i<3;i++)if(!mirror_send(t,fields[i].pvBuffer,fields[i].cbBuffer))return 0;
-    return 1;
+    char headers[1024];
+    const char *path=req->url+strlen(svc_mirror);
+    int post=req->audience==REPORT;
+    int n=post?snprintf(headers,sizeof headers,
+        "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/gzip\r\nX-BLD-Version: 0.2.1-windows-21\r\n"
+        "Content-Length: %lu\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",path,svc_mirror+8,(unsigned long)req->upload_len):
+        snprintf(headers,sizeof headers,"GET %s HTTP/1.1\r\nHost: %s\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",path,svc_mirror+8);
+    if(n<=0||(size_t)n>=sizeof headers||!mirror_records(t,&sizes,(const unsigned char*)headers,(size_t)n))return 0;
+    return !post||mirror_records(t,&sizes,req->upload,req->upload_len);
 }
-/* The VPS serves static JSON over HTTP/1.x with a known Content-Length.
- * No redirects, compression, authentication challenges or transfer coding. */
-static int mirror_headers(MirrorTLS *t,size_t max,int watch){
+/* Paired HTTPS only. Require a known Content-Length. No redirects,
+ * compression, authentication challenges or transfer coding. */
+static int mirror_headers(MirrorTLS *t,size_t max,Audience audience){
+    int watch=audience==WATCH,report=audience==REPORT;
     if(strncmp(t->header,"HTTP/1.1 ",9)&&strncmp(t->header,"HTTP/1.0 ",9))return 0;
     const char *status=t->header+9;
     if(watch&&!strncmp(status,"404 ",4))return 404;
-    if(watch&&!strncmp(status,"429 ",4))return 429;
+    if((watch||report)&&!strncmp(status,"429 ",4))return 429;
     int empty=watch&&!strncmp(status,"204 ",4);
-    if(!empty&&strncmp(status,"200 ",4))return 0;
+    if(!empty&&strncmp(status,report?"201 ":"200 ",4))return 0;
     int length=0,json=0;
     char *start=strstr(t->header,"\r\n")+2;
     while(*start!='\r'){
@@ -308,7 +332,7 @@ static int mirror_headers(MirrorTLS *t,size_t max,int watch){
         start=end+2;
     }
     if(empty)return 204;
-    return t->expected&&(!watch||json)?200:0;
+    return t->expected&&(!watch||json)?(report?201:200):0;
 }
 static int mirror_response(MirrorTLS *t,const HttpRequest *req,HttpResult *res){
     while(!interrupted(t->service)&&clock_ms()<t->deadline){
@@ -331,9 +355,9 @@ static int mirror_response(MirrorTLS *t,const HttpRequest *req,HttpResult *res){
                 if(!*data||t->written==sizeof t->header-1)return BLD_HTTP;
                 t->header[t->written++]=*data++;length--;
                 if(t->written>=4&&!memcmp(t->header+t->written-4,"\r\n\r\n",4)){
-                    res->code=mirror_headers(t,req->max,req->audience==WATCH);
+                    res->code=mirror_headers(t,req->max,req->audience);
                     if(!res->code)return BLD_HTTP;
-                    if(res->code!=200)return res->code==204&&length?BLD_HTTP:BLD_OK;
+                    if(res->code!=200&&res->code!=201)return res->code==204&&length?BLD_HTTP:BLD_OK;
                 }
             }
             if(length){
@@ -348,7 +372,7 @@ static int mirror_response(MirrorTLS *t,const HttpRequest *req,HttpResult *res){
     return BLD_TIMEOUT;
 }
 static int paired_http(BldService *s,const HttpRequest *req,HttpResult *res){
-    if((req->audience!=MIRROR&&req->audience!=WATCH)||!allowed_url(req->audience,req->url)||req->body||req->token||
+    if((req->audience!=MIRROR&&req->audience!=WATCH&&req->audience!=REPORT)||!allowed_url(req->audience,req->url)||req->body||req->token||
        req->device||req->client||req->sink||req->json||!req->max||req->max>MAX_BODY||
        !*svc_anchor||strncmp(svc_mirror,"https://",8))return BLD_INVALID;
     const char *start=svc_mirror+8,*end=start,*port="443";
@@ -369,8 +393,8 @@ static int paired_http(BldService *s,const HttpRequest *req,HttpResult *res){
     t->fd=INVALID_SOCKET;t->service=s;t->deadline=clock_ms()+4500;
     SecInvalidateHandle(&t->cred);SecInvalidateHandle(&t->ctx);
     if(mirror_connect(t,host,port)&&mirror_handshake(t,host)){
-        t->deadline=clock_ms()+(req->audience==WATCH?32000:6500);
-        if(mirror_get(t,req->url+strlen(svc_mirror)))rc=mirror_response(t,req,res);
+        t->deadline=clock_ms()+(req->audience==WATCH?32000:req->audience==REPORT?30000:6500);
+        if(mirror_request(t,req))rc=mirror_response(t,req,res);
     }
     if(interrupted(s))rc=BLD_CANCELLED;
     else if(rc && clock_ms()>=t->deadline)rc=BLD_TIMEOUT;
@@ -529,7 +553,7 @@ done:
 }
 
 int platform_http(BldService *s,const HttpRequest *req,HttpResult *res){
-    if(req->audience==WATCH||(req->audience==MIRROR && *svc_anchor))return paired_http(s,req,res);
+    if(req->audience==REPORT||req->audience==WATCH||(req->audience==MIRROR && *svc_anchor))return paired_http(s,req,res);
     int rc=BLD_NETWORK;
     BldText headers={0};
     wchar_t *url=wide(req->url);
@@ -539,7 +563,7 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res){
     wchar_t *path=wcschr(url+8,L'/');
     if(!path)goto done;
     *path=0;
-    session=WinHttpOpen(L"YandexMusicBLD/0.2.0.2",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,WINHTTP_FLAG_ASYNC);
+    session=WinHttpOpen(L"YandexMusicBLD/0.2.1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,WINHTTP_FLAG_ASYNC);
     if(!session||!WinHttpSetTimeouts(session,5000,7000,8000,req->audience==AUDIO?12000:10000)) goto done;
     INTERNET_PORT port=INTERNET_DEFAULT_HTTPS_PORT;
     if(req->audience==MIRROR) {

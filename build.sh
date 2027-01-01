@@ -26,7 +26,7 @@ mkdir -p "$lib" "$o"/{classes,gen,dex}
 if [[ $abi == arm64-v8a ]];then (cd blood && blood check && blood test); fi
 (cd blood && blood build --target android-arm64 --emit cdylib --emit-header "$o/bld.h" -o "$lib/libbld.so")
 c=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
-"$c/$triple-linux-android26-clang" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,-soname,libgate.so -I"$o" android/bridge.c android/pulse.c -L"$lib" -lbld -o "$lib/libgate.so"
+"$c/$triple-linux-android26-clang" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,-soname,libgate.so -I"$o" android/bridge.c android/pulse.c android/flac.c -L"$lib" -lbld -o "$lib/libgate.so"
 "$c/llvm-readelf" -h "$lib/libbld.so"|grep -i "$(if [[ $abi == arm64-v8a ]];then echo AArch64;else echo X86-64;fi)" || { file "$lib/libbld.so"; exit 1; }
 "$bt/aapt2" compile --dir android/res -o "$o/res.zip"
 receiver=()
@@ -57,6 +57,15 @@ if [[ $mode == qa || $mode == qa-arm64 ]]; then
             ffmpeg -y -hide_banner -loglevel error -f lavfi -i 'sine=frequency=250:sample_rate=44100:duration=45' -af 'volume=0.005' -ac 2 "$fixtures/test.$extension"
         fi
         cp "$fixtures/test.$extension" "$assets/"
+    done
+    # New ffmpeg versions can otherwise produce 32-bit FLAC, which older
+    # Android extractors cannot decode. Exercise both service bit depths.
+    for bits in 16 24; do
+        sample=s16
+        if [[ $bits == 24 ]]; then sample=s32; fi
+        ffmpeg -y -nostdin -loglevel error -f lavfi -i 'sine=frequency=445:sample_rate=44100:duration=12' \
+            -af 'volume=0.005' -ac 2 -c:a flac -sample_fmt "$sample" -bits_per_raw_sample "$bits" \
+            -strict experimental -movflags faststart -f mp4 "$assets/test.flac-mp4-$bits"
     done
 fi
 cp -R android/assets/. "$assets"

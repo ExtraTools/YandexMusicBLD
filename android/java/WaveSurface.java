@@ -63,7 +63,7 @@ final class WaveSurface extends View {
         void colors(float[] rgb);
         void paint(Canvas canvas,Paint pen,int width,int height,int viewport,float hiddenLeft,float t);
     }
-    private static int fps(){return on("limit")?Math.max(15,Math.min(240,number("fps",30))):30;}
+    private static int fps(){return FramePacer.target(on("limit")?number("fps",30):30,240,on("eco"));}
     // Keep the compiled field and clock across likes, metadata and skips.
     // The next track only supplies six new colours.
     boolean reusable(Main host,boolean landscape){
@@ -269,6 +269,7 @@ final class WaveSurface extends View {
             // Advance from vsync, not from the end of a costly draw. Skip
             // missed frames instead of accumulating work after a busy frame.
             scheduled=true;
+            if(pacer.refreshDue(now)&&getDisplay()!=null)pacer.display(getDisplay().getRefreshRate());
             postOnAnimationDelayed(frame,pacer.delayMillis(getDrawingTime()*1_000_000L,System.nanoTime()));
         }else if(!moving)cancelFrame();
     }

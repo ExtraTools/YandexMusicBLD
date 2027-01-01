@@ -20,6 +20,18 @@ final class ScreenOffChecks {
         test=runner;host=activity;result=record;
     }
     private static void require(boolean value,String what){if(!value)throw new AssertionError(what);}
+    // Android 10 and 11 keep the last foregroundServiceType after
+    // stopForeground(). RunningServiceInfo.foreground reports isForeground
+    // itself. Android O+ still exposes the calling app's own services.
+    @SuppressWarnings("deprecation")
+    static boolean foreground(Playback service){
+        ActivityManager manager=service.getSystemService(ActivityManager.class);
+        for(ActivityManager.RunningServiceInfo info:manager.getRunningServices(Integer.MAX_VALUE)){
+            if(info.pid==android.os.Process.myPid()&&
+                    Playback.class.getName().equals(info.service.getClassName()))return info.foreground;
+        }
+        throw new AssertionError("Playback service is no longer running");
+    }
     private void command(String cmd)throws IOException{
         try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(shell.executeShellCommand(cmd))){
             while(in.read()!=-1){}
@@ -77,7 +89,7 @@ final class ScreenOffChecks {
                 service.focusChanged(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
                 service.focusChanged(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
                 require(!Playback.playing(),"lost focus but still playing");
-                if(Build.VERSION.SDK_INT>=29)require(service.getForegroundServiceType()!=0,"lost foreground while interrupted");
+                require(foreground(service),"lost foreground while interrupted");
                 service.focusChanged(android.media.AudioManager.AUDIOFOCUS_GAIN);
             });
             until("background audio focus",()->positionReady(service));
@@ -105,7 +117,7 @@ final class ScreenOffChecks {
             service.pause();
             service.focusChanged(android.media.AudioManager.AUDIOFOCUS_GAIN);
             require(!Playback.playing(),"focus overrode explicit pause");
-            if(Build.VERSION.SDK_INT>=29)require(service.getForegroundServiceType()==0,"foreground after explicit pause");
+            require(!foreground(service),"foreground after explicit pause");
         });
         result.accept("background-resume");
     }

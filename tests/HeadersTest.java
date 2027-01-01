@@ -39,6 +39,12 @@ final class HeadersTest {
         if(afterTag.hz!=44100||afterTag.channels!=2)throw new AssertionError("ID3 frame");
         AudioHeader shortTag=AudioHeader.probe(tag,8200,at->{throw new AssertionError("past EOF");});
         if(shortTag.hz!=0)throw new AssertionError("invented rate");
+        AudioHeader lossless=AudioHeader.inspect(new File("test-flac.mp4"));
+        if(!"FLAC · 44,1 кГц".equals(lossless.describe("AAC · 256 кбит/с"))||
+           !"FLAC · 44,1 кГц".equals(lossless.describe("save:lossless"))||
+           !"FLAC · 44,1 кГц".equals(lossless.describe("FLAC · 48 кГц")))throw new AssertionError("stale format");
+        if(!"AAC · 256 кбит/с · 44,1 кГц".equals(AudioHeader.inspect(new File("test.m4a")).describe("AAC · 256 кбит/с")))
+            throw new AssertionError("retain actual bitrate");
         System.out.println("PASS direct streams, MP4 index and long ID3");
         byte[] b=new byte[512];Random random=new Random(172);
         for(int i=0;i<5000;i++){

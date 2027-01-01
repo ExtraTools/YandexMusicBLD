@@ -15,9 +15,8 @@ import static app.local.yandexmusicbld.Art.*;
 final class VisualParity implements ReleaseImages.Target {
     private boolean coverLoaded,digitsLoaded;
     @Override public void images(ReleaseImages value){
-        if(value.wave==null)return;
-        if(value.digits==null)coverLoaded=true;
-        else if(value.logo!=null)digitsLoaded=true;
+        if(value.wave!=null&&value.digits==null)coverLoaded=true;
+        if(value.wave==null&&value.digits!=null&&value.logo!=null)digitsLoaded=true;
     }
     boolean hasReleaseArt(){return coverLoaded&&digitsLoaded;}
     private static final String[] titles={"На другом берегу","Линии света","Между нами и холодными звёздами","Кино и танцы","Мимо облаков","Сквозь шум","Высота","Море внутри"};

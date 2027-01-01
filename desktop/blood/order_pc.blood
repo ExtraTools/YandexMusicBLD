@@ -38,8 +38,16 @@ fn addTailPc(mut s:PcState,ids:Vec<str>) {
     s.queueOffset=s.queueOffset+ids.len()
     if chunk.len()==0 {s.queueEmptyPages=s.queueEmptyPages+1}
     else {s.queueEmptyPages=0}
-    if s.shuffled {chunk=pcRandomize(chunk,chunk.len(),s.now)}
-    for k in chunk {s.order.push(k)}
+    if s.shuffled {
+        let start=s.sequence.len()-chunk.len()
+        let rows=Vec.new<u64>()
+        for i in start..s.sequence.len() {rows.push(i)}
+        let shuffled=pcRandomize(rows,rows.len(),s.now)
+        for i in shuffled {
+            s.slots.push(i)
+            s.order.push(s.sequence[i])
+        }
+    } else {for k in chunk {s.order.push(k)}}
     s.prepared=false
 }
 // Skip at most three consecutive unavailable pages. Playlists can contain

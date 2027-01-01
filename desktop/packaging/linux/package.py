@@ -109,16 +109,16 @@ def prepare(dist, target):
             need(not file.is_symlink(),f'Unexpected symlink {file}')
             if file.is_dir():
                 continue
-            suffixes=('.ttf','.png') if item=='assets' else ('.txt',)
+            suffixes=('.ttf','.png','.ufz') if item=='assets' else ('.txt',)
             need(file.is_file() and file.suffix in suffixes and file.stat().st_size>0 and
                  all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*',p) for p in file.relative_to(dist).parts),
                  f'Unexpected resource {file}')
             write(target/file.relative_to(dist),file.read_bytes())
-    for item in ('bld_sun.png','bld_logo.png','silk.png','Manrope-500.ttf','Manrope-700.ttf','Manrope-800.ttf'):
+    for item in ('fallback.ufz','bld_sun.png','bld_logo.png','silk.png','Manrope-500.ttf','Manrope-700.ttf','Manrope-800.ttf'):
         need((target/'assets'/item).is_file(),'Missing '+item)
     for folder in ('icons','digits'):
         need(any((target/'assets'/folder).glob('*.png')),'Missing '+folder)
-    for item in ('THIRD_PARTY.audio.txt','stb.txt','OFL.txt','GPL-3.0.txt','LICENSE-Blood.txt',
+    for item in ('OFL-Unifont.txt','THIRD_PARTY.audio.txt','stb.txt','OFL.txt','GPL-3.0.txt','LICENSE-Blood.txt',
                  'Blood-notices.txt','UNICODE-LICENSE.txt'):
         need((target/'licenses'/item).is_file(),'Missing licence '+item)
     icon=target/'assets/bld_sun.png'
@@ -220,7 +220,7 @@ def main():
     parser.add_argument('--smoke',action='store_true',help='Start both extracted copies with Xvfb')
     args=parser.parse_args()
     version,build=args.version,args.build
-    need(re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,4}){2,3}(?:[A-Za-z](?:[1-9][0-9]{0,2})?)?',version)
+    need(re.fullmatch(r'(?:0|[1-9][0-9]{0,3})(?:[.](?:0|[1-9][0-9]{0,3})){2}(?:[Ff][Ii][Xx](?:[1-9][0-9]{0,2})?|(?:[.](?:0|[1-9][0-9]{0,3}))?(?:[A-Za-z](?:[1-9][0-9]{0,2})?)?)',version)
          and re.fullmatch(r'[1-9][0-9]{0,8}',build),'Invalid version or build')
     epoch=int(os.environ.get('SOURCE_DATE_EPOCH','1767225600'))
     out=args.out.resolve()

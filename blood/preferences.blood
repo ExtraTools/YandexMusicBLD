@@ -126,8 +126,8 @@ fn rsOpt(s:Map<str,str>) -> str {
     ui.push(item("toggle:eco","Режим экономии","Ограничивает обложки, предзагрузку и анимацию","speed"))
     if yes(s,"eco") {
         ui.push(item("toggle:savePrefetch","Не ограничивать предзагрузку","Если она включена в настройках воспроизведения","download"))
-        ui.push(item("toggle:saveArt","Показывать обложки","","picture"))
-        if !yes(s,"amoled") { ui.push(item("toggle:saveMotion","Оставить анимацию","","wave")) }
+        ui.push(item("toggle:saveArt","Показывать обложки","Уменьшенные изображения и одна загрузка списка за раз","picture"))
+        if !yes(s,"amoled") { ui.push(item("toggle:saveMotion","Оставить анимацию","Волна и хром работают до 15 кадров в секунду","wave")) }
     }
     ui.push(item("toggle:covers","Обложки","Фотографии и обложки в приложении","picture"))
     ui

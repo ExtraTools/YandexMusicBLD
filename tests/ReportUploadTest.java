@@ -109,7 +109,7 @@ final class ReportUploadTest {
                 "user-agent","connection","cache-control","content-length");
             for(String key:getRequestProperties().keySet())
                 check(allowed.contains(key.toLowerCase(Locale.ROOT)),"unexpected report header");
-            check(fixedLength()==wire.size()&&chunkLength<0,"expected compressed fixed length");
+            check(fixedLength()==wire.size()&&upload.wireBytes==wire.size()&&chunkLength<0,"expected compressed fixed length");
             try(GZIPInputStream gzip=new GZIPInputStream(new ByteArrayInputStream(wire.toByteArray()))){
                 check(Arrays.equals(payload,gzip.readAllBytes()),"payload changed");
             }

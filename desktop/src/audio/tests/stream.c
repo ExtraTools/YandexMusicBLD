@@ -77,6 +77,8 @@ static void begin(const char *file) {
     prefix(file);
     pc_audio_feed_retain(feed); /* UI message */
     CHECK(pc_audio_open_feed(feed,32000));
+    CHECK(pc_audio_signal(3)==(strstr(file,".flac")?PC_SOURCE_FLAC:PC_SOURCE_MP3));
+    CHECK(pc_audio_signal(4)==48000 && pc_audio_signal(6)==2 && !pc_audio_signal(7));
     pc_audio_feed_release(feed);
     CHECK(!pc_audio_open_feed(feed,32000)); /* a stale duplicate */
     CHECK(pc_audio_play());
@@ -130,6 +132,7 @@ static void play(const char *file) {
     nap(90);
     CHECK(tick()==PC_LOADING);
     finish(1);
+    CHECK(pc_audio_signal(7)>0);
     wait_for(PC_PLAYING);
     nap(300);
     CHECK(pc_audio_position()>20500);

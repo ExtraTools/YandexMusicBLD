@@ -40,7 +40,7 @@ CONFIG = CORE | {
     'etc/systemd/system/bld-live.service',
 }
 SNAP = r'[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}'
-VERSION = r'[0-9]{1,4}(?:\.[0-9]{1,4}){2,3}(?:[A-Za-z][0-9]{0,3})?'
+VERSION = r'[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:[Ff][Ii][Xx](?:[1-9][0-9]{0,2})?|(?:\.[0-9]{1,4})?(?:[A-Za-z](?:[1-9][0-9]{0,2})?)?)'
 TAG = rf'v{VERSION}-build[1-9][0-9]{{0,8}}'
 BASE = SNAPS + '/' + SNAP
 PUBLIC = BASE + '/v1/updates'

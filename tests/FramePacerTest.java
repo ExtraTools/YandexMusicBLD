@@ -28,6 +28,15 @@ public final class FramePacerTest {
     }
     public static void main(String[] args){
         profilePause();
+        FramePacer adaptive=new FramePacer(30);
+        if(FramePacer.target(120,240,true)!=15||FramePacer.target(120,30,false)!=30||
+            FramePacer.target(0,240,false)!=15)throw new AssertionError("power limits");
+        if(!adaptive.refreshDue(0)||adaptive.refreshDue(1999)||!adaptive.refreshDue(2000))
+            throw new AssertionError("display sampling");
+        adaptive.display(120);
+        if(adaptive.delayMillis(0,0)!=29)throw new AssertionError("120 Hz");
+        adaptive.display(Float.NaN);
+        if(adaptive.delayMillis(33333333L,33333333L)!=25)throw new AssertionError("display recovery");
         int checks=0;
         for(int hz:new int[]{60,90,120,144})for(int fps:new int[]{15,30,45,60,90,120,144}){
             FramePacer pacer=new FramePacer(fps);

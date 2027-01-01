@@ -5,12 +5,27 @@ package app.local.yandexmusicbld;
 final class FramePacer {
     final long interval;
     private long next,lead,restAt;
-    FramePacer(int fps){interval=1_000_000_000L/fps;reset(60);}
+    // Savings can keep motion enabled, but it never needs 120 Hz effects.
+    static int target(int raw,int maximum,boolean economy){
+        return Math.max(15,Math.min(economy?15:maximum,raw));
+    }
+    FramePacer(int fps){interval=1_000_000_000L/target(fps,240,false);reset(60);}
+    private long refreshAt;
+    boolean refreshDue(long uptimeMs){
+        if(uptimeMs<refreshAt)return false;
+        refreshAt=uptimeMs+2000;
+        return true;
+    }
+    void display(float hz){
+        // A variable-refresh display may drop to 60 Hz without a focus event.
+        if(!Float.isFinite(hz)||hz<1)hz=60;
+        lead=Math.min(interval/2,(long)(500_000_000/Math.max(30,hz)));
+    }
     void reset(float hz){
-        next=restAt=0;
+        next=restAt=refreshAt=0;
         // Ask for the closest display tick. The draw timestamp may be
         // rounded down by Android to the previous whole millisecond.
-        lead=Math.min(interval/2,(long)(500_000_000/Math.max(30,hz)));
+        display(hz);
     }
     // Let the profile's envelopes settle for the same four seconds as the
     // wave. Never freeze a cold, resized or partially faded-in texture.

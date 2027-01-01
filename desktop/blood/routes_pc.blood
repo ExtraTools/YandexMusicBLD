@@ -30,15 +30,15 @@ fn listIdentity(s:PcState) -> str {
     if v=="wave" { return "wave:${s.viewSession}" }
     if v=="search" { return "search:${s.section}:${s.previousQuery}" }
     if v=="entity" { return "${s.baseKind}:${s.entity}:${s.baseQuery}" }
+    if v=="saved" {return "saved:${s.query}"}
     if v=="library" || v=="favorites" && s.uid=="" { return "$v:${s.folder}:${s.query}" }
     v
 }
 fn playsHere(s:PcState) -> bool {
     hasSong(s) && (s.page=="queue" || s.origin==viewPage(s) && s.orderKey==listIdentity(s))
 }
-fn rememberPc(mut s:PcState) {
+fn captureVisitPc(s:PcState) -> Visit {
     let page=viewPage(s)
-    if page=="welcome" {return}
     let pos=if s.page==page {s.scroll} else {s.oldScroll}
     let row=Visit {page:page.clone(),section:s.section.clone(),query:s.baseQuery.clone(),input:s.query.clone(),
         heading:s.title.clone(),kind:s.baseKind.clone(),entity:s.entity.clone(),caption:s.caption.clone(),
@@ -49,11 +49,6 @@ fn rememberPc(mut s:PcState) {
         row.cards=s.cards.clone()
         row.refs=s.refIds.clone()
     }
-    if s.visits.len()>=7 {
-        let shortened=Vec.new<Visit>()
-        for i in 1..s.visits.len() {shortened.push(s.visits[i].clone())}
-        s.visits=move shortened
-    }
     if s.pendingRefs!="" {
         let pending=Vec.new<str>()
         for k in s.pendingRefs.split(",") {pending.push(k.clone())}
@@ -61,7 +56,32 @@ fn rememberPc(mut s:PcState) {
         row.refs=move pending
         row.more=true
     }
+    row
+}
+fn rememberPc(mut s:PcState) {
+    s.forward=Vec.new<Visit>()
+    if viewPage(s)=="welcome" {return}
+    let row=captureVisitPc(s)
+    if s.visits.len()>=7 {
+        let shortened=Vec.new<Visit>()
+        for i in 1..s.visits.len() {shortened.push(s.visits[i].clone())}
+        s.visits=move shortened
+    }
     s.visits.push(move row)
+}
+// Move one visit between the stacks, keeping the total window bounded.
+// The playing queue and decoder are never part of a visit.
+fn stepHistoryPc(mut s:PcState,forward:bool) -> Visit {
+    if forward {
+        let dest=s.forward.pop() ?? {return Visit {}}
+        let current=captureVisitPc(s)
+        s.visits.push(move current)
+        return dest
+    }
+    let dest=s.visits.pop() ?? {return Visit {}}
+    let current=captureVisitPc(s)
+    s.forward.push(move current)
+    dest
 }
 fn clearViewPc(mut s:PcState) {
     s.shown=Vec.new<u64>()
@@ -92,8 +112,9 @@ fn clearViewPc(mut s:PcState) {
     s.scroll=0
     s.maxScroll=0
 }
-fn restoreViewPc(mut s:PcState) needs { Host } {
-    let v=s.visits.pop() ?? { return }
+fn restoreViewPc(mut s:PcState,forward:bool) needs { Host } {
+    let v=stepHistoryPc(mut s,forward)
+    if v.page=="" {return}
     clearViewPc(mut s)
     s.page=v.page.clone()
     s.query=v.input.clone()
@@ -130,6 +151,32 @@ fn restoreViewPc(mut s:PcState) needs { Host } {
     }
     s.totalMs=rowTotal(s)
     s.scroll=v.top
+    s.selected=false
+    s.animStart=s.now
+    s.direction=if forward {1i32} else {-1i32}
+    s.repaint=true
+}
+test "PC browser buttons restore draft, results and scroll without making an unbounded stack" {
+    let s=PcState {}
+    s.page="search"
+    s.query="черновик"
+    s.baseQuery="アニメ"
+    s.scroll=777
+    s.shown.push(3)
+    showPage(mut s,"settings")
+    s.scroll=114
+    let search=stepHistoryPc(mut s,false)
+    assert search.page=="search" && search.input=="черновик" && search.top==777
+    assert search.query=="アニメ" && search.shown[0]==3
+    assert s.visits.len()==0 && s.forward.len()==1
+    s.page=search.page.clone()
+    let settings=stepHistoryPc(mut s,true)
+    assert settings.top==114 && settings.page=="settings" && s.visits.len()==1
+    let _prior=stepHistoryPc(mut s,false)
+    showPage(mut s,"profile")
+    assert s.forward.len()==0
+    for _i in 0..15 {rememberPc(mut s)}
+    assert s.visits.len()==7
 }
 test "PC detail visit carries search without copying the queue" {
     let s=PcState {}

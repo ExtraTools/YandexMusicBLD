@@ -324,7 +324,7 @@ final class Core {
     // Do not reshuffle, rebuild the queue or replace the source when tapping
     // a specific occurrence of a song (there may be duplicate IDs).
     static void jumpTo(int at){
-        if(at<0||at>=queue.size())return;
+        if(!QueueOrder.canJump(at))return;
         if(index==at&&Playback.self!=null&&Playback.self.ready()){
             Playback.seek(0);
             if(!Playback.playing())send("toggle");

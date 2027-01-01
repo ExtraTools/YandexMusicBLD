@@ -1,0 +1,205 @@
+namespace bld
+
+// A small, private queue window, independent of the settings and favorites.
+// Never persist cover/stream URLs, authorization, a station session, cached
+// filenames or untrusted display text. A song is reopened only on Play.
+fn resumeOffsetPc(ms:u64,length:u64) -> u64 {
+    if ms>604800000 || length>0 && ms>=length {0} else {ms}
+}
+fn packResumePc(s:PcState) -> str {
+    if !s.rememberQueue || !hasSong(s) {return ""}
+    let local=s.songs[s.order[s.at]].local
+    if !local && !numberId(s.uid) {return ""}
+    let owner=if local {if s.origin=="saved" {"saved"} else {"disk"}} else {s.uid.clone()}
+    let limit=if local {256u64} else {100u64}
+    let start=std.num.min(lowered(s.at,limit/4),lowered(s.order.len(),limit))
+    let end=std.num.min(s.order.len(),start+limit)
+    let rows=""
+    let at=limit
+    let count=0u64
+    for i in start..end {
+        let k=s.order[i]
+        if k>=s.songs.len() || s.songs[k].local!=local {continue}
+        let key=if local {s.songs[k].path.clone()} else {s.songs[k].id.clone()}
+        if key=="" || key.len()>4096 || !cleanField(key) || !local && !musicTrackId(key) {continue}
+        if i==s.at {at=count}
+        let rank=if s.shuffled && i<s.slots.len() {s.slots[i]} else {i}
+        rows.push("$rank\t$key\n")
+        count=count+1
+    }
+    if at>=count || rows.len()>1048400 {return ""}
+    let shuffle=if s.shuffled {1u64} else {0u64}
+    let playhead=resumeOffsetPc(s.position,s.length)
+    "Q1\t$owner\t$at\t$playhead\t$shuffle\t$count\n$rows"
+}
+
+struct QueueStampPc {
+    owner:str=""
+    at:u64=0
+    position:u64=0
+    shuffled:bool=false
+    ranks:Vec<u64> = Vec.new<u64>()
+    keys:Vec<str> = Vec.new<str>()
+}
+fn unpackResumePc(raw:str) -> QueueStampPc {
+    if raw.len()<10 || raw.len()>1048576 {return QueueStampPc {}}
+    let (meta,rows)=pcPair(raw,10)
+    let h=meta.split("\t")
+    if h.len()!=6 || h[0]!="Q1" || h[1]!="disk" && h[1]!="saved" && !numberId(h[1]) {return QueueStampPc {}}
+    if !numberId(h[2]) || !numberId(h[3]) || (h[4]!="0" && h[4]!="1") {return QueueStampPc {}}
+    let count=pcInt(h[5])
+    if count==0 || count>256 || h[1]!="disk" && h[1]!="saved" && count>100 || pcInt(h[2])>=count {return QueueStampPc {}}
+    let out=QueueStampPc {owner:h[1].clone(),at:pcInt(h[2]),position:pcInt(h[3]),shuffled:h[4]=="1"}
+    for row in rows.lines() {
+        let (rank,key)=pcPair(row,9)
+        if out.keys.len()>=count || !numberId(rank) || pcInt(rank)>10000000 || key=="" || key.len()>4096 ||
+            !cleanField(key) || h[1]!="disk" && h[1]!="saved" && !musicTrackId(key) {return QueueStampPc {}}
+        out.keys.push(key.clone())
+        out.ranks.push(pcInt(rank))
+    }
+    if out.keys.len()!=count {return QueueStampPc {}}
+    out
+}
+// Reconstruct from registered handles only. No path from the checkpoint
+// itself reaches the decoder. Missing neighbours may be skipped. A missing
+// current item must never move its cursor to the next surviving song.
+fn bindQueuePc(mut s:PcState,stamp:QueueStampPc) -> bool {
+    if !s.rememberQueue || hasSong(s) || stamp.keys.len()==0 || stamp.at>=stamp.keys.len() {return false}
+    let disk=stamp.owner=="disk" || stamp.owner=="saved"
+    if stamp.owner=="disk" && !s.scanned || stamp.owner=="saved" && !s.savedReady || !disk && (stamp.owner!=s.uid || s.uid=="") {return false}
+    let order=Vec.new<u64>()
+    let rank=Vec.new<u64>()
+    let at=stamp.keys.len()
+    for i in 0..stamp.keys.len() {
+        let key=if disk {stamp.keys[i].clone()} else {"id/${stamp.keys[i]}"}
+        let k=s.keys.get(key) ?? s.songs.len()
+        if k>=s.songs.len() || s.songs[k].local!=disk {continue}
+        if i==stamp.at {at=order.len()}
+        rank.push(stamp.ranks[i]*256+order.len())
+        order.push(k)
+    }
+    if at>=order.len() {return false}
+    let sequence=order.clone()
+    let slots=Vec.new<u64>()
+    if stamp.shuffled {
+        rank.sort()
+        for i in 0..rank.len() {slots.push(0)}
+        for i in 0..rank.len() {
+            let from=rank[i]%256
+            slots[from]=i
+            sequence[i]=order[from]
+        }
+    }
+    s.at=at
+    s.length=s.songs[order[at]].length
+    s.position=resumeOffsetPc(stamp.position,s.length)
+    s.order=move order
+    s.sequence=move sequence
+    s.slots=move slots
+    s.shuffled=stamp.shuffled
+    s.origin=if stamp.owner=="saved" {"saved"} else if disk {"library"} else {"queue"}
+    s.orderKey=if stamp.owner=="saved" {"saved:"} else if disk {"library:${s.folder}:"} else {""}
+    s.restored=true
+    s.repaint=true
+    true
+}
+fn restoreQueuePc(mut s:PcState) needs { Host } {
+    if s.pendingQueue=="" || hasSong(s) || s.resumeId>0 || !s.rememberQueue {return}
+    let stamp=unpackResumePc(s.pendingQueue)
+    if stamp.owner=="saved" && !s.savedReady {
+        if s.savedScan==0 {scanSavedPc(mut s)}
+        return
+    }
+    if stamp.owner=="disk" && !s.scanned || stamp.owner!="disk" && stamp.owner!="saved" && s.uid=="" {return}
+    if stamp.owner=="disk" || stamp.owner=="saved" {
+        let _bound=bindQueuePc(mut s,stamp)
+        s.pendingQueue=""
+        if stamp.owner=="saved" && s.page=="welcome" {showPage(mut s,"saved")}
+    } else if stamp.owner==s.uid {
+        let ids=""
+        for key in stamp.keys {
+            if ids!="" {ids.push(",")}
+            ids.push(key)
+        }
+        let id=serialPc(mut s)
+        if Host.send("job.continue","$id\ttracks\t$ids\t")>0 {s.resumeId=id}
+    } else {s.pendingQueue=""
+        emit("resumeQueue","")}
+}
+fn resumeReplyPc(mut s:PcState,id:u64,status:u64,rows:str) {
+    if id==0 || id!=s.resumeId {return}
+    s.resumeId=0
+    if status!=0 || hasSong(s) || !s.rememberQueue {return}
+    let stamp=unpackResumePc(s.pendingQueue)
+    s.pendingQueue=""
+    if stamp.owner=="" || stamp.owner!=s.uid {return}
+    for row in rows.lines() {let _added=storeCloud(mut s,row)}
+    let _bound=bindQueuePc(mut s,stamp)
+}
+fn checkpointPc(mut s:PcState,force:bool) needs { Host } {
+    if !s.rememberQueue || !hasSong(s) || !force && s.resumeAt>s.now {return}
+    s.resumeAt=s.now+15000
+    let value=packResumePc(s)
+    if value!="" && value!=s.lastQueue && Host.send("resumeQueue",value)>0 {s.lastQueue=move value}
+}
+fn clearResumePc(mut s:PcState) needs { Host } {
+    s.resumeId=0
+    s.lastQueue=""
+    s.pendingQueue=""
+    s.restored=false
+    s.resumeAt=0
+    emit("resumeQueue","")
+}
+
+test "PC queue resumes the exact duplicate after scan, never opens an unlisted path" {
+    let a=PcState {}
+    addLocal(mut a,"/one.wav\t一\tА\t60000")
+    addLocal(mut a,"/two.flac\t二\tБ\t90000")
+    a.order.push(1)
+    a.order.push(0)
+    a.order.push(1)
+    a.slots.push(1)
+    a.slots.push(2)
+    a.slots.push(0)
+    a.at=2
+    a.shuffled=true
+    a.position=16840
+    let data=packResumePc(a)
+    let b=PcState {}
+    assert !bindQueuePc(mut b,unpackResumePc(data))
+    b.scanned=true
+    addLocal(mut b,"/one.wav\t一\tА\t60000")
+    assert !bindQueuePc(mut b,unpackResumePc(data))
+    addLocal(mut b,"/two.flac\t二\tБ\t90000")
+    assert bindQueuePc(mut b,unpackResumePc(data))
+    assert b.at==2 && b.position==16840 && !b.playing && !b.ready && b.shuffled
+    shufflePc(mut b)
+    assert b.at==0 && b.order[0]==1 && b.order[2]==0
+    assert unpackResumePc("Q1\tdisk\t0\t777\t1\t2\n3\t/one.wav\n").keys.len()==0
+    assert resumeOffsetPc(19500,13000)==0
+}
+test "PC cloud resume is account scoped, bounded, and never saves endpoint or cache paths" {
+    let a=PcState {uid:"555"}
+    let row="200\tArtist\tSong\thttps://cover.invalid\t35000\t\t\t"
+    assert storeCloud(mut a,row)
+    a.songs[0].path="/cache/123.mp3"
+    for i in 0..135 {a.order.push(0)}
+    a.at=121
+    let data=packResumePc(a)
+    assert !data.contains("/cache") && !data.contains("https") && !data.contains("Artist")
+    let stamp=unpackResumePc(data)
+    assert stamp.keys.len()==100 && stamp.at==86
+    let b=PcState {uid:"666",resumeId:5,pendingQueue:data.clone()}
+    resumeReplyPc(mut b,5,0,row)
+    assert b.songs.len()==0 && !hasSong(b)
+    b.uid="555"
+    b.resumeId=7
+    b.pendingQueue=data.clone()
+    resumeReplyPc(mut b,5,0,row)
+    assert !hasSong(b)
+    resumeReplyPc(mut b,7,0,row)
+    assert hasSong(b) && b.at==86 && !b.playing
+    b.rememberQueue=false
+    assert packResumePc(b)==""
+    assert unpackResumePc("Q1\t555\t0\t500\t0\t1\n1\thttps://example.invalid\n").keys.len()==0
+}
