@@ -4,8 +4,8 @@
 
 | Система | Установка | Без установки |
 |---|---|---|
-| Windows 10 и 11, x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) | [Архив ZIP](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Portable.zip) |
-| Linux x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/yamusic-bld_0.2.0-18_amd64.deb) | [Архив tar.gz](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Linux-x86_64.tar.gz) |
+| Windows 10 и 11, x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) | [Архив ZIP](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/750df74205deb56a53bec550b9d1ce2ad13292a5/desktop/YandexMusicBLD-0.2.0-Windows-x64-Portable.zip) |
+| Linux x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/yamusic-bld_0.2.0-18_amd64.deb) | [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/750df74205deb56a53bec550b9d1ce2ad13292a5/desktop/YandexMusicBLD-0.2.0-Linux-x86_64.tar.gz) |
 
 **На Windows** установщик добавляет приложение в профиль текущего пользователя. Если выбрал ZIP, распакуй его целиком и запусти `YandexMusicBLD.exe`. Папки `assets` и `licenses` должны оставаться рядом с ним. В этом выпуске у EXE нет подписи Authenticode. Сверить SHA-256 можно командой `Get-FileHash .\YandexMusicBLD-0.2.0-Windows-x64-Setup.exe` и по списку контрольных сумм на странице выпуска.
 

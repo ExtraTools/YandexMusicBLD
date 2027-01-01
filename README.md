@@ -9,8 +9,8 @@
 
 | Платформа | Скачать 0.2.0 | Как установить |
 |---|---|---|
-| Windows 10 и 11 · x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) · [Переносимая версия](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Portable.zip) | [Windows](desktop/README.md) |
-| Linux · x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/yamusic-bld_0.2.0-18_amd64.deb) · [Архив tar.gz](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Linux-x86_64.tar.gz) | [Linux](desktop/packaging/linux/README.md) |
+| Windows 10 и 11 · x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) · [Переносимая версия](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/750df74205deb56a53bec550b9d1ce2ad13292a5/desktop/YandexMusicBLD-0.2.0-Windows-x64-Portable.zip) | [Windows](desktop/README.md) |
+| Linux · x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/yamusic-bld_0.2.0-18_amd64.deb) · [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/750df74205deb56a53bec550b9d1ce2ad13292a5/desktop/YandexMusicBLD-0.2.0-Linux-x86_64.tar.gz) | [Linux](desktop/packaging/linux/README.md) |
 | Android 8+ · ARM64 | [APK для телефона](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-arm64-v8a.apk) | [Android](docs/ANDROID.md) |
 
 [Страница выпуска](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18) · [История версий](CHANGELOG.md) · [Сборка из исходников](docs/BUILD.md)
