@@ -632,7 +632,7 @@ public final class Smoke extends Instrumentation {
     private void betaHistory()throws IOException{
         ui(()->{main.act("profile");main.act("updates");});
         await("history-hero",()->main.alpha!=null&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-        List<String> versions=Arrays.asList("0.1.2f1","0.1.2","0.1.1","0.1.0");
+        List<String> versions=Arrays.asList("0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
         ui(()->{
             expect(Updates.next==null&&Updates.entries.size()==versions.size(),"offline release count");
             int previous=Integer.MAX_VALUE;

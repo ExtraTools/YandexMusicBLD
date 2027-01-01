@@ -2,6 +2,19 @@
 
 [Актуальный выпуск](https://github.com/ExtraTools/YandexMusicBLD/releases/latest) · [Установка](docs/ANDROID.md) · [Результаты проверок](docs/RESULTS.md)
 
+## [0.1.3](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17)
+
+[![BLD · Alpha 0.1.3](docs/brand/release-0.1.3.webp)](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17)
+
+**Сборка 17.** [Скачать полный APK](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.3-build17/YandexMusicBLD-0.1.3-arm64-v8a.apk)
+
+<!-- bld:android -->
+- Версии 0.1.2 и 0.1.2f1 могут обновиться до 0.1.3 прямо из приложения
+- Проверка обновлений распознаёт номера из трёх и четырёх частей, латинскую букву и номер исправления. Например, 0.1.3f1, 0.1.3.1 и 0.1.3.1F2
+- На Android 10 и новее новые треки по умолчанию сохраняются в Music/BLD по коллекциям и качеству. Их можно открыть в другом плеере
+- BLD проигрывает скачанный файл прямо из общей папки. Прежние загрузки остаются на месте
+<!-- /bld:android -->
+
 ## [0.1.2f1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2f1-build16)
 
 [![BLD · Alpha 0.1.2 F1](docs/brand/release-0.1.2f1.webp)](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2f1-build16)

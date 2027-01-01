@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/cover-0.1.2f1.webp" width="100%" alt="YandexMusicBLD · Alpha 0.1.2f1">
+  <img src="docs/brand/cover-0.1.3.webp" width="100%" alt="YandexMusicBLD · Alpha 0.1.3">
 </p>
 
 <p align="center">
@@ -8,22 +8,22 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.2f1-build16/YandexMusicBLD-0.1.2f1-arm64-v8a.apk"><img src="docs/brand/android-0.1.2.webp" width="100%" alt="Скачать APK 0.1.2f1 · Android 8+ · ARM64 · 4,6 МБ"></a>
+  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.3-build17/YandexMusicBLD-0.1.3-arm64-v8a.apk"><img src="docs/brand/android-0.1.2.webp" width="100%" alt="Скачать APK 0.1.3 · Android 8+ · ARM64 · 4,6 МБ"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2f1-build16">Релиз 0.1.2f1</a> ·
+  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17">Релиз 0.1.3</a> ·
   <a href="docs/ANDROID.md">Установка</a> ·
   <a href="CHANGELOG.md">История версий</a>
 </p>
 
-**С 0.1.2 и более ранних версий обновись вручную.** [Скачай APK](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.2f1-build16/YandexMusicBLD-0.1.2f1-arm64-v8a.apk), открой его через «Загрузки» Android и нажми «Обновить». Удалять BLD не нужно. Встроенная проверка в прежних версиях не распознаёт суффикс f1.
+**С 0.1.2 и 0.1.2f1** открой «Обновления» и нажми «Проверить обновления». Если GitHub ещё не вернул новый выпуск, [скачай APK](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.3-build17/YandexMusicBLD-0.1.3-arm64-v8a.apk) и открой его через «Загрузки» Android. Удалять BLD не нужно.
 
-## Что нового в 0.1.2f1
+## Что нового в 0.1.3
 
 **Музыка в файловом менеджере.** На Android 10 и новее новые треки по умолчанию сохраняются в `Music/BLD`. Плеер читает тот же файл, который можно открыть в другом приложении. [Как устроены папки](docs/ANDROID.md#куда-сохраняются-треки).
 
-**Номера версий.** Обновления теперь поддерживают четыре числовые части и буквенный суффикс. На экране обновлений рядом с версией 0.1.2 появился красный наклонный F1.
+**Номера версий.** Обновления теперь поддерживают четыре числовые части и буквенный суффикс. Например, клиент распознаёт номера 0.1.3f1, 0.1.3.1 и 0.1.3.1F2.
 
 [Замеры 0.1.2 и 0.1.1](docs/RESULTS.md) · [Все изменения](CHANGELOG.md)
 

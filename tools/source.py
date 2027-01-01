@@ -14,6 +14,7 @@ from history import current_version, installed_base
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
+    "docs/brand/cover-0.1.3.webp", "docs/brand/release-0.1.3.webp",
     "docs/brand/cover-0.1.2f1.webp", "docs/brand/release-0.1.2f1.webp",
     "docs/brand/cover-0.1.2.webp", "docs/brand/release-0.1.2.webp", "docs/brand/android-0.1.2.webp",
     "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png",
