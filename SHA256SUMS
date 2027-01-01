@@ -47,3 +47,11 @@ cc5209262891c8091b04bc5e2fcfddbb284ebc3ede8befe54c47b2a16cef2146  desktop/Yandex
 b118c913a127375c94a257d3dccee9a007eb99deef20c9e302e56f2a87f3f9e3  desktop/yamusic-bld_0.2.0.1-19_amd64.deb
 9e6cac5b8d731d816eb45a72e9a8049edc08aa3b3ff33fd0c79cf66b763fef26  checksums/0.2.0.1/SHA256SUMS
 f96b3a9c57f7355850387851897bf4791099b28b5ea30216124899d17ce70013  tools/BLD-VPS-MCP.zip
+d5011bec7bd2e86935901a43678f3c3b4ce91ec74f653384aafae57e351f5099  apk/YandexMusicBLD-0.2.0.2-arm64-v8a.apk
+c09a592151848900feb0f0bc45fcf06cb5f7a2bc8613e981c444d25245e5a524  checksums/0.2.0.2/SHA256SUMS
+dc309c314846670da5c9cf67f272873b98584bcdc58ea2d266afe227ef7c5817  desktop/YandexMusicBLD-0.2.0.2-Linux-x86_64.tar.gz
+fd2d989c7a586cd1342a1703917a4afb65d9637586b78c4865fcb20a9b5b00ca  desktop/YandexMusicBLD-0.2.0.2-Windows-x64-Portable.zip
+9a92d5308371e29afb4e8f800524f961d2480fa4a32f6c05c2b2cddd73887037  desktop/YandexMusicBLD-0.2.0.2-Windows-x64-Setup.exe
+16b79772a6c250eee3f839313cb269b7189f8a57999120ddf40ef989b4623e82  desktop/yamusic-bld_0.2.0.2-20_amd64.deb
+0d6944c1492fe82ec65bc55d547ebec388a2f6768969d1f3df65e362c23e5386  sources/YandexMusicBLD-0.2.0.2-artwork-source.zip
+82a71e30d493214455e00f8ee75ee78e610d778fc112db056caee2396f60985f  sources/YandexMusicBLD-0.2.0.2-source.zip
