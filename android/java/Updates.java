@@ -28,7 +28,7 @@ final class Updates {
     static String message="";
     static volatile boolean checking,staging,cancellable,cancelled,automaticStage;
     private static long networkAt;
-    static String version="0.2.0.1",verifiedVersion="";
+    static String version="0.2.0.2",verifiedVersion="";
     private static volatile int installedCode;
     private static String installedName;
     private static volatile String verifiedDigest="";
@@ -339,7 +339,7 @@ final class Updates {
         put("lastCheck",String.valueOf(System.currentTimeMillis()/1000));
         long began=Journal.now();
         checking=true;checked=false;failed=false;Journal.event("update_start",automatic?1:0);
-        if(!automatic){message="";if(host.get()!=null)host.get().spin();updatePart(UI_RELEASES);}
+        if(!automatic){message="";if(host.get()!=null)host.get().showReleaseHeader();updatePart(UI_RELEASES);}
         Net.io.execute(()->{
             try{
                 UpdateMirror.Feed<List<Release>> feed=UpdateMirror.prefer(mirror(),()->on("offline"),
@@ -353,25 +353,22 @@ final class Updates {
                     // even if only bundled notes can be kept for offline use.
                     if(raw.length()<=300000)historyFile().edit().putString("releaseRows",raw).apply();
                     else historyFile().edit().remove("releaseRows").apply();
-                    message=next!=null?"Доступна версия "+ReleaseDigits.label(next.version):list.isEmpty()?"В канале Alpha пока нет сборок":"Установлена последняя версия";
+                    message=next!=null?"Доступна версия "+ReleaseDigits.label(next.version):list.isEmpty()?"В канале пока нет сборок":"Установлена последняя версия";
 
                     finishCheck(after);
                 });
             }catch(Exception e){
                 Journal.error("update_error","check",e,began);
                 String hint=e instanceof Net.Status&&((Net.Status)e).code==404?
-                    "Канал Alpha ещё не опубликован. Можно обновить из файла.":Net.explain(e);
+                    "Канал обновлений недоступен. Можно обновить из файла.":Net.explain(e);
                 Net.ui.post(()->{failed=true;message=hint;finishCheck(after);});
             }
         });
     }
     private static void finishCheck(Runnable after){
-        // The highlight can finish over the result. Never hold a completed
-        // network request or the next action behind a presentation timer.
         checking=false;updatePart(UI_RELEASES);
         if(after!=null)after.run();
     }
-    static long lastSpin;
     static boolean unmeteredWifi(){
         ConnectivityManager manager=app.getSystemService(ConnectivityManager.class);
         return Net.transport()==2&&!manager.isActiveNetworkMetered();
@@ -397,10 +394,10 @@ final class Updates {
         try{
             NotificationManager m=app.getSystemService(NotificationManager.class);
             if(!m.areNotificationsEnabled())return;
-            m.createNotificationChannel(new NotificationChannel("releases","Новые версии Alpha",NotificationManager.IMPORTANCE_DEFAULT));
+            m.createNotificationChannel(new NotificationChannel("releases","Новые версии BLD",NotificationManager.IMPORTANCE_DEFAULT));
             PendingIntent show=PendingIntent.getActivity(app,NOTICE,new Intent(app,Main.class).setAction("updates"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             m.notify(NOTICE,new Notification.Builder(app,"releases").setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("YandexMusicBLD "+ReleaseDigits.label(version)).setContentText(ready()?"Обновление загружено. Подтверди установку":"Открой изменения в Alpha").setAutoCancel(true).setContentIntent(show).build());
+                .setContentTitle("YandexMusicBLD "+ReleaseDigits.label(version)).setContentText(ready()?"Обновление загружено. Подтверди установку":"Посмотри, что изменилось в BLD").setAutoCancel(true).setContentIntent(show).build());
             put("announcedBuild",version);
         }catch(Exception e){Journal.event("update_notification",0);}
     }

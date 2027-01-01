@@ -227,13 +227,7 @@ final class Core {
         // A retired palette must not select a different screen layout after an upgrade.
         if("blood".equals(get("theme")))put("theme",on("amoled")?"amoled":"dark");
         Journal.install(app);
-        SharedPreferences.Editor defaults=null;
-        for(String k:new String[]{"motion","transitions","covers","autonext","autowave","resume","diagnostics","seamless","preload"}){
-            if(prefs.contains(k))continue;
-            if(defaults==null)defaults=prefs.edit();
-            defaults.putString(k,"1");
-        }
-        if(defaults!=null)defaults.apply();
+        PreferenceDefaults.apply(prefs);
         Journal.booted();
     }
     static void saveLibrary(){Store.saveLibrary();}

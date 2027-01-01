@@ -56,7 +56,15 @@ public final class ReleaseDigitsTest {
         same("retains the accent of build 18",6,ReleaseDigits.mask("0.2.0",ReleaseDigits.titleNumber(name),6));
         same("direct update from 0.1.3",6,ReleaseDigits.changes("0.1.3",ReleaseDigits.titleNumber(name)));
         tiles(ReleaseDigits.titleNumber(name),6,false,20,50,12,50,10);
-        for(String ordinary:new String[]{"0.2.0","0.2.0.10","0.2.0.1f1","0.2.0.2","0.2.1.1","0.1.2f1"}){
+        String next="0.2.0.2";
+        same("technical FIX2 version",next,ReleaseDigits.base(next));
+        same("second fix description","0.2.0 FIX2",ReleaseDigits.label(next));
+        same("second fix chrome","0.2.0",ReleaseDigits.titleNumber(next));
+        same("second red italic suffix","FIX2",ReleaseDigits.suffix(next));
+        same("FIX to FIX2 keeps chrome accents",6,ReleaseDigits.mask(
+            ReleaseDigits.titleNumber(name),ReleaseDigits.titleNumber(next),6));
+        same("new package despite same chrome",8,ReleaseDigits.changes(name,next));
+        for(String ordinary:new String[]{"0.2.0","0.2.0.10","0.2.0.1f1","0.2.0.2f1","0.2.1.1","0.1.2f1"}){
             same("no alias for "+ordinary,ordinary,ReleaseDigits.label(ordinary));
             same("ordinary chrome "+ordinary,ReleaseDigits.base(ordinary),ReleaseDigits.titleNumber(ordinary));
         }

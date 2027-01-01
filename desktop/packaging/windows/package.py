@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix="nsis-",dir=out) as tmp:
         art.paste(sun,(6,74),sun)
     art.save(work/"sun.bmp")
     numeric=version if version.count(".")==3 else version+".0"
-    label="0.2.0 FIX" if version=="0.2.0.1" else version
+    label={"0.2.0.1":"0.2.0 FIX","0.2.0.2":"0.2.0 FIX2"}.get(version,version)
     defines=dict(NUMERIC=numeric,DISPLAY=label,STAGE=stage,WORK=work,PACKAGE=setup,ICON=rc/"bld.ico",VERSION=version,BUILD=build,SIZE_KB=(size+1023)//1024)
     subprocess.run(["makensis","-V2","-INPUTCHARSET","UTF8",*[f"-D{k}={v}" for k,v in defines.items()],str(root/"installer.nsi")],check=True)
 pe(setup)

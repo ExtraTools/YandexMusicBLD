@@ -6,7 +6,7 @@ import javax.imageio.ImageIO;
 
 /** Generate the fixed silk layer once so a cold visit never has to draw
  * the 54 individual filaments. The moving glint stays native on Android.
- * Run java tools/ReleaseSilk.java android/assets/update-silk.png.
+ * Run java tools/ReleaseSilk.java desktop/assets/update-silk.png.
  */
 final class ReleaseSilk {
     private static final int WIDTH=960, HEIGHT=480, STRIP=32, THREADS=27;

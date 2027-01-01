@@ -7,24 +7,13 @@ import android.os.SystemClock;
 import static app.local.yandexmusicbld.Core.*;
 
 /** The artwork always uses the same aspect ratio, even while the history
- * scrolls under the toolbar. Checking for updates lights the silk once. */
+ * scrolls under the toolbar. The artwork contains only digits and the logo. */
 final class RsUpdateHero extends Art implements ReleaseImages.Target {
     private final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
     private final RectF dst=new RectF();
     private final Runnable redraw=this::invalidate;
-    private final Shader glint=new RadialGradient(0,0,1,
-        new int[]{0xfffffad3,0x68ffdc37,0x16fc9e00,0x00ff9800},new float[]{0,.12f,.46f,1},Shader.TileMode.CLAMP);
     private final int ground=BANNER;
     private final Shader edge=new LinearGradient(0,0,0,1,ground,ground&0xffffff,Shader.TileMode.CLAMP);
-    // The pre-rendered filaments carry light on a zero background. On
-    // paper use the same intensity as a warm gold ink. Preserve the actual
-    // RGB channels of the chrome letters and the two-colour version.
-    private final ColorFilter silkTone=light?new ColorMatrixColorFilter(new float[]{
-        -.22f,.01f,.24f,0,255,
-        -.55f,.08f,.30f,0,255,
-        -.94f,.03f,.20f,0,255,
-        0,0,0,1,0
-    }):ground==Color.BLACK?null:new LightingColorFilter(Color.WHITE,ground);
     private final Shader footShade=new LinearGradient(0,0,0,1,
         new int[]{INK&0xffffff,(INK&0xffffff)|0x18000000,INK},
         new float[]{0,.48f,1},Shader.TileMode.CLAMP);
@@ -34,13 +23,11 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     private long readyAt,requested;
     private boolean painted;
     private ReleaseImages image;
-    // A check can change the version and require new digit tiles. Retain
-    // the existing backdrop underneath them until the worker responds.
-    private final Bitmap previousSilk=ReleaseImages.cachedSilk();
-    private float units,markGap,suffixWidth;
-    private final Paint accent=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
-    private String suffix="";
-    String displayVersion(){return suffix.isEmpty()?version:version+" "+suffix;}
+    private float units,markGap;
+    String version,status;
+    private String release;
+    boolean available;
+    String displayVersion(){return version;}
     private int[] tiles;
     private Bitmap[] glyphs;
     private String wrapped,firstLine,secondLine;
@@ -50,9 +37,6 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         moving=RsStrip.animationsAllowed()&&on("motion");
         delay=on("limit")?Math.max(0,1000/Math.max(15,number("fps",30))-7):0;
         brush.setTypeface(type(650));
-        accent.setTypeface(type(800));
-        accent.setTextSkewX(-.21f);
-        accent.setStrokeJoin(Paint.Join.ROUND);
     }
     void topInset(int pixels){top=pixels;}
     void position(int y){
@@ -60,14 +44,25 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         int next=limit>0?Math.min(limit,y):y;
         if(scroll!=next){scroll=next;invalidate();}
     }
-    @Override void badge(String target,String hint,boolean upgrade){
-        super.badge(target,hint,upgrade);
-        suffix=ReleaseDigits.suffix(target);
-        glyphs=null;readyAt=0;painted=false;
+    void status(String hint){
+        status=hint;
+        // TalkBack still distinguishes fixes whose visible digits match.
+        setContentDescription("BLD "+ReleaseDigits.label(release)+". "+hint);
+        invalidate();
+    }
+    void badge(String target,String hint,boolean upgrade){
+        release=target;
+        version=ReleaseDigits.titleNumber(target);
+        if(version.isEmpty()){
+            release=Updates.version;
+            version=ReleaseDigits.titleNumber(release);
+        }
+        available=upgrade;
+        status(hint);
+        image=null;glyphs=null;readyAt=0;painted=false;
         tiles=Updates.titleTiles(version,upgrade);
         requested=ReleaseDigits.bits(tiles);
         if(requested!=0)ReleaseImages.request(this,requested);
-        else invalidate();
     }
     boolean loaded(){return glyphs!=null;}
     @Override public void images(ReleaseImages value){
@@ -81,12 +76,7 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
             // The new 3:2 mark already includes 33 px of transparent
             // left margin. Keep the optical gap of the BLD Studio title.
             markGap=value.logo.getHeight()*.045f;
-            // Measure in atlas coordinates so the red italic label, number
-            // and Alpha mark shrink as a single unit on narrow screens.
-            float size=value.logo.getHeight()*.61f;
-            accent.setTextSize(size);
-            suffixWidth=suffix.isEmpty()?0:accent.measureText(suffix)+size*.20f;
-            units=value.logo.getWidth()+markGap+suffixWidth;
+            units=value.logo.getWidth()+markGap;
             Bitmap[] ordered=new Bitmap[tiles.length];
             for(int i=0;i<tiles.length;i++){
                 ordered[i]=value.digits[tiles[i]];
@@ -109,7 +99,7 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         if(!loaded()){
             // A plain label is needed only if decoding failed. Never flash
             // placeholder numerals while the worker is preparing the art.
-            if(image!=null||tiles==null||tiles.length==0)label(c,displayVersion()+"  α",PAPER,cx-width*.5f,cy,width,height*.8f,opacity);
+            if(image!=null||tiles==null||tiles.length==0)label(c,displayVersion(),PAPER,cx-width*.5f,cy,width,height*.8f,opacity);
             return;
         }
         float scale=Math.min(width/units,height/image.logo.getHeight());
@@ -119,22 +109,6 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         for(Bitmap tile:glyphs){
             tile(c,tile,x,cy,scale);
             x+=tile.getWidth()*scale;
-        }
-        if(!suffix.isEmpty()){
-            float size=accent.getTextSize();
-            c.save();
-            c.translate(x,cy);c.scale(scale,scale);
-            // The stroke keeps the slanted edge legible across the gold silk.
-            accent.setStyle(Paint.Style.STROKE);
-            accent.setStrokeWidth(size*.055f);
-            accent.setColor(ground);accent.setAlpha(Math.round(225*opacity));
-            float baseline=image.logo.getHeight()*.33f;
-            c.drawText(suffix,size*.025f,baseline,accent);
-            accent.setStyle(Paint.Style.FILL);
-            accent.setColor(suffixColor());accent.setAlpha(Math.round(255*opacity));
-            c.drawText(suffix,size*.025f,baseline,accent);
-            c.restore();
-            x+=suffixWidth*scale;
         }
         tile(c,image.logo,x+markGap*scale,cy+5*scale,scale);
     }
@@ -195,7 +169,6 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         float fade=readyAt==0||!animate?1:ease((now-readyAt)/178f);
         float visible=1-ease((collapse-.12f)/.72f);
         float opacity=visible*fade;
-        boolean shine=animate&&check>0&&now>=check&&now-check<870&&opacity>0;
         float width=Math.min(w,dp(600));
         boolean wide=width>expanded*2.9f;
         float left=(w-width)*.5f;
@@ -204,24 +177,8 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         centre+=(rise-centre)*collapse;
         float foot=wide?centre:h-dp(expanded<dp(200)?24:30);
         c.save();c.clipRect(0,0,w,h);c.drawColor(ground);
-        Bitmap silk=image!=null&&image.wave!=null?image.wave:previousSilk;
-        if(visible>0&&silk!=null){
-            float y=top+dp(32);
-            brush.setColor(Color.WHITE);brush.setAlpha(Math.round(220*(previousSilk==null?opacity:visible)));
-            brush.setColorFilter(silkTone);
-            dst.set(0,y,w,h);c.drawBitmap(silk,null,dst,brush);
-            brush.setColorFilter(null);
-            if(shine){
-                float p=(now-check)/870f;
-                float beam=(float)Math.sin(p*Math.PI);
-                float x=w*(.11f+.74f*p),cy=y+(h-y)*(.735f-.532f*ease(p));
-                c.save();c.translate(x,cy);c.scale(w*.13f,(h-y)*.12f);
-                brush.setShader(glint);brush.setAlpha(Math.round(222*beam*opacity));
-                c.drawRect(-1,-1,1,1,brush);brush.setShader(null);c.restore();
-            }
-        }
         float depth=Math.min(dp(wide?35:53),h-top-dp(39));
-        if(depth>0&&visible>0)gradient(c,footShade,0,h-depth,w,depth,visible);
+        if(ground!=INK&&depth>0&&visible>0)gradient(c,footShade,0,h-depth,w,depth,visible);
         if(opacity>0){
             float box=(width-dp(30))*(wide?.60f:1);
             float cap=expanded-dp(wide?65:94);
@@ -238,7 +195,7 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         }
         c.restore();
         if(collapse>0)gradient(c,edge,0,h,w,dp(16),ease(collapse/.62f));
-        if((shine||fade<1)&&visible>0&&animate){
+        if(fade<1&&visible>0&&animate){
             removeCallbacks(redraw);postOnAnimationDelayed(redraw,delay);
         }
     }

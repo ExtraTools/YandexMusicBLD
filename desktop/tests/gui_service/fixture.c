@@ -181,8 +181,8 @@ int platform_http(BldService *s,const HttpRequest *r,HttpResult *out){
         if(mode("broken"))DATA("{");
         if(mode("stale") && r->audience==MIRROR && !strstr(url,"announcement")){
             trace("mirror-current");
-            DATA("[{\"tag_name\":\"v0.2.0.1-build19\",\"draft\":false,\"prerelease\":false,"
-                 "\"assets\":[{\"name\":\"YandexMusicBLD-0.2.0.1-Linux-x86_64.tar.gz\",\"size\":1000000}]}]");
+            DATA("[{\"tag_name\":\"v0.2.0.2-build20\",\"draft\":false,\"prerelease\":false,"
+                 "\"assets\":[{\"name\":\"YandexMusicBLD-0.2.0.2-Linux-x86_64.tar.gz\",\"size\":1000000}]}]");
         }
         if(r->audience==MIRROR&&mode("malformed"))DATA("{");
         if(strstr(url,"announcement"))FILE_DATA("news.json",0);

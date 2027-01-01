@@ -14,13 +14,13 @@ from history import current_version, installed_base
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
-    "docs/brand/fix-0.2.0.webp", "docs/brand/pc-0.2.0.webp", "docs/brand/cover-0.1.3.webp", "docs/brand/release-0.1.3.webp",
+    "docs/brand/fix2-0.2.0.webp", "docs/brand/fix-0.2.0.webp", "docs/brand/pc-0.2.0.webp", "docs/brand/cover-0.1.3.webp", "docs/brand/release-0.1.3.webp",
     "docs/brand/cover-0.1.2f1.webp", "docs/brand/release-0.1.2f1.webp",
     "docs/brand/cover-0.1.2.webp", "docs/brand/release-0.1.2.webp", "docs/brand/android-0.1.2.webp",
     "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png",
     "android/AndroidManifest.xml", "android/bridge.c", "android/pulse.c", "android/res/drawable-nodpi/bld_sun.webp", "android/res/drawable-nodpi/bld_logo.png",
     "android/res/drawable-nodpi/alpha_bld.webp",
-    "android/assets/Manrope.ttf", "android/assets/update-wave.png", "android/assets/update-silk.png", "android/assets/pulse-chrome.webp", "android/assets/pulse.frag", "android/assets/wave.agsl", "tools/paths.json", "tests/clang",
+    "android/assets/Manrope.ttf", "android/assets/update-wave.png", "android/assets/pulse-chrome.webp", "android/assets/pulse.frag", "android/assets/wave.agsl", "tools/paths.json", "tests/clang",
 ]
 GLOBS = [
     "android/assets/update/*/*.webp",

@@ -323,7 +323,7 @@ fn finishCatalog(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
 fn publicPc(mut s:PcState,action:str,status:u64,data:str) needs { Host } {
     let platform=if s.win {"windows"} else {"linux"}
     if action=="updates" || action=="updatesGit" {
-        let v=if status==0 {pcReleaseInfo(data,platform,"0.2.0.1",19)} else {"!malformed"}
+        let v=if status==0 {pcReleaseInfo(data,platform,"0.2.0.2",20)} else {"!malformed"}
         if action=="updates" && (v=="current" || v=="!malformed") {
             s.mirrorValid=v=="current"
             emit("job.updates","0\tgithub")
@@ -346,7 +346,7 @@ fn publicPc(mut s:PcState,action:str,status:u64,data:str) needs { Host } {
     // A 204 still crosses date boundaries in a scheduled announcement.
     let unchanged=action=="watch" && status==0 && data==""
     let feed=if unchanged {s.watchRaw.clone()} else {data.clone()}
-    let text=if status==0 {pcNewsForBuild(feed,platform,"0.2.0.1",19,now,"")} else {"!malformed"}
+    let text=if status==0 {pcNewsForBuild(feed,platform,"0.2.0.2",20,now,"")} else {"!malformed"}
     if action=="watch" {
         s.newsId=0
         if text=="!malformed" {

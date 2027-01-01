@@ -246,6 +246,13 @@ test "PC selects canonical release pages with a matching platform artifact" {
     assert pcReleaseInfo(feed.replace("Windows-x64-Setup.exe","Linux-x86_64.tar.gz"),"linux","0.2.0",18)==ready
     let deb=feed.replace("YandexMusicBLD-0.2.1-Windows-x64-Setup.exe","yamusic-bld_0.2.1-19_amd64.deb")
     assert pcReleaseInfo(deb,"linux","0.2.0",18)==ready
+    let fix2=feed.replace("0.2.1","0.2.0.2").replace("19","20")
+    let fix2Deb=deb.replace("0.2.1","0.2.0.2").replace("19","20")
+    let fix2Ready=ready.replace("0.2.1","0.2.0.2").replace("19","20")
+    assert pcReleaseInfo(fix2,"windows","0.2.0.1",19)==fix2Ready
+    assert pcReleaseInfo(fix2Deb,"linux","0.2.0.1",19)==fix2Ready
+    assert pcReleaseInfo(fix2,"windows","0.2.0.2",20)=="current"
+    assert pcReleaseInfo(fix2Deb,"linux","0.2.0.2",20)=="current"
     assert pcReleaseInfo(feed.replace("Windows-x64-Setup.exe","arm64-v8a.apk"),"windows","0.2.0",18)=="current"
     assert pcReleaseInfo(feed.replace("github.com/","github.com.invalid/"),"windows","0.2.0",18)=="current"
     assert pcReleaseInfo(feed.replace("YandexMusicBLD/","YandexMusicRS/"),"windows","0.2.0",18)=="current"
@@ -277,6 +284,8 @@ test "PC news respects RFC 3339, build, platform and dismissal filters" {
     assert pcNewsInfo(multiple,"windows","0.2.0",now,"a.1,b")==""
     assert pcNewsInfo(multiple,"windows","0.1.9",now,"")==details
     assert pcNewsForBuild(multiple,"windows","0.2.0",19,now,"")==details
+    assert pcNewsForBuild(multiple.replace("max_build\":18","max_build\":19"),"windows","0.2.0.2",20,now,"")==details
+    assert pcNewsForBuild(multiple.replace("max_build\":18","max_build\":20"),"windows","0.2.0.2",20,now,"")=="$rich\n$details"
     assert pcNewsInfo(multiple.replace("history","https://invalid"),"windows","0.2.0",now,"")==details
     assert pcNewsInfo(multiple.replace("<b>","<script>"),"windows","0.2.0",now,"")==details
     assert pcNewsInfo("{}","windows","0.2.0",now,"")=="!malformed"

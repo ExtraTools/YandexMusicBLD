@@ -2,6 +2,19 @@
 
 [Актуальный выпуск](https://github.com/ExtraTools/YandexMusicBLD/releases/latest) · [Установка](docs/ANDROID.md) · [Результаты проверок](docs/RESULTS.md)
 
+## [0.2.0.2](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0.2-build20)
+
+**0.2.0 FIX2 · Сборка 20 · Только Android**
+
+<!-- bld:android -->
+- Вверху «Обновлений» остались хромированные цифры и логотип на фоне в цвет темы. Пометка FIX2 видна в истории версий
+- По умолчанию BLD ищет обновления при входе и уведомляет о новых выпусках. На Android 13 и новее нужно разрешить уведомления
+- Новости BLD по умолчанию появляются на главной один раз
+- Автозагрузка по Wi-Fi остаётся выключенной. Если ты уже менял настройки, BLD сохранит твой выбор
+<!-- /bld:android -->
+
+На Windows и Linux изменился только номер версии.
+
 ## [0.2.0.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0.1-build19)
 
 **0.2.0 FIX · Сборка 19 · Android, Windows и Linux**

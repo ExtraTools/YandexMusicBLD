@@ -109,7 +109,7 @@ binpath=dist/("YandexMusicBLD.exe" if win else "yamusic-bld")
 cmd=["blood","build","--offline"]
 if win:
     res=build/"rc";res.mkdir(exist_ok=True)
-    run([sys.executable,"packaging/windows/resources.py","0.2.0.1",str(here/"assets"/"bld.ico"),str(res)])
+    run([sys.executable,"packaging/windows/resources.py","0.2.0.2",str(here/"assets"/"bld.ico"),str(res)])
     env["BLOOD_CC"]=env["BLOOD_RELEASE_CC"]=str(here/"packaging/windows/link.py")
     env["BLD_WINDOWS_RES"]=str(res/"app.res")
     env["BLD_CLANG"]=shutil.which(cc)

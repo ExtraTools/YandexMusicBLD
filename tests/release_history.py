@@ -18,8 +18,8 @@ class HistoryTests(unittest.TestCase):
             out = Path(tmp) / 'notes'
             history.write(out)
             rows = [line.split('\t') for line in out.read_text(encoding='utf-8').splitlines()]
-        self.assertEqual([(r[0],int(r[1])) for r in rows], [('0.2.0.1',19),('0.2.0',18),('0.1.3',17),('0.1.2f1',16),('0.1.2',15),('0.1.1',14),('0.1.0',2)])
-        self.assertEqual([r[3] for r in rows], ['all','pc'] + ['android'] * 5)
+        self.assertEqual([(r[0],int(r[1])) for r in rows], [('0.2.0.2',20),('0.2.0.1',19),('0.2.0',18),('0.1.3',17),('0.1.2f1',16),('0.1.2',15),('0.1.1',14),('0.1.0',2)])
+        self.assertEqual([r[3] for r in rows], ['android','all','pc'] + ['android'] * 5)
         self.assertTrue(all('<!--' not in r[2] and 'https://' not in r[2] for r in rows))
         old = history.preview_records(self.text, '0.1.1', '0.1.1', 14)
         self.assertEqual([r[1] for r in old], [13,12,11,10,9,8,6,5,4,3])

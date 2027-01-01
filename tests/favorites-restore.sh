@@ -133,5 +133,5 @@ cat <<'JAVA'
 }
 JAVA
 } > "$dest/RestoreTest.java"
-javac --release 11 -encoding UTF-8 -cp "$jar" -d "$dest" "$dest"/*.java android/java/{LargePreferences,TrackKey}.java
+javac --release 11 -encoding UTF-8 -cp "$jar" -d "$dest" "$dest"/*.java android/java/{LargePreferences,PreferenceDefaults,TrackKey}.java
 java -cp "$dest:$jar" app.local.yandexmusicbld.RestoreTest

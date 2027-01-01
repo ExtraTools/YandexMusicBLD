@@ -39,7 +39,37 @@ public final class LargePreferencesTest {
         }
     }
     private static final class Interrupted extends RuntimeException {}
+    private static void updateDefaults(){
+        File fresh=new File();
+        PreferenceDefaults.apply(fresh.pref);
+        for(String key:new String[]{"checkOnOpen","checks","alerts","announcements","preload"})
+            check("1".equals(fresh.disk.get(key)));
+        check("0".equals(fresh.disk.get("autoStage"))&&!fresh.disk.containsKey("asked")&&fresh.writes==1);
+        fresh.restart();
+        PreferenceDefaults.apply(fresh.pref);
+        check(fresh.writes==1);
+
+        File saved=new File();
+        saved.edit().putString("checkOnOpen","0").putString("alerts","0").putString("announcements","0")
+            .putString("autoStage","1").putString("checks","1").putString("asked","1").commit();
+        Map<String,Object> explicit=new HashMap<>(saved.disk);
+        PreferenceDefaults.apply(saved.pref);
+        check(saved.disk.entrySet().containsAll(explicit.entrySet()));
+        for(String key:new String[]{"checkOnOpen","alerts","checks"}){
+            File partial=new File();
+            partial.edit().putString(key,"0").commit();
+            PreferenceDefaults.apply(partial.pref);
+            check("0".equals(partial.disk.get(key))&&"0".equals(partial.disk.get("checks")));
+            check("1".equals(partial.disk.get("announcements")));
+        }
+        File download=new File();
+        download.edit().putString("alerts","0").putString("autoStage","1").commit();
+        PreferenceDefaults.apply(download.pref);
+        check("1".equals(download.disk.get("checks")));
+        System.out.println("PASS update defaults, saved choices, background job, no redundant writes");
+    }
     public static void main(String[] args){
+        updateDefaults();
         File main=new File(),likes=new File(),feed=new File();
         main.edit().putString("elapsed","23141").putString("index","42").putString("uid","31")
             .putString("access","private").putString("resume.31.origin","local")

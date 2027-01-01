@@ -118,7 +118,7 @@ with header.open('w') as f:
         f.write('static const char *const fixture_'+label+'[]={\n')
         for row in rows:f.write(encode(row if isinstance(row,str) else encode(row))+',\n')
         f.write('};\n')
-tag='v0.2.1-build20'
+tag='v0.2.1-build21'
 updates=[dict(tag_name='v0.9.9-build88',draft=False,prerelease=False,assets=[dict(name='mobile.apk',size=72000)]),
          dict(tag_name=tag,draft=False,prerelease=False,html_url=f'https://github.com/ExtraTools/YandexMusicBLD/releases/tag/{tag}',
               body='- Тестовая карточка обновления\n- Установка отключена',assets=[dict(name='YandexMusicBLD-0.2.1-Linux-x86_64.tar.gz',state='uploaded',size=10763452)])]

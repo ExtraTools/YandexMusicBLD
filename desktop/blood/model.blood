@@ -200,6 +200,7 @@ struct PcState {
     updateUrl:str=""
     checking:bool=false
     folded:bool=false
+    fixOpen:bool=false
     priorOpen:bool=false
     songs:Vec<Song> = Vec.new<Song>()
     keys:Map<str,u64> = Map.new<str,u64>()

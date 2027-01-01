@@ -172,6 +172,12 @@ public final class Main extends Activity {
             logo.setImageResource(R.drawable.launcher_mark);
         }
     }
+    // Startup and the return from the login dialog can acquire focus in either order.
+    private void requestReleasePermission(){
+        if(Build.VERSION.SDK_INT>=33&&active&&signIn==null&&"home".equals(page)&&hasWindowFocus()&&
+                get("asked").isEmpty()&&!on("offline")&&on("alerts")&&(on("checks")||on("checkOnOpen")))
+            requestNotifications(false);
+    }
     void requestNotifications(boolean explicit){
         if(Build.VERSION.SDK_INT<33||checkSelfPermission("android.permission.POST_NOTIFICATIONS")==0)return;
         if(!get("asked").isEmpty()){
@@ -232,6 +238,7 @@ public final class Main extends Activity {
             put("introduced","1");
             if(!Net.signed()&&!on("offline")&&library.isEmpty()&&current()==null)login();
         }
+        requestReleasePermission();
     }
     // A transient loss of focus (unlocking the screen, Android permission
     // prompts, returning from a link) must not tear down unchanged views.
@@ -717,10 +724,8 @@ public final class Main extends Activity {
             }
         }
     }
-    void spin(){
-        Updates.lastSpin=SystemClock.uptimeMillis();
+    void showReleaseHeader(){
         if(releases!=null){positions.remove("updates");scroll.scrollTo(0,0);}
-        if(alpha!=null){alpha.check=Updates.lastSpin;alpha.invalidate();}
     }
     void dialog(String a){
         if(a.equals("fadeSwitch")){
@@ -842,7 +847,10 @@ public final class Main extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] results){
         super.onRequestPermissionsResult(code,names,results);
-        if(code==45&&results.length>0&&results[0]!=0)toast("Проверить загрузки и обновления можно в приложении");
+        if(code==45&&results.length>0){
+            if(results[0]!=0)toast("Проверить загрузки и обновления можно в приложении");
+            else if(Updates.checked)Updates.notifyRelease();
+        }
         if(code==LocalMusic.AUDIO){
             if(results.length>0&&results[0]==0)Startup.after(()->{if(!isDestroyed())localMusic.mediaLibrary();});
             else toast("Можно добавить музыку через выбор файлов или папки");
@@ -1550,6 +1558,7 @@ public final class Main extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
+        if(focused)requestReleasePermission();
         news.focus(focused);
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event){

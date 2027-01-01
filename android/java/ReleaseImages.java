@@ -27,10 +27,6 @@ final class ReleaseImages {
         if(value.mask==0)news=value;else art=value;
     }
     static void requestNews(Target view){request(view,0);}
-    static Bitmap cachedSilk(){
-        ReleaseImages ready=art;
-        return ready==null?null:ready.wave;
-    }
     private static final Target WARM=ignored->{};
     static void warm(){
         String target=Updates.ready()?Updates.verifiedVersion:Updates.next==null?Updates.version:Updates.next.version;
@@ -68,7 +64,6 @@ final class ReleaseImages {
         return new ReleaseImages(background("update-wave.png"),null,null,0);
     }
     private static Bitmap background(String name)throws IOException{
-        // The fixed filaments are pre-rendered. Only the light sweep moves.
         try(InputStream stream=app.getAssets().open(name)){
             Bitmap cover=BitmapFactory.decodeStream(stream);
             if(cover==null)throw new IOException();
@@ -91,7 +86,7 @@ final class ReleaseImages {
             tiles[d]=found!=null?found:load(ReleaseDigits.path(d));
         }
         Bitmap mark=previous==null?load("update/yellow/alpha-star.webp"):previous.logo;
-        return new ReleaseImages(previous==null?background("update-silk.png"):previous.wave,mark,tiles,mask);
+        return new ReleaseImages(null,mark,tiles,mask);
     }
     private static Bitmap load(String path)throws IOException{
         try(InputStream input=app.getAssets().open(path)){

@@ -52,10 +52,8 @@ final class RsReleases {
         art.getLayoutParams().height+=top;
         boolean available="new".equals(plan[3]),ready=Updates.ready();
         String state=Updates.releaseLabel(available);
-        String version=ready?Updates.verifiedVersion.split("cbt",2)[0]:plan[1];
-        String full=ready?Updates.verifiedVersion:available?version:Updates.version;
-        art.badge(version,state,available||ready);
-        art.setContentDescription("BLD Alpha "+ReleaseDigits.label(full)+". "+state);
+        String full=ready?Updates.verifiedVersion:available?plan[1]:Updates.version;
+        art.badge(full,state,available||ready);
         m.alpha=art;
         m.layer(canvas,m.header,F,56,0,0,0);
         ((FrameLayout.LayoutParams)m.header.getLayoutParams()).topMargin=top;
@@ -69,11 +67,7 @@ final class RsReleases {
         if(bar==null)return;
         bar.setProgress(value);
         percent.setText(value+"%");
-        if(m.alpha!=null){
-            m.alpha.status="Загрузка · "+value+"%";
-            m.alpha.setContentDescription("BLD Alpha "+m.alpha.displayVersion()+". "+m.alpha.status);
-            m.alpha.invalidate();
-        }
+        if(m.alpha!=null)m.alpha.status("Загрузка · "+value+"%");
     }
     private LinearLayout foot(int height,int before){
         LinearLayout row=m.add(m.dock,m.row(),page,height);

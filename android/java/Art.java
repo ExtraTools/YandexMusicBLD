@@ -72,15 +72,6 @@ class Art extends View {
     String mode;
     Drawable shape;
     int color,size;
-    long start=android.os.SystemClock.uptimeMillis(),check;
-    String version=Updates.version,status="Версия Alpha";
-    boolean available;
-    void badge(String target,String hint,boolean upgrade){
-        String number=ReleaseDigits.titleNumber(target);
-        version=number.isEmpty()?Updates.version:number;
-        status=hint;available=upgrade;check=Updates.lastSpin;
-        setContentDescription("BLD Alpha "+version+". "+hint);
-    }
     // Resource identifiers are stable for this process. Drawables still
     // come from the current theme and each view owns its mutable tint.
     private static final ArrayMap<String,Integer> localIcons=new ArrayMap<>();

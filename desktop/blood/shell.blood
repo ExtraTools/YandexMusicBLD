@@ -123,11 +123,12 @@ fn welcome(s:PcState) needs { Host } {
     let bw=clampPc(w*26/100,300,370)
     button(s,"sign","Войти через Яндекс","",left,mid+42,bw,54,true)
     button(s,"folderPick","Музыка с компьютера","folder",left,mid+109,bw,54,false)
-    put("BLD   /   0.2.0 FIX",left+2,h-48,160,14,1,s.c.faded)
+    fixLabelPc(s,"BLD   /   0.2.0","",left+2,h-48,14,s.c.faded,false)
+    let more=left+2+measure("BLD   /   0.2.0",14,1)+fixWidthPc(10,true)+18
     let color=if Host.hot("updates")>0 {s.c.text} else {s.c.quiet}
-    put("Что нового",left+126,h-48,106,14,1,color)
-    glyph("right",left+218,h-48,16,color)
-    click("updates",left+115,h-70,130,44)
+    put("Что нового",more,h-48,106,14,1,color)
+    glyph("right",more+92,h-48,16,color)
+    click("updates",more-11,h-70,130,44)
 }
 fn textField(s:PcState,id:str,value:str,hint:str,x:i32,y:i32,w:i32) needs { Host } {
     let focus=s.focus==id

@@ -21,15 +21,23 @@ final class ReleaseDigits {
         String number=m.group(1);
         return "0.0.0".equals(number)||"0.0.0.0".equals(number)?"":number;
     }
-    // A single display alias. The fourth numeric group is part of the actual
-    // package version, release URL and version ordering, even on this build.
-    private static final String FIX="0.2.0.1";
-    static String label(String full){return FIX.equals(full)?"0.2.0 FIX":full;}
-    static String titleNumber(String full){return FIX.equals(full)?"0.2.0":base(full);}
+    // Only the released FIX aliases change the artwork. Version ordering,
+    // package validation and download URLs keep all four numeric groups.
+    private static String fixSuffix(String full){
+        if("0.2.0.1".equals(full))return "FIX";
+        if("0.2.0.2".equals(full))return "FIX2";
+        return "";
+    }
+    static String label(String full){
+        String tag=fixSuffix(full);
+        return tag.isEmpty()?full:"0.2.0 "+tag;
+    }
+    static String titleNumber(String full){return fixSuffix(full).isEmpty()?base(full):"0.2.0";}
 
     // Only the drawn label is capitalized. Keep release tags and asset names exact.
     static String suffix(String full){
-        if(FIX.equals(full))return "FIX";
+        String tag=fixSuffix(full);
+        if(!tag.isEmpty())return tag;
         String number=base(full);
         if(number.isEmpty()||full.length()==number.length()||full.contains("cbt"))return "";
         return full.substring(number.length()).toUpperCase(java.util.Locale.ROOT);

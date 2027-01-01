@@ -632,12 +632,12 @@ public final class Smoke extends Instrumentation {
     private void betaHistory()throws IOException{
         ui(()->{main.act("profile");main.act("updates");});
         await("history-hero",()->main.alpha!=null&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-        List<String> versions=Arrays.asList("0.2.0.1","0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
+        List<String> versions=Arrays.asList("0.2.0.2","0.2.0.1","0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
         ui(()->{
             expect(Updates.next==null&&Updates.entries.size()==versions.size(),"offline release count");
-            expect(Updates.name().equals("0.2.0.1")&&Updates.build()==19,"technical version and build");
-            expect(main.alpha.displayVersion().equals("0.2.0 FIX")&&main.alpha.version.equals("0.2.0")&&
-                main.alpha.getContentDescription().toString().contains("0.2.0 FIX"),"chrome and accessible FIX label");
+            expect(Updates.name().equals("0.2.0.2")&&Updates.build()==20,"technical version and build");
+            expect(main.alpha.displayVersion().equals("0.2.0")&&main.alpha.version.equals("0.2.0")&&
+                main.alpha.getContentDescription().toString().contains("0.2.0 FIX2"),"numeric header and accessible FIX2 label");
             int previous=Integer.MAX_VALUE;
             for(int i=0;i<versions.size();i++){
                 Updates.Release item=Updates.entries.get(i);
@@ -645,8 +645,8 @@ public final class Smoke extends Instrumentation {
                 previous=item.code;
                 View row=releaseRow(item.version);
                 expect(row!=null&&row.isSelected()==(i==0),"row for "+item.version);
-                String label=i==0?"Общее":i==1?"Только ПК":"Только Android";
-                expect(item.platform.equals(i==0?"all":i==1?"pc":"android")&&includes(row,label)&&
+                String label=i==1?"Общее":i==2?"Только ПК":"Только Android";
+                expect(item.platform.equals(i==1?"all":i==2?"pc":"android")&&includes(row,label)&&
                     row.getContentDescription().toString().contains(label),"platform badge for "+item.version);
             }
             expect(releaseRow("0.1.1cbt5")==null,"unpublished build");
@@ -675,7 +675,7 @@ public final class Smoke extends Instrumentation {
         note("offline-stable-releases-in-order-no-false-update");
     }
     private void platformHistoryCheck()throws IOException {
-        String tag="v0.2.0.2F2-build20";
+        String tag="v0.2.0.2F2-build21";
         String digest=String.format(Locale.ROOT,"%064d",0);
         String feed="[{\"draft\":false,\"tag_name\":\""+tag+"\",\"html_url\":\"https://github.com/ExtraTools/YandexMusicBLD/releases/tag/"+tag+
             "\",\"body\":\"<!-- bld:pc -->\\n- Первый запуск\\n<!-- /bld:pc -->\",\"assets\":[{\"name\":\"YandexMusicBLD-0.2.0.2F2-arm64-v8a.apk\","+

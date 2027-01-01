@@ -217,7 +217,7 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res) {
         OPTION(POSTFIELDS,req->body);
         OPTION(POSTFIELDSIZE,(long)strlen(req->body));
     }
-    OPTION(USERAGENT,"YandexMusicBLD/0.2.0.1");
+    OPTION(USERAGENT,"YandexMusicBLD/0.2.0.2");
     OPTION(HTTPHEADER,list);
     OPTION(URL,req->url);
     OPTION(NOSIGNAL,1L);

@@ -539,7 +539,7 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res){
     wchar_t *path=wcschr(url+8,L'/');
     if(!path)goto done;
     *path=0;
-    session=WinHttpOpen(L"YandexMusicBLD/0.2.0.1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,WINHTTP_FLAG_ASYNC);
+    session=WinHttpOpen(L"YandexMusicBLD/0.2.0.2",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,WINHTTP_FLAG_ASYNC);
     if(!session||!WinHttpSetTimeouts(session,5000,7000,8000,req->audience==AUDIO?12000:10000)) goto done;
     INTERNET_PORT port=INTERNET_DEFAULT_HTTPS_PORT;
     if(req->audience==MIRROR) {
