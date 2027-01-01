@@ -2,6 +2,23 @@
 
 [Актуальный выпуск](https://github.com/ExtraTools/YandexMusicBLD/releases/latest) · [Установка](docs/ANDROID.md) · [Результаты проверок](docs/RESULTS.md)
 
+## [0.2.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18)
+
+[![BLD · Теперь на ПК](docs/brand/pc-0.2.0.webp)](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18)
+
+**Сборка 18 · Новые функции только для ПК.**
+
+[Windows](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) · [Linux](desktop/README.md) · [Android](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-arm64-v8a.apk)
+
+<!-- bld:pc -->
+- Первый выпуск BLD для Windows и Linux. Войти можно через Яндекс ID или начать с музыки на компьютере
+- Моя волна, поиск, лайки и плейлисты теперь доступны в одном окне
+- Очередь, текст песни и эквалайзер открываются прямо в плеере
+- Жидкий металл на главной реагирует на музыку. Анимацию можно отключить в настройках
+<!-- /bld:pc -->
+
+На Android номер версии синхронизирован с ПК. Плеер по-прежнему получает обновления через GitHub и поддерживает зеркало для загрузки APK и новостей.
+
 ## [0.1.3](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17)
 
 [![BLD · Alpha 0.1.3](docs/brand/release-0.1.3.webp)](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17)

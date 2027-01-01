@@ -14,7 +14,7 @@ from history import current_version, installed_base
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
-    "docs/brand/cover-0.1.3.webp", "docs/brand/release-0.1.3.webp",
+    "docs/brand/pc-0.2.0.webp", "docs/brand/cover-0.1.3.webp", "docs/brand/release-0.1.3.webp",
     "docs/brand/cover-0.1.2f1.webp", "docs/brand/release-0.1.2f1.webp",
     "docs/brand/cover-0.1.2.webp", "docs/brand/release-0.1.2.webp", "docs/brand/android-0.1.2.webp",
     "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png",
@@ -27,6 +27,18 @@ GLOBS = [
     "android/res/anim/*.xml", "android/res/drawable-nodpi/station_light.png",
     "android/java/*.java", "android/assets/*.txt", "android/res/values*/*.xml", "android/res/drawable/*.xml", "android/res/mipmap-anydpi-*/*.xml", "blood/*.blood",
     "tests/compare.html", "tests/*.py", "tests/*.sh", "tests/*.c", "tests/*.java", "tests/java/*.java", "tests/clock/*.java",
+    "desktop/README.md", "desktop/build.py", "desktop/blood/*.blood",
+    "desktop/assets/*.png", "desktop/assets/*.ico", "desktop/assets/**/*.svg",
+    "desktop/src/**/*.c", "desktop/src/**/*.h", "desktop/src/audio/THIRD_PARTY.audio.txt",
+    "desktop/src/audio/tests/README.md", "desktop/src/audio/tests/*.sh", "desktop/src/audio/tests/*.py",
+    "desktop/vendor/LICENSE", "desktop/vendor/*.h",
+    "desktop/tools/*.py", "desktop/tools/*.c", "desktop/tools/*.md",
+    "desktop/tests/**/*.py", "desktop/tests/**/*.c", "desktop/tests/**/*.h",
+    "desktop/tests/**/*.sh", "desktop/tests/**/*.md",
+    "desktop/packaging/**/*.py", "desktop/packaging/**/*.md", "desktop/packaging/**/*.sh",
+    "desktop/packaging/linux/PORTABLE.txt", "desktop/packaging/windows/*.rc",
+    "desktop/packaging/windows/*.nsi", "desktop/packaging/windows/*.manifest",
+    "server/updates/*.py", "server/updates/README.md",
     "server/receive.py", "server/test_receive.py", "server/README.md",
     "server/install.py", "server/systemd/*.service", "server/systemd/*.timer", "server/test_install.py",
     "tools/*.py", "tools/ReleaseSilk.java", "docs/*.md", "docs/*.svg", "docs/*.example.json",
@@ -80,7 +92,7 @@ def write_zip(out,files):
         for file in files:
             blob=read_source(file)
             rel=file.relative_to(ROOT).as_posix()
-            executable=file.suffix==".sh" or rel in {"tests/clang","tools/clang26.py"}
+            executable=file.suffix==".sh" or rel in {"tests/clang","tools/clang26.py","desktop/build.py","desktop/packaging/windows/link.py","server/updates/bld_updates.py"}
             add(rel,blob,0o755 if executable else 0o644)
             records.append(hashlib.sha256(blob).hexdigest()+"  "+rel)
         add("SOURCE-SHA256SUMS",("\n".join(records)+"\n").encode())

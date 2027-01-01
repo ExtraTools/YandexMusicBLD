@@ -1,0 +1,156 @@
+namespace bld
+fn clampPc(x:i32,minimum:i32,maximum:i32) -> i32 {
+    if x<minimum { minimum } else if x>maximum { maximum } else { x }
+}
+fn pcWidth(s:PcState) -> i32 { if s.width<1060 {196} else {228} }
+fn pcBase(s:PcState) -> i32 { s.height-if hasSong(s) {106} else {16} }
+fn pcTop(s:PcState) -> i32 { if s.win {38} else {16} }
+fn logo(s:PcState,x:i32,y:i32,w:i32) needs { Host } {
+    let h=w*360/1080
+    if s.c.light {
+        let join=x+w*35/100
+        Host.clip(x,y,join-x,h)
+        let _ok=pic("@bld_logo",x,y,w,h,0)
+        Host.clip(join,y,x+w-join,h)
+        let _type=Host.image("@bld_logo",x,y,w,h,0,s.c.text,255)
+        Host.clip(0,0,s.width,s.height)
+    } else {let _logo=pic("@bld_logo",x,y,w,h,0)}
+}
+fn circleBtn(s:PcState,key:str,icon:str,x:i32,y:i32,d:i32,size:i32,style:i32) needs { Host } {
+    let over=Host.hot(key)
+    let k=if over==2 {2} else {0}
+    let bg=if style==1 {s.c.tint} else if over>0 {s.c.hover} else {s.c.surface}
+    if style==1 || style==2 || over>0 {solid(x-d/2+k,y-d/2+k,d-2*k,d-2*k,d/2,bg)}
+    let color=match style { 1=>s.c.on,3=>s.c.mark,4=>s.c.quiet,_=>s.c.text, }
+    glyph(icon,x,y,size-k,color)
+    click(key,x-d/2,y-d/2,d,d)
+}
+fn button(s:PcState,key:str,label:str,icon:str,x:i32,y:i32,w:i32,h:i32,primary:bool) needs { Host } {
+    let over=Host.hot(key)
+    let k=if over==2 {2} else {0}
+    let bg=if primary { if over>0 {0xffee48u32} else {s.c.tint} } else if over>0 {s.c.hover} else {s.c.surface}
+    let color=if primary {s.c.on} else {s.c.text}
+    let font=if h>47 {17i32} else {15i32}
+    let weight=if primary {2i32} else {1i32}
+    solid(x+k,y-h/2+k,w-2*k,h-2*k,h/2,bg)
+    if icon=="" { center(label,x,y,w,font,weight,color) }
+    else {
+        let total=clampPc(measure(label,font,weight)+30,36,w-18)
+        let at=x+(w-total)/2
+        glyph(icon,at+10,y,21-k,color)
+        put(label,at+29,y,total-26,font,weight,color)
+    }
+    click(key,x,y-h/2,w,h)
+}
+fn windowBar(s:PcState) needs { Host } {
+    if !s.win || s.mini { return }
+    for i in 0..3 {
+        let key=match i {0=>"minimize",1=>"maximize",_=>"close",}
+        let x=s.width-115+i.to_i32()*46
+        if Host.hot(key)>0 {solid(x-21,2,42,32,8,if i==2 {0xd92c42u32} else {s.c.hover})}
+        if i==0 {solid(x-5,18,11,1,0,s.c.quiet)}
+        else if i==1 {
+            solid(x-5,13,11,11,2,s.c.quiet)
+            solid(x-4,14,9,9,1,if Host.hot(key)>0 {s.c.hover} else {s.c.bg})
+        }
+        else {glyph("close",x,18,17,if Host.hot(key)>0 {0xffffffu32} else {s.c.quiet})}
+        click(key,x-22,0,45,36)
+    }
+}
+fn navigationItem(s:PcState,key:str,label:str,icon:str,y:i32) needs { Host } {
+    let x=16i32
+    let w=pcWidth(s)-x*2
+    let selected=s.page==key || s.overlay==key
+    let color=if selected {s.c.on} else if Host.hot(key)>0 {s.c.text} else {s.c.quiet}
+    if selected { solid(x,y-22,w,44,22,s.c.tint) }
+    else if Host.hot(key)>0 { solid(x,y-22,w,44,22,s.c.surface) }
+    glyph(icon,x+24,y,22,color)
+    let room=if key=="news" && s.unread {w-71} else {w-52}
+    put(label,x+46,y,room,if w<170 {14} else {15},if selected {2} else {1},color)
+    click(key,x,y-22,w,44)
+}
+fn sidebar(s:PcState) needs { Host } {
+    let h=s.height
+    let ww=pcWidth(s)
+    let y=if s.win {52i32} else {43i32}
+    logo(s,28,y-20,123)
+    click("library",20,y-25,126,49)
+    let space=if h<690 {43i32} else {49i32}
+    let start=y+68
+    if s.uid!="" {
+        navigationItem(s,"wave","Моя волна","sun",start)
+        navigationItem(s,"search","Поиск","search",start+space)
+        navigationItem(s,"favorites","Мне нравится","heart",start+space*2)
+        navigationItem(s,"playlists","Плейлисты","playlist",start+space*3)
+        navigationItem(s,"library","На компьютере","folder",start+space*4)
+    } else {
+        navigationItem(s,"library","Моя музыка","collection-filled",start)
+        navigationItem(s,"favorites","Мне нравится","heart",start+space)
+        navigationItem(s,"folderPick","Открыть папку","folder",start+space*2)
+        navigationItem(s,"rescan",if ww<210 {"Обновить"} else {"Обновить список"},"refresh",start+space*3)
+    }
+    let j=if s.uid!="" {5i32} else {4i32}
+    let bottom=start+space*j
+    if bottom+99<h-153 {
+        solid(30,bottom-10,ww-60,1,0,s.c.rule)
+        navigationItem(s,"eq","Эквалайзер","equalizer",bottom+30)
+        navigationItem(s,"timer",if s.sleepUntil>s.now || s.sleepEnd {"Таймер включён"} else {"Таймер сна"},"history",bottom+30+space)
+    }
+    if bottom+33<h-128 {
+        navigationItem(s,"news","Уведомления","bolt",h-154)
+        if s.unread {solid(ww-36,h-158,8,8,4,0xff4444)}
+    }
+    navigationItem(s,"settings","Настройки","settings",h-105)
+    solid(26,h-74,ww-52,1,0,s.c.rule)
+    let label=if s.uid!="" {s.name.clone()} else {"Войти"}
+    navigationItem(s,if s.uid!="" {"profile"} else {"sign"},label,"person",h-40)
+}
+fn hero(s:PcState,x:i32,y:i32,w:i32) needs { Host } {
+    Host.metal(x,y,w,w*9/16,s.pulse.t,s.pulse.level,s.pulse.jets)
+}
+fn welcome(s:PcState) needs { Host } {
+    let w=s.width
+    let h=s.height
+    let left=clampPc(w/14,52,148)
+    let mid=h/2
+    let big=clampPc(w*55/1200,40,78)
+    let size=clampPc(w*62/100,522,h*16/10)
+    if !s.c.light {Host.glow(w/3,-h/5,w,h*7/5,0x29234c,66)}
+    hero(s,w-size+18,mid-size*225/1000,size)
+    logo(s,left,clampPc(h/13,38,86),143)
+    put("Яндекс Музыка",left,mid-112,w*47/100,big,2,s.c.text)
+    put("Ваша коллекция и Моя волна на ПК",left+2,mid-42,w*41/100,clampPc(w/68,16,24),0,s.c.quiet)
+    let bw=clampPc(w*26/100,300,370)
+    button(s,"sign","Войти через Яндекс","",left,mid+42,bw,54,true)
+    button(s,"folderPick","Музыка с компьютера","folder",left,mid+109,bw,54,false)
+    put("BLD   /   0.2.0",left+2,h-48,160,14,1,s.c.faded)
+    let color=if Host.hot("updates")>0 {s.c.text} else {s.c.quiet}
+    put("Что нового",left+126,h-48,106,14,1,color)
+    glyph("right",left+218,h-48,16,color)
+    click("updates",left+115,h-70,130,44)
+}
+fn textField(s:PcState,id:str,value:str,hint:str,x:i32,y:i32,w:i32) needs { Host } {
+    let focus=s.focus==id
+    let border=if focus {s.c.mark} else if Host.hot(id)>0 {s.c.faded} else {s.c.rule}
+    solid(x,y-21,w,42,21,border)
+    solid(x+1,y-20,w-2,40,20,s.c.page)
+    glyph(if id=="path" {"folder"} else {"search"},x+22,y,20,s.c.quiet)
+    if focus && s.selected && value!="" { Host.box(x+37,y-12,clampPc(measure(value,15,0)+5,5,w-77),24,4,s.c.mark,50) }
+    if value=="" { put(hint,x+42,y,w-60,15,0,s.c.faded) }
+    else {put(value,x+42,y,w-83,15,0,s.c.text)}
+    if focus && !s.selected && s.now/570%2==0 {
+        let n=clampPc(measure(value,15,0),0,w-85)
+        solid(x+42+n,y-10,2,20,1,s.c.mark)
+    }
+    Host.hit(id,x,y-21,w,42,2)
+    if value!="" {circleBtn(s,"clear","close",x+w-22,y,32,17,4)}
+}
+fn showToast(s:PcState) needs { Host } {
+    if s.toast!="" && s.now<s.messageUntil {
+        let w=clampPc(measure(s.toast,14,1)+48,175,s.width-52)
+        let x=(s.width-w)/2
+        let y=pcBase(s)-50
+        solid(x,y,w,42,21,s.c.text)
+        center(s.toast,x+12,y+21,w-24,14,1,s.c.bg)
+    }
+}

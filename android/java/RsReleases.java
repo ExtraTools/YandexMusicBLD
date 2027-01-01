@@ -152,20 +152,20 @@ final class RsReleases {
         heading.setPadding(dp(gutter+4),dp(4),dp(gutter),dp(5));heading.setLetterSpacing(0);
     }
     void history(){
-        LinkedHashMap<String,String> notes=new LinkedHashMap<>();
-        boolean installed=false;
+        LinkedHashMap<String,Updates.Release> rows=new LinkedHashMap<>();
         for(Updates.Release r:Updates.entries){
-            if(!installed&&!r.available){
-                notes.put(Updates.version,r.version.equals(Updates.version)&&!r.notes.isEmpty()?r.notes:NO_NOTES);installed=true;
-            }
-            if(r.version.equals(Updates.version))continue;
-            notes.put(r.version,r.notes.isEmpty()?"Обновление Яндекс Музыки BLD":r.notes);
+            if(!r.available&&!rows.containsKey(Updates.version))rows.put(Updates.version,null);
+            rows.put(r.version,r);
         }
-        if(!installed)notes.put(Updates.version,NO_NOTES);
+        if(!rows.containsKey(Updates.version))rows.put(Updates.version,null);
         int i=0;
-        for(Map.Entry<String,String> e:notes.entrySet()){
-            boolean newer=Updates.next!=null&&Updates.next.version.equals(e.getKey());
-            add(e.getKey(),e.getValue(),newer,i==0,++i==notes.size());
+        for(Map.Entry<String,Updates.Release> e:rows.entrySet()){
+            String version=e.getKey();
+            Updates.Release r=e.getValue();
+            boolean newer=Updates.next!=null&&Updates.next.version.equals(version);
+            String message=r!=null&&!r.notes.isEmpty()?r.notes:
+                Updates.version.equals(version)?NO_NOTES:"Обновление Яндекс Музыки BLD";
+            add(version,message,r==null?"android":r.platform,newer,i==0,++i==rows.size());
         }
         String caption="Все выпуски на GitHub";
         LinearLayout line=m.add(m.body,m.row(),F,50);
@@ -192,7 +192,7 @@ final class RsReleases {
             c.save();c.scale(getWidth()/18f,getHeight()/18f);c.drawPath(arrow,p);c.restore();
         }
     }
-    private void add(String version,String message,boolean newer,boolean top,boolean last){
+    private void add(String version,String message,String scope,boolean newer,boolean top,boolean last){
         int span=m.contentWidth()-2*gutter,margin=span<330?28:39;
         LinearLayout shell=m.add(m.body,m.col(),F,W);m.inset(shell,gutter,0);
         boolean compact=span<330;
@@ -208,12 +208,17 @@ final class RsReleases {
             id.setText(styled);
         }
         id.setLetterSpacing(0);
-        int color=light?0xff006f43:0xff66f3ae;
+        boolean pc="pc".equals(scope),common="all".equals(scope);
+        String caption=pc?"Только ПК":common?"Общее":"Только Android";
+        int color=pc?(light?0xff184eab:0xff94bfff):common?(light?0xff785400:0xffffdf62):
+            (light?0xff006f43:0xff66f3ae);
+        int fill=pc?(light?0xffe1edff:0x2088b9ff):common?(light?0xfffff2bd:0x1affde52):
+            (light?0xffd5f8e7:0x2459eba9);
         LinearLayout platform=m.row();m.inset(platform,compact?8:10,0);
-        platform.setBackground(rounded(light?0xffd5f8e7:0x2459eba9,dp(14)));
+        platform.setBackground(rounded(fill,dp(14)));
         int icon=compact?16:18,bh=compact?24:26;
-        m.add(platform,new Art(m,"android",color,icon),icon,F);m.spacer(platform,5);
-        TextView label=m.add(platform,m.one("Только Android",compact?12:13,700,color),W,F);
+        m.add(platform,new Art(m,pc?"release_pc":common?"devices":"android",color,icon),icon,F);m.spacer(platform,5);
+        TextView label=m.add(platform,m.one(caption,compact?12:13,700,color),W,F);
         label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,
             Math.min(compact?15f:17f,label.getTextSize()/m.getResources().getDisplayMetrics().density));
         label.setGravity(Gravity.CENTER);
@@ -244,7 +249,7 @@ final class RsReleases {
         row.setSelected(top);
         String details=newer?", доступна сборка "+Updates.next.code:
             Updates.version.equals(version)?", установлена сборка "+Updates.build():"";
-        row.setContentDescription("Версия "+version+", только Android"+details);
+        row.setContentDescription("Версия "+version+", "+caption+details);
         row.setOnClickListener(v->{
             // A feed can have 100 entries with 25 notes each. Only bind
             // the note views for releases the reader actually expands.

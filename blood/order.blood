@@ -5,6 +5,9 @@ namespace bld
 // array, so a large queue never needs to be marshalled as text.
 @export("bld_order")
 pub fn playbackOrder(seed:u64,first:u64,mut slots:[u64]) -> u64 {
+    shuffledOrder(seed,first,mut slots)
+}
+fn shuffledOrder(seed:u64,first:u64,mut slots:[u64]) -> u64 {
     let count=slots.len()
     if count>150000 || first>count { return 0 }
     for i in 0..count { slots[i]=i }

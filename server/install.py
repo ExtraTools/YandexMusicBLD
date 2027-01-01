@@ -112,6 +112,7 @@ server {
         proxy_read_timeout 100s;
         proxy_pass http://127.0.0.1:8765;
     }
+    include /etc/bld-updates.d/*.conf;
     location / { return 404; }
 }
 '''.replace('@IP@', ip)

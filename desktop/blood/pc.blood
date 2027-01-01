@@ -1,0 +1,76 @@
+namespace bld
+
+// Keep the set of read commands separate from collection mutations.
+fn pcRead(mut s:Map<str,str>) -> str {
+    let kind=val(s,"kind")
+    if kind=="tracksPage" {
+        let page=val(s,"id")
+        let q=val(s,"q")
+        if !numberId(page) || page.len()>4 || q.trim()=="" || q.len()>500 {return ""}
+        return "GET\t/search\ttext\t$q\ttype\ttrack\tpage\t$page\tnocorrect\tfalse"
+    }
+    if kind=="blockSongs" { s.insert("kind","block") }
+    if kind=="skeleton" && val(s,"id")=="" { s.insert("id","main") }
+    match kind {
+        "account" | "accountAvatar" | "accountSettings" |
+        "search" | "tracksPage" | "tracks" | "likes" | "stationLast" |
+        "wave" | "more" | "artist" | "artistPage" | "album" | "similar" |
+        "playlists" | "playlist" | "sharedList" | "uuidList" |
+        "findArtists" | "findAlbums" | "findLists" |
+        "favoriteArtists" | "favoriteAlbums" | "favoriteLists" |
+        "skeleton" | "block" | "blockSongs" | "lyrics" | "history" | "chart" |
+        "topArtists" | "pins" | "mixes" | "newLists" | "queriesFor" => plan(s),
+        _=>"",
+    }
+}
+
+// OAuth payloads and download links are projected only inside the transport.
+fn pcProjection(kind:str, data:[u8]) -> str {
+    let root=std.json.Cursor.new(data)
+    if kind=="pc.lyrics" {
+        let v=root.field("result") ?? root
+        return stringField(v,"downloadUrl")
+    }
+    let failure=stringField(root,"error")
+    if failure!="" {
+        if !validKey(failure) { return "!malformed" }
+        return "error\t$failure"
+    }
+    let ttl=stringField(root,"expires_in")
+    if kind=="pc.device" {
+        let human=stringField(root,"user_code")
+        let code=stringField(root,"device_code")
+        let interval=stringField(root,"interval")
+        if human.is_empty() || human.len()>64 || code.is_empty() || code.len()>4096 { return "!malformed" }
+        let delay=std.num.clamp(std.num.parse_u64(interval) ?? 5,2,60)
+        let life=std.num.min(std.num.parse_u64(ttl) ?? 300,3600)
+        if life==0 { return "!malformed" }
+        return "device\t$human\t$code\t$delay\t$life"
+    }
+    if kind=="pc.token" {
+        let key=stringField(root,"access_token")
+        let renew=stringField(root,"refresh_token")
+        if key.is_empty() || key.len()>8192 || renew.len()>8192 { return "!malformed" }
+        let life=std.num.parse_u64(ttl) ?? 0
+        return "token\t$key\t$renew\t$life"
+    }
+    "!malformed"
+}
+
+fn pcIds(s:Map<str,str>) -> str {
+    let page=std.num.parse_u64(val(s,"page")) ?? 0
+    if page>100000 { return "" }
+    let start=page*100
+    let pos:u64=0
+    let packed=""
+    for id in val(s,"ids").split(",") {
+        if !musicTrackId(id) { return "" }
+        if pos>=start {
+            if packed!="" { packed.push(",") }
+            packed.push(id)
+        }
+        pos+=1
+        if pos>=start+100 { break }
+    }
+    packed
+}

@@ -1,0 +1,146 @@
+namespace bld
+// The playing queue and its wave session outlive navigation. A visit contains
+// only handles into the library and the state needed to resume a page.
+struct Visit {
+    page:str=""
+    section:str=""
+    query:str=""
+    input:str=""
+    heading:str=""
+    kind:str=""
+    entity:str=""
+    caption:str=""
+    art:str=""
+    session:str=""
+    seed:str=""
+    problem:str=""
+    top:i32=0
+    offset:u64=0
+    more:bool=false
+    busy:bool=false
+    shown:Vec<u64> = Vec.new<u64>()
+    cards:Vec<CoverCard> = Vec.new<CoverCard>()
+    refs:Vec<str> = Vec.new<str>()
+}
+fn viewPage(s:PcState) -> str {
+    if s.page=="full" || s.page=="queue" {s.backPage.clone()} else {s.page.clone()}
+}
+fn listIdentity(s:PcState) -> str {
+    let v=viewPage(s)
+    if v=="wave" { return "wave:${s.viewSession}" }
+    if v=="search" { return "search:${s.section}:${s.previousQuery}" }
+    if v=="entity" { return "${s.baseKind}:${s.entity}:${s.baseQuery}" }
+    if v=="library" || v=="favorites" && s.uid=="" { return "$v:${s.folder}:${s.query}" }
+    v
+}
+fn playsHere(s:PcState) -> bool {
+    hasSong(s) && (s.page=="queue" || s.origin==viewPage(s) && s.orderKey==listIdentity(s))
+}
+fn rememberPc(mut s:PcState) {
+    let page=viewPage(s)
+    if page=="welcome" {return}
+    let pos=if s.page==page {s.scroll} else {s.oldScroll}
+    let row=Visit {page:page.clone(),section:s.section.clone(),query:s.baseQuery.clone(),input:s.query.clone(),
+        heading:s.title.clone(),kind:s.baseKind.clone(),entity:s.entity.clone(),caption:s.caption.clone(),
+        art:s.entityArt.clone(),session:s.viewSession.clone(),seed:s.station.clone(),top:pos,offset:s.pageNumber,more:s.morePages,
+        problem:s.cloudProblem.clone(),busy:s.cloudLoading}
+    if page=="search" || page=="playlists" || page=="wave" || page=="entity" || page=="favorites" && s.uid!="" {
+        row.shown=s.shown.clone()
+        row.cards=s.cards.clone()
+        row.refs=s.refIds.clone()
+    }
+    if s.visits.len()>=7 {
+        let shortened=Vec.new<Visit>()
+        for i in 1..s.visits.len() {shortened.push(s.visits[i].clone())}
+        s.visits=move shortened
+    }
+    if s.pendingRefs!="" {
+        let pending=Vec.new<str>()
+        for k in s.pendingRefs.split(",") {pending.push(k.clone())}
+        for k in s.refIds {pending.push(k.clone())}
+        row.refs=move pending
+        row.more=true
+    }
+    s.visits.push(move row)
+}
+fn clearViewPc(mut s:PcState) {
+    s.shown=Vec.new<u64>()
+    s.cards=Vec.new<CoverCard>()
+    s.cloud=Vec.new<u64>()
+    s.refIds=Vec.new<str>()
+    s.title=""
+    s.caption=""
+    s.entity=""
+    s.entityArt=""
+    s.entityTile=0
+    s.baseKind=""
+    s.baseQuery=""
+    s.catalogKind=""
+    s.pendingRefs=""
+    s.viewSession=""
+    s.section="tracks"
+    s.query=""
+    s.previousQuery=""
+    s.cloudProblem=""
+    s.cloudLoading=false
+    s.catalogId=0
+    s.pageNumber=0
+    s.morePages=false
+    s.appending=false
+    s.autoPlay=false
+    s.totalMs=0
+    s.scroll=0
+    s.maxScroll=0
+}
+fn restoreViewPc(mut s:PcState) needs { Host } {
+    let v=s.visits.pop() ?? { return }
+    clearViewPc(mut s)
+    s.page=v.page.clone()
+    s.query=v.input.clone()
+    s.previousQuery=v.query.clone()
+    s.section=v.section.clone()
+    s.title=v.heading.clone()
+    s.entity=v.entity.clone()
+    s.caption=v.caption.clone()
+    s.entityArt=v.art.clone()
+    s.coverId=serialPc(mut s)
+    s.baseKind=v.kind.clone()
+    s.baseQuery=v.query.clone()
+    s.viewSession=v.session.clone()
+    s.station=v.seed.clone()
+    s.shown=v.shown.clone()
+    s.cards=v.cards.clone()
+    s.refIds=v.refs.clone()
+    s.morePages=v.more
+    s.pageNumber=v.offset
+    s.cloudProblem=v.problem.clone()
+    s.focus=""
+    s.overlay=""
+    if usedLibrary(s) {localFilter(mut s)}
+    else if s.page=="wave" && playsHere(s) {s.shown=s.sequence.clone()}
+    else if s.page=="favorites" {
+        let list=Vec.new<u64>()
+        for id in s.shown {if s.songs[id].liked {list.push(id)}}
+        s.shown=move list
+    }
+    if v.busy && s.shown.len()==0 && s.cards.len()==0 && v.kind!="" {
+        if s.page=="favorites" {likedPc(mut s)}
+        else if s.refIds.len()>0 {refsPage(mut s)}
+        else {pcFetch(mut s,v.kind,v.entity,v.query)}
+    }
+    s.totalMs=rowTotal(s)
+    s.scroll=v.top
+}
+test "PC detail visit carries search without copying the queue" {
+    let s=PcState {}
+    s.page="search"
+    s.query="Пульс"
+    s.previousQuery="Пульс"
+    s.section="artists"
+    s.scroll=119
+    s.cards.push(CoverCard {title:"Эми"})
+    s.order.push(8)
+    showPage(mut s,"entity")
+    assert s.visits.len()==1 && s.visits[0].cards[0].title=="Эми" && s.visits[0].top==119
+    assert s.cards.len()==0 && s.order[0]==8
+}

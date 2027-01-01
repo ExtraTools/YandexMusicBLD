@@ -1,0 +1,23 @@
+Package {
+    name: "bld"
+    version: "0.2.0"
+    entry: "bld.main"
+    ffi: Ffi {
+        symbols: [
+            "bld_catalog", "bld_order", "bld_dispatch",
+            "pc_open", "pc_close", "pc_get", "pc_clock", "pc_command",
+            "pc_audio", "pc_wait", "pc_next", "pc_redraw",
+            "pc_begin", "pc_motion", "pc_end", "pc_clip", "pc_hit", "pc_hot",
+            "pc_box", "pc_glow", "pc_text", "pc_image", "pc_metal", "pc_levels"
+        ]
+        windows: Link {
+            lib_dirs: ["lib/windows"]
+            libs: ["native","user32","gdi32","shell32","ole32","uuid","dwmapi","shcore","winhttp","crypt32","bcrypt","secur32","ws2_32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+        linux: Link {
+            lib_dirs: ["lib/linux"]
+            libs: ["native","X11","curl","crypto","m","dl","pthread"]
+        }
+    }
+}

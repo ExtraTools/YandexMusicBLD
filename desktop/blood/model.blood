@@ -1,0 +1,314 @@
+namespace bld
+// The same song can occur in search, a playlist and the queue. Store it
+// once. An order is just a vector of handles into this session's library.
+struct Song {
+    title:str = ""
+    artist:str = ""
+    path:str = ""
+    id:str = ""
+    art:str = ""
+    album:str = ""
+    artistId:str = ""
+    words:str = ""
+    length:u64 = 0
+    explicit:bool = false
+    local:bool = false
+    liked:bool = false
+    pendingLike:bool=false
+    pin:bool = false
+    tile:u64 = 0
+    large:u64 = 0
+}
+struct CoverCard {
+    title:str = ""
+    subtitle:str = ""
+    art:str = ""
+    id:str = ""
+    kind:str = ""
+    owner:str = ""
+    tile:u64 = 0
+    serial:u64 = 0
+}
+struct WinColors {
+    bg:u32=0x08080a
+    page:u32=0x111113
+    surface:u32=0x1e1e22
+    hover:u32=0x2a2a30
+    text:u32=0xfafafa
+    quiet:u32=0xaaaab4
+    faded:u32=0x84848f
+    tint:u32=0xffe600
+    mark:u32=0xffe600
+    on:u32=0x111112
+    selection:u32=0x32301c
+    bar:u32=0x202026
+    rule:u32=0x303036
+    danger:u32=0xff8e95
+    light:bool=false
+}
+fn pcTheme(name:str) -> WinColors {
+    match name {
+        "light" => WinColors {bg:0xf1f1f3,page:0xffffff,surface:0xf1f1f5,hover:0xe6e6ec,
+           text:0x141419,quiet:0x555560,faded:0x71717d,mark:0x855500,bar:0xffffff,
+           selection:0xfff6ce,rule:0xe5e5e9,danger:0xb6132e,light:true},
+        "amoled" => WinColors {bg:0x000000,page:0x000000,surface:0x121215,bar:0x111113,
+           hover:0x1b1b20,selection:0x282406,rule:0x242428},
+        _ => WinColors {},
+    }
+}
+struct LyricPc {text:str,ms:u64}
+struct PcState {
+    width:i32=1280
+    height:i32=800
+    win:bool=false
+    mini:bool=false
+    fullscreen:bool=false
+    hidden:bool=false
+    quit:bool=false
+    repaint:bool=true
+    page:str="welcome"
+    backPage:str="library"
+    previous:str=""
+    visits:Vec<Visit> = Vec.new<Visit>()
+    pageNumber:u64=0
+    morePages:bool=false
+    appending:bool=false
+    baseKind:str=""
+    baseQuery:str=""
+    entity:str=""
+    caption:str=""
+    entityArt:str=""
+    entityTile:u64=0
+    orderKey:str=""
+    viewSession:str=""
+    refIds:Vec<str> = Vec.new<str>()
+    pendingRefs:str=""
+    coverId:u64=0
+    overlay:str=""
+    section:str="tracks"
+    theme:str="dark"
+    pulse:Pulse=Pulse {}
+    c:WinColors=WinColors {}
+    title:str=""
+    now:u64=0
+    saveAt:u64=0
+    started:u64=0
+    prepared:bool=false
+    extendWave:bool=false
+    extendId:u64=0
+    extendAfter:u64=0
+    preloadId:u64=0
+    preloadTrack:u64=0
+    partialId:u64=0
+    retryPosition:u64=0
+    streamQuality:str=""
+    likedIds:Vec<str> = Vec.new<str>()
+    likesLoaded:bool=false
+    likesPending:bool=false
+    lyricLines:Vec<LyricPc> = Vec.new<LyricPc>()
+    lyricState:str=""
+    lyricId:u64=0
+    showWords:bool=false
+    began:u64=0
+    lastFrame:u64=0
+    animStart:u64=0
+    direction:i32=1
+    scroll:i32=0
+    oldScroll:i32=0
+    maxScroll:i32=0
+    focus:str=""
+    selected:bool=false
+    query:str=""
+    edited:str=""
+    pendingFolder:str=""
+    catalogKind:str=""
+    cloudProblem:str=""
+    cloudLoading:bool=false
+    folder:str=""
+    directory:str=""
+    scanned:bool=false
+    loading:bool=false
+    scanId:u64=0
+    serial:u64=0
+    catalogId:u64=0
+    uid:str=""
+    name:str=""
+    user:str=""
+    avatar:str=""
+    avatarAt:u64=0
+    code:str=""
+    authPending:bool=false
+    authProblem:str=""
+    previousQuery:str=""
+    autoPlay:bool=false
+    newsBusy:bool=false
+    newsRows:str=""
+    mirrorValid:bool=false
+    volume:u64=75
+    audible:u64=75
+    repeat:str="off"
+    shuffled:bool=false
+    playing:bool=false
+    ready:bool=false
+    waiting:bool=false
+    at:u64=0
+    position:u64=0
+    length:u64=0
+    totalMs:u64=0
+    playId:u64=0
+    origin:str=""
+    queueRefs:Vec<str> = Vec.new<str>()
+    queueOffset:u64=0
+    queueRetryAt:u64=0
+    queuePageId:u64=0
+    queueAdvance:bool=false
+    queueEmptyPages:u64=0
+    waveSeed:str=""
+    wave:str=""
+    batch:str=""
+    station:str=""
+    eq:u64=0
+    sleepUntil:u64=0
+    sleepEnd:bool=false
+    animations:bool=true
+    quality:str="normal"
+    toast:str=""
+    messageUntil:u64=0
+    menuItem:u64=0
+    menuRow:u64=0
+    menuQueue:bool=false
+    nextCheck:u64=0
+    noticeTitle:str=""
+    noticeKind:str=""
+    noticeLines:Vec<str> = Vec.new<str>()
+    noticeOffset:i32=0
+    unread:bool=false
+    newsOffline:bool=false
+    noticeAction:str=""
+    noticeId:str=""
+    readNotice:str=""
+    notices:bool=true
+    updateState:str=""
+    updateName:str=""
+    updateUrl:str=""
+    checking:bool=false
+    folded:bool=false
+    songs:Vec<Song> = Vec.new<Song>()
+    keys:Map<str,u64> = Map.new<str,u64>()
+    local:Vec<u64> = Vec.new<u64>()
+    cloud:Vec<u64> = Vec.new<u64>()
+    shown:Vec<u64> = Vec.new<u64>()
+    order:Vec<u64> = Vec.new<u64>()
+    sequence:Vec<u64> = Vec.new<u64>()
+    cards:Vec<CoverCard> = Vec.new<CoverCard>()
+    likes:Map<str,bool> = Map.new<str,bool>()
+    favorites:Map<str,bool> = Map.new<str,bool>()
+}
+fn pcInt(text:str) -> u64 { std.num.parse_u64(text) ?? 0 }
+fn pcTime(ms:u64) -> str {
+    let mins=ms/60000
+    let seconds=ms/1000%60
+    if seconds<10 { "$mins:0$seconds" } else { "$mins:$seconds" }
+}
+fn pcDuration(n:u64) -> str {
+    let h=n/3600000
+    let m=n/60000%60
+    if h>0 { "$h ч $m мин" } else if m>0 { "$m мин" } else { pcTime(n) }
+}
+fn pcCount(k:u64) -> str {
+    let rem=k%100
+    if rem>=11 && rem<=14 { return "$k треков" }
+    match k%10 {
+        1=>"$k трек",
+        2|3|4=>"$k трека",
+        _=>"$k треков",
+    }
+}
+fn pcPop(text:str) -> str {
+    if text.is_empty() { return "" }
+    let i=text.len()-1
+    while i>0 && text.byte(i)>=128 && text.byte(i)<192 { i=i-1 }
+    text[..i].clone()
+}
+fn pcPair(text:str,sep:u8) -> (str,str) {
+    for i in 0..text.len() {
+        if text.byte(i)==sep { return (text[..i].clone(),text[i+1..].clone()) }
+    }
+    (text.clone(),"")
+}
+fn toKey(text:str) -> str {
+    let b=std.bytes.Bytes.with_capacity(text.len())
+    let i=0u64
+    while i<text.len() {
+        let c=text.byte(i)
+        if c>=65 && c<=90 {
+            b.push_byte(c+32)
+        } else if c==208 && i+1<text.len() && text.byte(i+1)==129 {
+            b.push_byte(208)
+            b.push_byte(181)
+            i=i+1
+        } else if c==209 && i+1<text.len() && text.byte(i+1)==145 {
+            b.push_byte(208)
+            b.push_byte(181)
+            i=i+1
+        } else if c==208 && i+1<text.len() && text.byte(i+1)>=144 && text.byte(i+1)<176 {
+            let code=text.byte(i+1)
+            if code<160 { b.push_byte(208)
+                b.push_byte(code+32) }
+            else { b.push_byte(209)
+                b.push_byte(code-32) }
+            i=i+1
+        } else { b.push_byte(c) }
+        i=i+1
+    }
+    b.to_str() ?? ""
+}
+
+fn hasSong(s:PcState) -> bool { s.at<s.order.len() && s.order[s.at]<s.songs.len() }
+fn activeSong(s:PcState,id:u64) -> bool { hasSong(s) && s.order[s.at]==id }
+fn notifyPc(mut s:PcState,text:str) {
+    s.toast=text.clone()
+    s.messageUntil=s.now+3400
+    s.repaint=true
+}
+fn localFilter(mut s:PcState) {
+    let q=toKey(s.query.trim())
+    let list=Vec.new<u64>()
+    for id in s.local {
+        if s.page=="favorites" && !s.songs[id].liked { continue }
+        if q.is_empty() || s.songs[id].words.contains(q) { list.push(id) }
+    }
+    s.shown=move list
+    s.totalMs=rowTotal(s)
+    s.scroll=0
+}
+fn showPage(mut s:PcState,route:str) {
+    if s.page!=route {
+        if route!="queue" && route!="full" {
+            if route=="welcome" {s.visits=Vec.new<Visit>()} else {rememberPc(mut s)}
+            clearViewPc(mut s)
+        }
+        s.previous=s.page.clone()
+        s.animStart=s.now
+        s.direction=1
+        s.scroll=0
+        s.page=route.clone()
+    }
+    s.overlay=""
+    s.focus=""
+    s.selected=false
+    if route=="library" || route=="favorites" && s.uid=="" {
+        s.query=""
+        localFilter(mut s)
+    }
+    if route=="search" { s.focus="query" }
+    s.repaint=true
+}
+test "PC search and Cyrillic graphemes" {
+    assert toKey("СИЯЙ, МОЁ ЛЕТО / Dj")=="сияй, мое лето / dj"
+    assert pcPop("Звук 🎧")=="Звук "
+    assert pcPop("Звук")=="Зву"
+    assert pcCount(111)=="111 треков"
+    assert pcCount(21)=="21 трек"
+    assert pcTime(61000)=="1:01"
+}

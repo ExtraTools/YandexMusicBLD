@@ -37,11 +37,19 @@ def installed_base(version):
     stable_rank(base)
     return base
 
+SCOPE = re.compile(r'<!-- (/?)bld:(android|pc|all) -->')
+
 def records(text):
+    """Read one platform block per release, or legacy unmarked Android notes."""
+    scope = None
+    closed = False
     rows = []
     previous_rank = None
     for line in text.splitlines():
         if line.startswith('## '):
+            if scope and not closed:
+                raise ValueError(f'Unclosed {scope} release notes')
+            scope, closed = None, False
             match = VERSION.fullmatch(line)
             if not match:
                 raise ValueError(f'Bad version heading: {line}')
@@ -54,12 +62,28 @@ def records(text):
             if rows and (rows[-1][1] <= code or previous_rank <= rank):
                 raise ValueError('Versions and build numbers must be unique and newest first')
             previous_rank = rank
-            rows.append((version,code,[]))
-        elif line.startswith('- '):
+            rows.append((version, code, [], 'android'))
+        elif line.strip().startswith(('<!-- bld:', '<!-- /bld:')):
+            marker = SCOPE.fullmatch(line.strip())
+            if not rows or not marker or closed:
+                raise ValueError(f'Invalid platform marker: {line}')
+            end, name = marker.groups()
+            if end:
+                if scope != name:
+                    raise ValueError(f'Unmatched platform marker: {line}')
+                closed = True
+            else:
+                if scope:
+                    raise ValueError(f'Duplicate platform marker: {line}')
+                scope = name
+                rows[-1] = (version, code, [], scope)
+        elif not closed and line.startswith('- '):
             bullet=line[2:].replace('**','').strip()
             if not rows or not bullet or '•' in bullet or '\t' in bullet or '<' in bullet:
                 raise ValueError('Invalid release note')
             rows[-1][2].append(bullet)
+    if scope and not closed:
+        raise ValueError(f'Unclosed {scope} release notes')
     if not rows or not all(0 < len(' • '.join(x[2]).encode()) <= 3000 for x in rows):
         raise ValueError('Each release needs 1–3000 bytes of readable notes')
     return rows
@@ -108,11 +132,11 @@ def write(path):
     base = installed_base(installed)
     if (base, build) != data[0][:2]:
         raise ValueError('Newest release must match AndroidManifest.xml')
-    data[0] = (installed, build, data[0][2])
-    data[1:1] = preview_records(text, base, installed, build)
+    data[0] = (installed, build, *data[0][2:])
+    data[1:1] = [(*row, 'android') for row in preview_records(text, base, installed, build)]
     if any(a[1] <= b[1] for a, b in zip(data, data[1:])):
         raise ValueError('History must be in descending build order')
-    path.write_text(''.join(f'{v}\t{code}\t{" • ".join(notes)}\n' for v,code,notes in data),encoding='utf-8')
+    path.write_text(''.join(f'{v}\t{code}\t{" • ".join(notes)}\t{scope}\n' for v,code,notes,scope in data),encoding='utf-8')
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--version']:

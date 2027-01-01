@@ -1,0 +1,174 @@
+namespace bld
+// The playing queue owns the unresolved tail of a large playlist. Leaving
+// its page does not cut playback at the first page of 100 references.
+fn trackRefPc(key:str) -> str {
+    let (main,_album)=pcPair(key,58)
+    if musicTrackId(main) {main.clone()} else {key.clone()}
+}
+fn startTailPc(mut s:PcState) {
+    s.queueRefs=Vec.new<str>()
+    s.queuePageId=0
+    s.queueOffset=0
+    s.queueAdvance=false
+    s.queueEmptyPages=0
+    s.queueRetryAt=0
+    if s.uid=="" || (s.page!="favorites" && s.page!="entity") {return}
+    if s.pendingRefs!="" {
+        for k in s.pendingRefs.split(",") {
+            s.queueRefs.push(trackRefPc(k))
+        }
+    }
+    for k in s.refIds {s.queueRefs.push(trackRefPc(k))}
+}
+fn tailIdsPc(s:PcState) -> Vec<str> {
+    let chunk=Vec.new<str>()
+    let edge=std.num.min(s.queueRefs.len(),s.queueOffset+100)
+    for k in s.queueOffset..edge {chunk.push(s.queueRefs[k].clone())}
+    chunk
+}
+fn addTailPc(mut s:PcState,ids:Vec<str>) {
+    let chunk=Vec.new<u64>()
+    for track in ids {
+        let k=s.keys.get("id/$track") ?? s.songs.len()
+        if k<s.songs.len() {
+            chunk.push(k)
+            s.sequence.push(k)
+        }
+    }
+    s.queueOffset=s.queueOffset+ids.len()
+    if chunk.len()==0 {s.queueEmptyPages=s.queueEmptyPages+1}
+    else {s.queueEmptyPages=0}
+    if s.shuffled {chunk=pcRandomize(chunk,chunk.len(),s.now)}
+    for k in chunk {s.order.push(k)}
+    s.prepared=false
+}
+// Skip at most three consecutive unavailable pages. Playlists can contain
+// thousands of removed songs. A fresh Next can continue from this offset.
+fn canReadTailPc(s:PcState) -> bool {
+    s.queueOffset<s.queueRefs.len() && s.queueEmptyPages<3
+}
+fn finishTailPc(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
+    if id==0 || id!=s.queuePageId {return}
+    s.queuePageId=0
+    let play=s.queueAdvance && s.at+1==s.order.len()
+    if status!=0 {
+        s.queueAdvance=false
+        s.queueRetryAt=s.now+18000
+        if play {notifyPc(mut s,pcIssue(status))}
+        return
+    }
+    let old=s.order.len()
+    for row in rows.lines() {
+        let _added=storeCloud(mut s,row)
+    }
+    let ids=tailIdsPc(s)
+    addTailPc(mut s,ids)
+    if play && s.order.len()==old && canReadTailPc(s) {
+        loadTailPc(mut s,true)
+        return
+    }
+    s.queueAdvance=false
+    if s.order.len()==old {
+        s.queueRetryAt=s.now+1500
+        if play {notifyPc(mut s,"В этой части списка нет доступных треков")}
+    } else if play {
+        pcStartSong(mut s,old)
+    }
+}
+fn loadTailPc(mut s:PcState,play:bool) needs { Host } {
+    if s.uid=="" || s.queueOffset>=s.queueRefs.len() {return}
+    if play && !s.queueAdvance {
+        s.queueEmptyPages=0
+        s.queueAdvance=true
+    }
+    if s.queuePageId>0 {return}
+    let ids=tailIdsPc(s)
+    let missing=Vec.new<str>()
+    for key in ids {
+        if (s.keys.get("id/$key") ?? s.songs.len())>=s.songs.len() {missing.push(key.clone())}
+    }
+    if missing.len()==0 {
+        let old=s.order.len()
+        addTailPc(mut s,ids)
+        s.queueAdvance=false
+        if play && s.at+1==old && s.order.len()>old {pcStartSong(mut s,old)}
+        return
+    }
+    let id=serialPc(mut s)
+    let request=std.text.join(missing,",")
+    if Host.send("job.continue","$id\ttracks\t$request\t")>0 {s.queuePageId=id}
+    else {
+        s.queueAdvance=false
+        s.queueRetryAt=s.now+10000
+        if play {notifyPc(mut s,"Не удалось продолжить очередь")}
+    }
+}
+
+test "three unavailable pages stop automatic continuation until a new Next" {
+    let s=PcState {}
+    s.uid="1"
+    s.songs.push(Song {id:"800"})
+    s.order.push(0)
+    s.sequence.push(0)
+    for k in 0..301 {s.queueRefs.push("$k")}
+    for page in 0..2 {
+        let ids=tailIdsPc(s)
+        addTailPc(mut s,ids)
+        assert s.queueOffset==(page+1)*100 && canReadTailPc(s)
+    }
+    provide { Host } {
+        s.queueAdvance=true
+        s.queuePageId=71
+        finishTailPc(mut s,71,0,"")
+        assert !canReadTailPc(s) && !s.queueAdvance && s.queuePageId==0
+        assert s.queueOffset==300 && s.order.len()==1
+        // Simulate an existing in-flight page, so no native request is sent.
+        s.queuePageId=72
+        loadTailPc(mut s,true)
+        assert s.queueAdvance && canReadTailPc(s) && s.queueOffset==300
+        cancelAdvancePc(mut s)
+        finishTailPc(mut s,72,0,"300\tt\tartist\t\t55\t\t\t")
+    }
+    assert s.order.len()==2 && s.queueOffset==301 && s.queueEmptyPages==0
+    assert !canReadTailPc(s)
+}
+
+test "player keeps ordered playlist references independently of navigation" {
+    let s=PcState {}
+    s.page="entity"
+    s.uid="1"
+    s.pendingRefs="52:9,25"
+    s.refIds.push("52")
+    s.refIds.push("27")
+    startTailPc(mut s)
+    clearViewPc(mut s)
+    let ids=tailIdsPc(s)
+    assert std.text.join(ids,",")=="52,25,52,27"
+    let _a=storeCloud(mut s,"25\tt\tartist\t\t55\t\t\t")
+    let _b=storeCloud(mut s,"52\tb\tartist\t\t45\t\t\t")
+    addTailPc(mut s,ids)
+    assert s.order.len()==3 && s.sequence.len()==3
+    assert s.order[0]==1 && s.order[1]==0 && s.order[2]==1
+    assert s.queueOffset==4 && s.shown.len()==0
+    assert s.songs.len()==2 && !s.songs[0].liked && !s.songs[1].liked
+}
+
+test "sign out retains only local songs and the exact local position" {
+    let s=PcState {}
+    s.songs.push(Song {id:"23",title:"Cloud",liked:true})
+    s.songs.push(Song {local:true,title:"Local",path:"/a.mp3"})
+    s.songs.push(Song {local:true,title:"Later",path:"/b.mp3"})
+    s.keys.insert("id/23",0)
+    s.order.push(0)
+    s.order.push(1)
+    s.order.push(0)
+    s.order.push(1)
+    s.order.push(2)
+    s.sequence=s.order.clone()
+    s.at=3
+    forgetCloudPc(mut s)
+    assert s.order.len()==3 && s.at==1 && s.order[1]==1 && s.order[2]==2
+    assert s.sequence.len()==3 && s.sequence[2]==2
+    assert s.songs[0].title=="" && s.songs[0].id==""
+    assert (s.keys.get("id/23") ?? 9)==9 && (s.keys.get("/a.mp3") ?? 9)==1
+}

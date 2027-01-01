@@ -28,12 +28,12 @@ final class Updates {
     static String message="";
     static volatile boolean checking,staging,cancellable,cancelled,automaticStage;
     private static long networkAt;
-    static String version="0.1.3",verifiedVersion="";
+    static String version="0.2.0",verifiedVersion="";
     private static volatile int installedCode;
     private static String installedName;
     private static volatile String verifiedDigest="";
     private static volatile long verifiedCode;
-    private static volatile HttpsURLConnection download;
+    private static volatile MediaRequest download;
     private static String installing="";
     static volatile int percent;
     static boolean checked,failed;
@@ -64,15 +64,15 @@ final class Updates {
     static void cancel(){
         if(!cancellable)return;
         cancelled=true;
-        HttpsURLConnection client=download;
-        if(client!=null)Net.io.execute(client::disconnect);
+        MediaRequest client=download;
+        if(client!=null)client.cancel();
     }
     static void resetPrepared(){
         verifiedCode=0;verifiedVersion="";verifiedDigest="";installing="";
         prefs.edit().remove("verifiedVersion").remove("verifiedDigest").remove("verifiedCode").apply();
     }
     private static void guard()throws InterruptedIOException{
-        if(cancelled)throw new InterruptedIOException();
+        if(cancelled||cancellable&&on("offline")){cancelled=true;throw new InterruptedIOException();}
         if(automaticStage){
             long now=SystemClock.elapsedRealtime();
             if(now>=networkAt){
@@ -103,6 +103,12 @@ final class Updates {
     static int selected=-1;
     static final class Release {
         String version,tag,apkDigest,patchDigest,notes;
+        final String platform;
+        private static String scope(String[] cells,int index){
+            if(cells.length<=index)return "android";
+            String name=cells[index];
+            return "pc".equals(name)||"all".equals(name)?name:"android";
+        }
         int code,bytes,delta;
         boolean available;
         // A manual selection is tied to this exact published build. Do not
@@ -117,14 +123,17 @@ final class Updates {
                 "full",custom?!picked?1:0:on("fullUpdate")?1:0));
         }
         Release(String version,int code,String notes){
-            this.version=version;this.code=code;this.notes=notes;
+            this(version,code,notes,"android");
+        }
+        Release(String version,int code,String notes,String platform){
+            this.version=version;this.code=code;this.notes=notes;this.platform=platform;
             tag=apkDigest=patchDigest="";
         }
         Release(String[] a){
             available=a[0].equals("upgrade");version=a[1];code=Integer.parseInt(a[2]);tag=a[3];
             bytes=Integer.parseInt(a[4]);apkDigest=a[5].substring(7);
             delta=Integer.parseInt(a[6]);patchDigest=delta>0?a[7].substring(7):"";
-            notes=a[8];
+            notes=a[8];platform=scope(a,9);
         }
     }
     static long codeOf(PackageInfo info){
@@ -157,12 +166,13 @@ final class Updates {
         return installedName==null?version:installedName;
     }
     static List<Release> parse(String json)throws IOException{
-        String raw=call("releases","build",build(),"version",name(),"json",json);
+        UpdateMirror.document(json,'[');
+        String raw=call("releases","build",build(),"version",name(),"platforms",1,"json",json);
         if("!malformed".equals(raw))throw new IOException();
         Map<String,Release> unique=new HashMap<>();
         for(String row:raw.split("\n")){
             String[] cells=row.split("\t",-1);
-            if(cells.length!=9)continue;
+            if(cells.length!=9&&cells.length!=10)continue;
             Release r=new Release(cells);Release old=unique.get(r.version);
             if(old==null||old.code<r.code)unique.put(r.version,r);
         }
@@ -179,9 +189,9 @@ final class Updates {
                 String row;
                 while((row=in.readLine())!=null){
                     String[] parts=row.split("\t",-1);
-                    if(parts.length!=3)continue;
+                    if(parts.length!=3&&parts.length!=4)continue;
                     int code=Integer.parseInt(parts[1]);
-                    if(code<=current&&!parts[2].isEmpty())bundled.put(parts[0],new Release(parts[0],code,parts[2]));
+                    if(code<=current&&!parts[2].isEmpty())bundled.put(parts[0],new Release(parts[0],code,parts[2],Release.scope(parts,3)));
                 }
             }catch(IOException|NumberFormatException failure){Journal.event("release_notes_missing",0);}
         }
@@ -301,6 +311,23 @@ final class Updates {
             "wifi",Net.transport()==2?1:0,"last",get("lastCheck"),"now",System.currentTimeMillis()/1000);
         if("check".equals(decision))check(true,()->{if(checked&&on("checkOnOpen"))notifyRelease();});
     }
+    static UpdateMirror mirror(){
+        return UpdateMirror.paired(app.getString(R.string.diagnostics_host),app.getString(R.string.diagnostics_pair),
+            url->(HttpsURLConnection)url.openConnection());
+    }
+    private static UpdateMirror.Feed<List<Release>> releases(UpdateMirror site)throws Exception{
+        Net.guard();
+        HttpsURLConnection cn=site==null?Net.publicData(FEED):site.open(UpdateMirror.RELEASES);
+        return UpdateMirror.feed(cn,3072000,()->on("offline"),raw->{
+            List<Release> list=parse(raw);
+            if(list.isEmpty())throw new IOException("Empty release feed");
+            return list;
+        });
+    }
+    private static boolean secondOpinion(UpdateMirror.Feed<List<Release>> feed,boolean manual){
+        for(Release r:feed.value)if(r.available)return false;
+        return manual||feed.value.get(0).code<build()||feed.stale(System.currentTimeMillis());
+    }
     static void check(boolean automatic,Runnable after){
         if(checking||staging||on("offline")){
             if(!automatic&&on("offline")){message="Офлайн-режим включён";updatePart(UI_RELEASES);}
@@ -315,10 +342,10 @@ final class Updates {
         if(!automatic){message="";if(host.get()!=null)host.get().spin();updatePart(UI_RELEASES);}
         Net.io.execute(()->{
             try{
-                HttpsURLConnection cn=Net.publicData(FEED);
-                String raw;
-                try{raw=Net.read(cn.getInputStream(),3072000);}finally{cn.disconnect();}
-                List<Release> list=parse(raw);
+                UpdateMirror.Feed<List<Release>> feed=UpdateMirror.prefer(mirror(),()->on("offline"),
+                    Updates::releases,first->secondOpinion(first,!automatic));
+                List<Release> list=feed.value;
+                String raw=feed.raw;
                 Net.ui.post(()->{
                     set(list);checked=!list.isEmpty();
                     Journal.event("update_result",list.size(),Journal.span(began).n("available",next==null?0:next.code));
@@ -400,40 +427,70 @@ final class Updates {
         main.inset(label,10,0);label.setGravity(Gravity.CENTER);
         label.setAutoSizeTextTypeUniformWithConfiguration(11,font,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
     }
-    private static void fetch(String url,int len,String sha,File file)throws Exception{
+    private static void fetch(UpdateMirror site,String path,int len,String sha,File file)throws Exception{
         guard();percent=0;
-        if(len<=0||len>UpdatePatch.MAX_APK||!url.startsWith(DOWNLOAD))throw new IOException();
-        HttpsURLConnection cn=Net.publicData(url);download=cn;
-        try(InputStream in=cn.getInputStream();FileOutputStream stream=new FileOutputStream(file)){
-            int bytes=0,n;byte[] b=new byte[65536];MessageDigest digest=MessageDigest.getInstance("SHA-256");
-            while((n=in.read(b))!=-1){
-                guard();bytes+=n;if(bytes>len)throw new IOException();stream.write(b,0,n);digest.update(b,0,n);progress(bytes,len);
-            }
-            if(bytes!=len||!sha.equals(toHex(digest.digest())))throw new IOException("integrity");
-            stream.getFD().sync();
-        }finally{download=null;cn.disconnect();}
+        if(len<=0||len>UpdatePatch.MAX_APK||sha.length()!=64)throw new IOException();
+        // A stopped transfer must also release a GitHub connection that is
+        // still waiting for its headers. Keep cancellation off the API pool.
+        MediaRequest request=new MediaRequest();
+        download=request;
+        try{
+            request.open(()->{
+                guard();
+                HttpsURLConnection cn=site==null?Net.publicData(DOWNLOAD+path):site.open("files/"+path);
+                try{MediaRequest.watch(cn);}
+                catch(InterruptedIOException stopped){MediaRequest.release(cn);throw stopped;}
+                UpdateMirror.file(cn,file,len,sha,Updates::guard,bytes->progress(bytes,len));
+                return null;
+            });
+        }finally{download=null;}
     }
-    static String toHex(byte[] b){
-        StringBuilder out=new StringBuilder();for(byte x:b)out.append(String.format(Locale.ROOT,"%02x",x&255));return out.toString();
-    }
+    static String toHex(byte[] b){return UpdateMirror.hex(b);}
     private static File rebuild(File patch,File apk)throws Exception{
         try(InputStream in=new FileInputStream(patch);FileOutputStream dest=new FileOutputStream(apk)){
             UpdatePatch.apply(new File(app.getApplicationInfo().sourceDir),build(),in,dest);dest.getFD().sync();
         }
         return apk;
     }
-    private static File remote(Release r,File apk,File tmp,boolean usePatch)throws Exception{
-        String origin=DOWNLOAD+r.tag+"/";
+    private static final class Verified {
+        final String version,digest;
+        final int code;
+        Verified(String version,String digest,int code){this.version=version;this.digest=digest;this.code=code;}
+    }
+    private static Verified verify(File ready,Release release)throws Exception{
+        guard();
+        PackageManager pm=app.getPackageManager();
+        int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
+        PackageInfo installed=pm.getPackageInfo(app.getPackageName(),flags);
+        PackageInfo archive=pm.getPackageArchiveInfo(ready.getAbsolutePath(),flags);
+        if(archive==null||!app.getPackageName().equals(archive.packageName)||codeOf(archive)<=codeOf(installed)
+            ||archive.applicationInfo==null||!sameSigner(installed,archive)
+            ||(archive.applicationInfo.flags&(ApplicationInfo.FLAG_DEBUGGABLE|ApplicationInfo.FLAG_TEST_ONLY))!=0
+            ||!acceptsVersion(installed.versionName,archive.versionName)
+            ||(release!=null&&(codeOf(archive)!=release.code||!release.version.equals(archive.versionName))))
+            throw new SecurityException();
+        MessageDigest hash=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(ready)){
+            byte[] data=new byte[65536];int n;while((n=in.read(data))!=-1){guard();hash.update(data,0,n);}
+        }
+        String digest=toHex(hash.digest());
+        if(release!=null&&(ready.length()!=release.bytes||!digest.equals(release.apkDigest)))throw new IOException("integrity");
+        return new Verified(archive.versionName,digest,Math.toIntExact(codeOf(archive)));
+    }
+    private static Verified remote(Release release,File apk,File tmp,boolean usePatch)throws Exception{
+        UpdateMirror site=mirror();
+        String origin=release.tag+"/YandexMusicBLD-";
         if(usePatch)try{
-            fetch(origin+"YandexMusicBLD-"+build()+"-to-"+r.code+".ympatch",r.delta,r.patchDigest,tmp);
-            rebuild(tmp,apk);MessageDigest digest=MessageDigest.getInstance("SHA-256");
-            try(InputStream input=new FileInputStream(apk)){
-                int n;byte[] b=new byte[65536];while((n=input.read(b))!=-1)digest.update(b,0,n);
-            }
-            if(apk.length()==r.bytes&&toHex(digest.digest()).equals(r.apkDigest))return apk;
-        }catch(Exception ex){guard();Journal.event("update_patch_fallback",r.code);}
-        fetch(origin+"YandexMusicBLD-"+r.version+"-arm64-v8a.apk",r.bytes,r.apkDigest,apk);
-        return apk;
+            return UpdateMirror.prefer(site,()->cancelled||on("offline"),source->{
+                fetch(source,origin+build()+"-to-"+release.code+".ympatch",release.delta,release.patchDigest,tmp);
+                guard();
+                return verify(rebuild(tmp,apk),release);
+            },unused->false);
+        }catch(Exception ex){guard();Journal.event("update_patch_fallback",release.code);}
+        return UpdateMirror.prefer(site,()->cancelled||on("offline"),source->{
+            fetch(source,origin+release.version+"-arm64-v8a.apk",release.bytes,release.apkDigest,apk);
+            return verify(apk,release);
+        },unused->false);
     }
     static final int PICK_ANY=88,PICK_APK=190,PICK_PATCH=191;
     static boolean isPicker(int kind){return kind==PICK_ANY||kind==PICK_APK||kind==PICK_PATCH;}
@@ -483,26 +540,11 @@ final class Updates {
         Net.io.execute(()->{
             File apk=new File(app.getCacheDir(),"update.apk"),tmp=new File(app.getCacheDir(),"import.tmp");
             try{
-                File ready=uri==null?remote(release,apk,tmp,usePatch):local(uri,apk,tmp,kind);
-                guard();
-                PackageManager pm=app.getPackageManager();
-                int signerFlags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
-                PackageInfo installed=pm.getPackageInfo(app.getPackageName(),signerFlags);
-                PackageInfo archive=pm.getPackageArchiveInfo(ready.getAbsolutePath(),signerFlags);
-                if(archive==null||!app.getPackageName().equals(archive.packageName)||codeOf(archive)<=codeOf(installed)
-                    ||archive.applicationInfo==null||!sameSigner(installed,archive)
-                    ||(archive.applicationInfo.flags&(ApplicationInfo.FLAG_DEBUGGABLE|ApplicationInfo.FLAG_TEST_ONLY))!=0
-                    ||(release!=null&&(codeOf(archive)!=release.code||!release.version.equals(archive.versionName))))throw new SecurityException();
-                String version=archive.versionName;
-                if(!acceptsVersion(installed.versionName,version))throw new SecurityException();
-                MessageDigest hash=MessageDigest.getInstance("SHA-256");
-                try(InputStream in=new FileInputStream(ready)){
-                    byte[] data=new byte[65536];int n;while((n=in.read(data))!=-1){guard();hash.update(data,0,n);}
-                }
-                String fingerprint=toHex(hash.digest());
-                int code=Math.toIntExact(codeOf(archive));guard();cancellable=false;
+                Verified result=uri==null?remote(release,apk,tmp,usePatch):verify(local(uri,apk,tmp,kind),null);
+                String version=result.version,fingerprint=result.digest;
+                int code=result.code;guard();cancellable=false;
                 File staged=new File(app.getCacheDir(),"verified.apk");
-                if(!ready.renameTo(staged))throw new IOException();
+                if(!apk.renameTo(staged))throw new IOException();
                 Journal.event("update_verified",code,Journal.span(began).n("bytes",staged.length()));
                 Net.ui.post(()->{
                     verifiedCode=code;verifiedDigest=fingerprint;verifiedVersion=version;

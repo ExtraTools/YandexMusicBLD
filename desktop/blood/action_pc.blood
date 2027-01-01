@@ -1,0 +1,346 @@
+namespace bld
+fn selectFolder(mut s:PcState) needs { Host } {
+    let path=if s.folder=="" {s.directory.clone()} else {s.folder.clone()}
+    if Host.send("folder",path)==0 {
+        s.overlay="folder"
+        s.edited=path.clone()
+        s.focus="path"
+        s.selected=true
+    }
+}
+fn focusPc(mut s:PcState,text:str) {
+    if !cleanField(text) || text=="" {return}
+    if s.focus=="query" {
+        if s.selected { s.query="" }
+        if s.query.len()+text.len()<=1024 {s.query.push(text)}
+        if usedLibrary(s) { localFilter(mut s) }
+    }
+    if s.focus=="path" {
+        if s.selected {s.edited=""}
+        if s.edited.len()+text.len()<16384 {s.edited.push(text)}
+    }
+    s.selected=false
+}
+fn exitOverlay(mut s:PcState) needs { Host } {
+    if s.overlay=="notice" {readPost(mut s)}
+    if s.overlay=="sign" && s.authPending {
+        emit("job.cancel","")
+        s.authPending=false
+        s.code=""
+    }
+    s.overlay=""
+    s.focus=""
+    s.selected=false
+}
+fn backPc(mut s:PcState) needs { Host } {
+    if s.overlay!="" {exitOverlay(mut s)
+        return}
+    if s.focus!="" {s.focus=""
+        return}
+    if s.mini {s.mini=false
+        emit("normal","")
+        return}
+    if s.fullscreen {s.fullscreen=false
+        emit(if s.win {"normal"} else {"windowed"},"")
+        return}
+    if s.page=="full" || s.page=="queue" {
+        let back=s.backPage.clone()
+        s.page=back.clone()
+        s.scroll=s.oldScroll
+    } else if s.visits.len()>0 {
+        restoreViewPc(mut s)
+    } else if s.page!="welcome" {
+        if s.uid!="" && s.page!="wave" {cloudAction(mut s,"wave","")}
+        else if !hasSong(s) && s.uid=="" && s.page=="library" { showPage(mut s,"welcome") }
+        else if s.page!="library" && s.uid=="" {showPage(mut s,"library")}
+    }
+    s.animStart=s.now
+    s.direction=-1
+}
+fn openFull(mut s:PcState,words:bool) needs { Host } {
+    if !hasSong(s) {return}
+    if s.page!="full" && s.page!="queue" {s.backPage=s.page.clone()
+        s.oldScroll=s.scroll}
+    if s.page=="full" && !words {
+        backPc(mut s)
+        return
+    }
+    s.showWords=words && (s.page!="full" || !s.showWords)
+    showPage(mut s,"full")
+    if s.showWords {loadLyrics(mut s)}
+}
+fn showCurrentPc(mut s:PcState) {
+    let h=itemHeight(s)
+    let room=pcBase(s)-pcTop(s)-284
+    let pos=s.at.to_i32()*h-room/2+h/2
+    s.scroll=clampPc(pos,0,50000000)
+}
+fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
+    let (a,b)=pcPair(key,58)
+    let item=pcInt(b)
+    if a!="query" && a!="path" && a!="clear" {s.focus=""
+        s.selected=false}
+    match a {
+        "quit"=>s.quit=true,
+        "close"=>if s.win && (s.playing || s.waiting) {emit("tray","")} else {s.quit=true},
+        "minimize" | "maximize"=>emit(a,""),
+        "mini"=>if hasSong(s) {
+            s.mini=true
+            s.overlay=""
+            s.fullscreen=false
+            emit("mini","")
+        },
+        "normal"=>{s.mini=false
+            s.fullscreen=false
+            emit("normal","")},
+        "screen"=>{
+            if s.fullscreen {emit(if s.win {"normal"} else {"windowed"},"")} else {emit("fullscreen","")}
+            s.fullscreen=!s.fullscreen
+        },
+        "query" | "path"=>{s.focus=a.clone()
+            s.selected=false},
+        "back" | "exitFull"=>backPc(mut s),
+        "dismiss"=>exitOverlay(mut s),
+        "clear"=>{
+            if s.overlay=="folder" {s.edited=""
+                s.focus="path"}
+            else {s.query=""
+                s.focus="query"
+                if usedLibrary(s) {localFilter(mut s)}
+                else if s.page=="search" {clearCatalog(mut s)
+                    s.previousQuery=""}}
+            s.selected=false
+        },
+        "folderPick"=>selectFolder(mut s),
+        "folder" | "drop"=>scanPc(mut s,value),
+        "useFolder"=>{
+            let path=s.edited.clone()
+            scanPc(mut s,path)
+        },
+        "rescan"=>if s.folder=="" {selectFolder(mut s)} else {
+            let path=s.folder.clone()
+            scanPc(mut s,path)
+        },
+        "library"=>showPage(mut s,"library"),
+        "favorites"=>{
+            showPage(mut s,"favorites")
+            if s.uid!="" {likedPc(mut s)}
+        },
+        "settings" | "updates" | "profile"=>showPage(mut s,a),
+        "news"=>{
+            showPage(mut s,"news")
+            if s.newsRows=="" {emit("newsCache","")}
+            if s.notices && s.now>=s.nextCheck {requestNews(mut s)}
+        },
+        "story"=>openPost(mut s,item),
+        "song"=>if item<s.shown.len() {
+            if playingRow(s,item,s.shown[item],false) && playsHere(s) {togglePc(mut s)}
+            else {pcStartOrder(mut s,item)}
+        },
+        "toggle"=>togglePc(mut s),
+        "play"=>{cancelAdvancePc(mut s)
+            if !s.playing && !s.waiting {togglePc(mut s)}},
+        "pause"=>pcPause(mut s),
+        "stop"=>{pcPause(mut s)
+            seekTo(mut s,0)},
+        "prev" | "next"=>skipPc(mut s,a),
+        "playList"=>{
+            if playsHere(s) {togglePc(mut s)}
+            else {pcStartOrder(mut s,0)}
+        },
+        "mixPlay"=>{
+            if s.shown.len()>0 {
+                s.shuffled=true
+                let pos=s.now%s.shown.len()
+                pcStartOrder(mut s,pos)
+            }
+        },
+        "repeat"=>{
+            s.repeat=match s.repeat { "off"=>"all","all"=>"one",_=>"off", }
+            savePc(s)
+            let label=match s.repeat {"all"=>"Повтор очереди","one"=>"Повтор трека",_=>"Повтор выключен",}
+            notifyPc(mut s,label)
+        },
+        "shuffle"=>shufflePc(mut s),
+        "seekMs"=>seekTo(mut s,pcInt(value)),
+        "seek"=>{
+            let target=s.length*std.num.min(pcInt(value),10000)/10000
+            seekTo(mut s,target)
+        },
+        "volume"=>pcVolume(mut s,(pcInt(value)+50)/100),
+        "mute"=>{
+            let v=if s.volume==0 {s.audible} else {0u64}
+            pcVolume(mut s,v)
+        },
+        "songMore" | "queueMore"=>trackMenuPc(mut s,item,a=="queueMore"),
+        "trackMenu"=>if hasSong(s) {trackMenuPc(mut s,s.at,true)},
+        "songLike"=>if item<s.shown.len() {markPc(mut s,s.shown[item])},
+        "queueLike"=>if item<s.order.len() {markPc(mut s,s.order[item])},
+        "like"=>markPc(mut s,item),
+        "full" | "words"=>openFull(mut s,a=="words"),
+        "line"=>if item<s.lyricLines.len() {
+            let pos=s.lyricLines[item].ms
+            seekTo(mut s,pos)
+        },
+        "queue"=>if b!="" {
+            if item==s.at {togglePc(mut s)} else {pcStartSong(mut s,item)}
+        } else if s.page=="queue" {backPc(mut s)} else if hasSong(s) {
+            if s.page!="full" {s.backPage=s.page.clone()
+                s.oldScroll=s.scroll}
+            showPage(mut s,"queue")
+            showCurrentPc(mut s)
+        },
+        "goPlaying"=>showCurrentPc(mut s),
+        "eq" | "timer" | "quality" | "volumeOpen"=>s.overlay=a.clone(),
+        "eqSet"=>{
+            eqPc(mut s,item)
+            savePc(s)
+            s.overlay=""
+        },
+        "theme"=>{
+            s.theme=b.clone()
+            s.c=pcTheme(b)
+            savePc(s)
+        },
+        "fold"=>s.folded=!s.folded,
+        "motion"=>{s.animations=!s.animations
+            savePc(s)},
+        "notify"=>{s.notices=!s.notices
+            savePc(s)},
+        "timerSet"=>{
+            s.sleepUntil=if item==0 {0u64} else {s.now+item*60000}
+            s.sleepEnd=b=="end"
+            s.overlay=""
+            notifyPc(mut s,if b=="end" {"Пауза в конце трека"} else if item==0 {"Таймер выключен"} else {"Таймер на $item мин"})
+        },
+        "qualitySet"=>{
+            s.quality=b.clone()
+            s.prepared=false
+            s.preloadId=0
+            for song in mut s.songs {if !song.local {song.path=""}}
+            savePc(s)
+            s.overlay=""
+            notifyPc(mut s,"Качество изменится со следующего трека")
+        },
+        "context"=>{
+            let (kind,idx)=pcPair(value,58)
+            let n=pcInt(idx)
+            if kind=="song" || kind=="queue" {trackMenuPc(mut s,n,kind=="queue")}
+        },
+        "scroll"=>{
+            let delta=if value=="-1" {-96i32} else {96i32}
+            if s.overlay=="" {s.scroll=clampPc(s.scroll+delta,0,s.maxScroll)}
+            if s.overlay=="notice" {s.noticeOffset=clampPc(s.noticeOffset+delta,0,postRange(s))}
+        },
+        _=>cloudAction(mut s,a,b),
+    }
+}
+fn keyPc(mut s:PcState,key:str) needs { Host } {
+    if key=="esc" { backPc(mut s)
+        return }
+    if key=="ctrl+q" {s.quit=true
+        return}
+    if s.overlay=="notice" {
+        let until=postRange(s)
+        match key {
+            "home"=>s.noticeOffset=0,
+            "end"=>s.noticeOffset=until,
+            "pageup" | "up"=>s.noticeOffset=clampPc(s.noticeOffset-75,0,until),
+            "pagedown" | "down"=>s.noticeOffset=clampPc(s.noticeOffset+75,0,until),
+            "return"=>cloudAction(mut s,"offer",""),
+            _=>{},
+        }
+        return
+    }
+    if s.overlay!="" && s.overlay!="folder" {return}
+    if s.focus!="" {
+        if key=="space" {focusPc(mut s," ")
+            return}
+        if key=="backspace" || key=="delete" {
+            if s.focus=="query" {
+                s.query=if s.selected {""} else {pcPop(s.query)}
+                if usedLibrary(s) {localFilter(mut s)}
+                else if s.page=="search" && s.query=="" {clearCatalog(mut s)
+                    s.previousQuery=""}
+            } else {s.edited=if s.selected {""} else {pcPop(s.edited)}}
+            s.selected=false
+            return
+        }
+        if key=="ctrl+a" {s.selected=true
+            return}
+        if key=="ctrl+v" {emit("paste","")
+            return}
+        if key=="ctrl+c" {emit("copy",if s.focus=="query" {s.query.clone()} else {s.edited.clone()})
+            return}
+        if key=="return" {
+            if s.focus=="path" {actionPc(mut s,"useFolder","")}
+            else if s.page=="search" {cloudAction(mut s,"submit","")}
+            else if s.shown.len()>0 { s.focus=""
+                pcStartOrder(mut s,0)}
+            return
+        }
+    }
+    if s.overlay=="folder" || s.focus!="" && !key.starts_with("ctrl+") && !key.starts_with("alt+") {return}
+    match key {
+        "ctrl+o"=>selectFolder(mut s),
+        "ctrl+f" | "ctrl+l"=>{
+            if !usedLibrary(s) && s.page!="search" {
+                if s.uid!="" {cloudAction(mut s,"search","")} else {showPage(mut s,"library")}
+            }
+            s.focus="query"
+            s.selected=true
+        },
+        "ctrl+,"=>showPage(mut s,"settings"),
+        "ctrl+m"=>if s.mini {actionPc(mut s,"normal","")} else {actionPc(mut s,"mini","")},
+        "alt+left"=>backPc(mut s),
+        "space"=>togglePc(mut s),
+        "ctrl+right"=>skipPc(mut s,"next"),
+        "ctrl+left"=>skipPc(mut s,"prev"),
+        "left" | "right"=>{
+            let pos=if key=="left" {lowered(s.position,5000)} else {s.position+5000}
+            seekTo(mut s,pos)
+        },
+        "up" | "down"=>{
+            let v=if key=="down" {lowered(s.volume,5)} else {s.volume+5}
+            pcVolume(mut s,v)
+        },
+        "home"=>s.scroll=0,
+        "end"=>s.scroll=s.maxScroll,
+        "pageup"=>s.scroll=clampPc(s.scroll-320,0,s.maxScroll),
+        "pagedown"=>s.scroll=clampPc(s.scroll+320,0,s.maxScroll),
+        "f11"=>actionPc(mut s,"screen",""),
+        _=>{},
+    }
+}
+
+// A track may appear several times in either list. Keep the requested
+// occurrence separate from its shared metadata and like state.
+fn trackMenuPc(mut s:PcState,row:u64,queue:bool) {
+    if queue && row>=s.order.len() || !queue && row>=s.shown.len() {return}
+    s.menuRow=row
+    s.menuQueue=queue
+    s.menuItem=if queue {s.order[row]} else {s.shown[row]}
+    s.overlay="track"
+}
+fn menuPosition(s:PcState,rows:Vec<u64>) -> u64 {
+    if s.menuRow<rows.len() && rows[s.menuRow]==s.menuItem {return s.menuRow}
+    for i in 0..rows.len() {if rows[i]==s.menuItem {return i}}
+    rows.len()
+}
+test "only the selected occurrence is active in a queue with duplicates" {
+    let s=PcState {}
+    s.page="queue"
+    s.songs.push(Song {title:"First"})
+    s.songs.push(Song {title:"Next"})
+    s.order.push(0)
+    s.order.push(1)
+    s.order.push(0)
+    s.at=0
+    assert playingRow(s,0,0,true) && !playingRow(s,2,0,true)
+    trackMenuPc(mut s,2,true)
+    assert s.menuItem==0 && s.menuQueue && menuPosition(s,s.order)==2
+    s.at=2
+    assert playingRow(s,2,0,true) && !playingRow(s,0,0,true)
+    s.shown.push(1)
+    assert menuPosition(s,s.shown)==s.shown.len()
+}

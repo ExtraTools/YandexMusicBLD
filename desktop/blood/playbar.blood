@@ -1,0 +1,166 @@
+namespace bld
+fn pcWave(s:PcState,x:i32,y:i32,r:i32,h:i32) needs { Host } {
+    Host.motion(x-r,y-h,r*2,h*2)
+    let v=if s.animations {s.pulse.t} else {0.0f32}
+    let t=(pcSin(v*1.5)*r.to_f32()*0.13).to_i32()
+    let k=(s.pulse.level[0]*h.to_f32()*0.13).to_i32()
+    Host.glow(x-r,y-h,2*r,2*h,0xc80c29,135)
+    Host.glow(x-r*3/4+t,y-h*2/3,r+k,h+17,0xfa0452,207)
+    Host.glow(x-r/3-t,y-h*2/5-t/2,r,h+8,0xfc171c,248)
+    Host.glow(x-r/2,y-h/4+t/3,r,h*2/3+k,0xff5420,172)
+    let rays=if s.animations {s.pulse.level[2]} else {0.0f32}
+    let diameter=h*42/100+(rays*12.0).to_i32()
+    glyph("sun",x,y,diameter,0xffeb0f)
+}
+fn progressLine(s:PcState,x:i32,y:i32,w:i32,big:bool) needs { Host } {
+    Host.motion(x-9,y-11,w+18,23)
+    let length=if s.length>0 {s.length} else {1u64}
+    let fraction=std.num.min(s.position,length)*w.to_u64()/length
+    let amount=fraction.to_i32()
+    let focus=Host.hot("seek")>0
+    let height=if big || focus {5i32} else {3i32}
+    let live=s.playing && s.animations
+    let t=if live {s.pulse.t} else {0.0f32}
+    Host.box(x,y-height/2,w,height,2,s.c.quiet,63)
+    let freq=if big {0.124f32} else {0.087f32}
+    let pieces=if live {amount/3} else {0}
+    if pieces>0 {
+        for u in 0..pieces.to_u64() {
+            let at=u.to_i32()*3
+            let a=pcSin(at.to_f32()*freq-t*3.1)
+            let b=pcSin(at.to_f32()*0.047+t*2.7)
+            let dy=(a*(1.9+b*1.1+s.pulse.level[0]*2.1)).to_i32()
+            solid(x+at,y+dy-height/2,4,height,1,s.c.mark)
+        }
+    } else if amount>0 { solid(x,y-height/2,amount,height,2,s.c.mark) }
+    if focus || big {solid(x+amount-6,y-6,13,13,7,s.c.mark)}
+    Host.hit("seek",x,y-8,w,17,3)
+}
+fn pcControls(s:PcState,cx:i32,cy:i32,wide:bool,mini:bool) needs { Host } {
+    let size=if wide {66i32} else if mini {45i32} else {49i32}
+    let offset=if wide {78i32} else {54i32}
+    if !mini {
+        circleBtn(s,"shuffle","shuffle",cx-offset*2,cy,38,21,if s.shuffled {3} else {4})
+        circleBtn(s,"repeat",if s.repeat=="one" {"repeat-one"} else {"repeat"},cx+offset*2,cy,38,21,if s.repeat!="off" {3} else {4})
+    }
+    circleBtn(s,"prev","prev",cx-offset,cy,42,if wide {27} else {22},0)
+    circleBtn(s,"next","next",cx+offset,cy,42,if wide {27} else {22},0)
+    circleBtn(s,"toggle",if s.waiting {"close"} else if s.playing {"pause"} else {"triangle"},cx,cy,size,if wide {32} else {25},1)
+}
+fn pcSound(s:PcState,x:i32,y:i32,w:i32) needs { Host } {
+    circleBtn(s,"mute",if s.volume==0 {"mute"} else {"volume"},x-23,y,34,22,4)
+    let lit=w*s.volume.to_i32()/100
+    solid(x,y-2,w,4,2,s.c.faded)
+    if lit>0 {solid(x,y-2,lit,4,2,s.c.text)}
+    if Host.hot("volume")>0 {solid(x+lit-5,y-5,10,10,5,s.c.tint)}
+    Host.hit("volume",x,y-15,w,30,3)
+}
+fn pcBar(mut s:PcState) needs { Host } {
+    if !hasSong(s) {return}
+    let id=s.order[s.at]
+    let x=pcWidth(s)
+    let cy=s.height-52
+    let w=s.width-x-14
+    let centerX=x+w/2
+    let roomy=w>=860
+    let available=w/2-245
+    solid(x,cy-40,w,82,19,s.c.bar)
+    let cy2=cy+3
+    songTile(mut s,id,x+12,cy2-29,58,11)
+    put(s.songs[id].title,x+83,cy2-10,available-13,16,2,s.c.text)
+    let subtitle=if s.waiting {"Загружаем трек…"} else {s.songs[id].artist.clone()}
+    put(subtitle,x+83,cy2+12,available-13,14,0,s.c.quiet)
+    click("full",x+5,cy-30,available+72,64)
+    showLike(s,id,centerX-151,cy2,40)
+    pcControls(s,centerX,cy2,false,false)
+    let end=x+w-25
+    let vw=if roomy {87i32} else {47i32}
+    pcSound(s,end-vw,cy2,vw)
+    let buttons=end-vw-69
+    circleBtn(s,"queue","queue",buttons,cy2,38,24,if s.page=="queue" {3} else {4})
+    if buttons-43>centerX+146 {circleBtn(s,"words","lyrics",buttons-43,cy2,38,22,4)}
+    if buttons-85>centerX+146 {circleBtn(s,"mini","lower",buttons-85,cy2,38,22,4)}
+    if buttons-163>centerX+148 {
+        Host.motion(centerX+132,cy2-16,buttons-centerX-248,32)
+        rightLabel("${pcTime(s.position)}  /  ${pcTime(s.length)}",centerX+139,cy2,buttons-centerX-263,12,1,s.c.quiet)
+    }
+    progressLine(s,x+18,cy-39,w-36,false)
+}
+fn miniPc(mut s:PcState) needs { Host } {
+    if !hasSong(s) {return}
+    let id=s.order[s.at]
+    let w=s.width
+    let y=s.height/2+6
+    songTile(mut s,id,13,y-31,62,11)
+    put(s.songs[id].title,87,y-12,w-270,16,2,s.c.text)
+    put(s.songs[id].artist,87,y+12,w-270,14,0,s.c.quiet)
+    click("normal",10,y-35,w-182,67)
+    pcControls(s,w-88,y,false,true)
+    circleBtn(s,"normal","expand",w-20,15,28,15,4)
+    progressLine(s,14,s.height-9,w-28,false)
+}
+fn lyricsPanel(s:PcState,x:i32,y:i32,w:i32,h:i32) needs { Host } {
+    if s.lyricLines.len()==0 {
+        let missing=if s.lyricState=="empty" {"Для этого трека нет текста"} else {"Ищем текст…"}
+        center(missing,x,y+h/2,w,19,1,s.c.quiet)
+        if hasSong(s) && s.songs[s.order[s.at]].local && s.lyricState=="empty" {
+            center("Можно положить рядом с треком одноимённый файл .lrc",x,y+h/2+36,w,14,0,s.c.faded)
+        }
+        return
+    }
+    let step=49i32
+    let synced=s.lyricState=="synced"
+    let cur=pcLineIndex(s)
+    let start=if synced {lowered(cur,(h/step/2).to_u64())} else {std.num.min((s.scroll/step).to_u64(),lowered(s.lyricLines.len(),(h/step).to_u64()))}
+    let end=std.num.min(start+(h/step).to_u64(),s.lyricLines.len())
+    for i in start..end {
+        let active=synced && i==cur
+        let cy=y+(i-start).to_i32()*step+step/2
+        let ink=if active {s.c.mark} else if Host.hot("line:$i")>0 {s.c.text} else {s.c.quiet}
+        put(s.lyricLines[i].text,x,cy,w,if active {24} else {20},if active {2} else {1},ink)
+        if synced {click("line:$i",x,cy-step/2,w,step)}
+    }
+}
+fn fullPc(mut s:PcState) needs { Host } {
+    if !hasSong(s) {return}
+    let id=s.order[s.at]
+    let w=s.width
+    let h=s.height
+    let top=pcTop(s)+25
+    let hasWords=s.showWords
+    let cx=if hasWords {w/4} else {w/2}
+    let size=clampPc(h-378,207,if hasWords {w/2-60} else {550})
+    let artX=cx-size/2
+    let artY=top+43
+    let controls=clampPc(w/2-50,375,615)
+    let x=cx-controls/2
+    let meta=artY+size+41
+    if !s.c.light { Host.glow(cx-size,artY-size/2,size*2,size*2,0x453989,90) }
+    circleBtn(s,"exitFull","down",41,top,40,25,2)
+    circleBtn(s,"mini","lower",w-135,top,40,22,2)
+    circleBtn(s,"screen","expand",w-88,top,40,20,2)
+    circleBtn(s,"queue","queue",w-41,top,40,22,2)
+    center(if s.songs[id].local {"На компьютере"} else {"Яндекс Музыка"},cx-152,top,304,16,1,s.c.quiet)
+    songTile(mut s,id,artX,artY,size,clampPc(size/14,17,31))
+    let maxName=controls-91
+    put(s.songs[id].title,x,meta,maxName,26,2,s.c.text)
+    put(s.songs[id].artist,x,meta+32,maxName,17,1,if Host.hot("artist")>0 {s.c.text} else {s.c.quiet})
+    if s.songs[id].artistId!="" {click("artist",x,meta+15,maxName,32)}
+    showLike(s,id,x+controls-65,meta+14,44)
+    circleBtn(s,"trackMenu","more",x+controls-20,meta+14,40,23,4)
+    progressLine(s,x,meta+71,controls,true)
+    Host.motion(x-5,meta+78,90,35)
+    put(pcTime(s.position),x,meta+94,78,13,1,s.c.quiet)
+    rightLabel(pcTime(s.length),x+controls-78,meta+94,78,13,1,s.c.quiet)
+    pcControls(s,cx,meta+145,true,false)
+    circleBtn(s,"words","lyrics",cx-108,meta+207,40,22,if hasWords {3} else {4})
+    circleBtn(s,"eq","equalizer",cx-54,meta+207,40,21,if s.eq>0 {3} else {4})
+    circleBtn(s,"timer","history",cx,meta+207,40,21,if s.sleepUntil>s.now || s.sleepEnd {3} else {4})
+    circleBtn(s,"quality","same",cx+54,meta+207,40,22,4)
+    circleBtn(s,"volumeOpen","volume",cx+108,meta+207,40,22,4)
+    if hasWords {
+        s.maxScroll=clampPc(s.lyricLines.len().to_i32()*49-h+170,0,5000000)
+        if s.lyricState=="synced" {Host.motion(w/2+21,top+36,w/2-47,h-top-84)}
+        lyricsPanel(s,w/2+28,top+48,w/2-64,h-top-110)
+    }
+}

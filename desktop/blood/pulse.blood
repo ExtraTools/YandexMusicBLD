@@ -1,0 +1,87 @@
+namespace bld
+// The motion model from BLD PulseField and the RS desktop prototype.
+// Four real PCM bands drive independent jets. Layout and amplitude live
+// here. The native span rasterizer receives normals and light uniforms.
+struct Pulse {
+    t:f32=0.0
+    dt:u64=0
+    floor:[f32;4]=[0.0;4]
+    level:[f32;4]=[0.0;4]
+    jets:[f32;44]=[0.0;44]
+}
+fn pcUnit(x:f32) -> f32 { if x<0.0 {0.0} else if x>1.0 {1.0} else {x} }
+fn pcSin(angle:f32) -> f32 {
+    let v=angle*0.15915494309
+    let x=v-(if v<0.0 {v-0.5} else {v+0.5}).to_i32().to_f32()
+    let a=if x<0.0 {-x} else {x}
+    let y=16.0*x*(0.5-a)
+    y*(0.775+0.225*if y<0.0 {-y} else {y})
+}
+fn pcJets(mut p:Pulse) {
+    // atan2, reciprocal reach and base radius. Pairing is identical to
+    // Android's 11 rays after projection to the 16:9 desktop camera.
+    let tips:[(f32,f32,f32);11]=[
+        (0.0,1.6969495,0.088),(0.3946240,1.6611814,0.084),
+        (1.0610484,2.2587587,0.1),(1.4892780,2.6703856,0.08),
+        (2.2989691,2.3936134,0.086),(2.7384338,1.8428569,0.095),
+        (3.1415927,1.0629226,0.097),(-2.5794059,1.7690907,0.091),
+        (-1.9138836,1.7298004,0.1),(-1.2242105,1.8414551,0.091),
+        (-0.7513730,1.5151167,0.09)
+    ]
+    let hit=p.level[3]
+    let t=p.t
+    for i in 0..11 {
+        let phase=i.to_f32()
+        let tail=i==0 || i==6
+        let wing=i==1 || i==5 || i==7 || i==10
+        let band=match i {3|7|9=>p.level[0],1|4|8=>p.level[1],_=>p.level[2],}
+        let drift=pcSin(phase*1.41+t*0.65)*pcSin(t*1.17)
+        let pulse=0.5+0.5*pcSin(phase*2.65-t*2.61)
+        let sweep:f32=if tail {0.012} else if wing {0.038} else {0.016}
+        let snap:f32=if tail {0.052} else if wing {0.102} else {0.028}
+        let angle=tips[i].0+sweep*drift+snap*band*pcSin(phase*2.42+t*1.57)
+        let reach=if tail {1.014+0.016*drift+0.098*band}
+            else if wing {1.0+0.072*drift+(0.25+0.322*pulse)*band+(0.13+0.24*(1.0-pulse))*hit-0.171*pcUnit(t*2.0)}
+            else {1.0+0.043*drift+(0.079+0.044*pulse)*band+0.028*hit}
+        let k:f32=if wing {0.086} else {0.022}
+        let j:f32=if tail {0.09} else {0.022}
+        p.jets[i*4]=pcSin(angle+1.570796327)
+        p.jets[i*4+1]=pcSin(angle)
+        p.jets[i*4+2]=tips[i].1/reach
+        p.jets[i*4+3]=tips[i].2*(1.0+0.014*drift+k*band+j*hit)
+    }
+}
+fn pcAdvance(mut p:Pulse,samples:[f32],elapsed:u64) {
+    let delta=std.num.min(elapsed,140).to_f32()/1000.0
+    let rising:[f32;4]=[0.014,0.035,0.012,0.009]
+    let falling:[f32;4]=[0.094,0.138,0.07,0.077]
+    let base:[f32;4]=[0.64,0.86,1.13,1.0]
+    let gain:[f32;4]=[1.52,1.16,1.88,0.0]
+    for i in 0..4 {
+        let v=pcUnit(samples[i])
+        p.floor[i]=p.floor[i]+(v-p.floor[i])*delta/(delta+0.245)
+        let target=pcUnit(v*base[i]+(v-p.floor[i])*gain[i])
+        let tau=if target>p.level[i] {rising[i]} else {falling[i]}
+        p.level[i]=p.level[i]+(target-p.level[i])*delta/(delta+tau)
+    }
+    p.t=p.t+delta*(0.72+1.81*p.level[0]+1.66*p.level[1]+1.15*p.level[2]+1.16*p.level[3])
+    if p.t>6283.1853 { p.t=p.t-6283.1853 }
+    pcJets(mut p)
+}
+fn pcPulse(mut p:Pulse,now:u64,live:bool) needs { Host } {
+    let sample:[f32;4]=[0.0;4]
+    if live { Host.levels(mut sample) }
+    if p.dt==0 { pcJets(mut p) }
+    else if live || p.level[0]+p.level[1]+p.level[2]+p.level[3]>0.01 { pcAdvance(mut p,sample,now-p.dt) }
+    p.dt=now
+}
+test "Audio changes the arms while silence falls back to baseline" {
+    let p=Pulse {}
+    pcJets(mut p)
+    let w=p.jets[5*4+3]
+    pcAdvance(mut p,[0.95,0.55,0.9,1.0],35)
+    assert p.level[0]>0.5 && p.level[3]>0.6
+    assert p.jets[5*4+3]>w
+    for i in 0..50 { pcAdvance(mut p,[0.0;4],30) }
+    assert p.level[0]<0.001 && p.level[3]<0.001
+}

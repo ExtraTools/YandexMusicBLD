@@ -6,7 +6,7 @@ import tempfile, hashlib, subprocess, sys, os, re, zipfile
 ROOT=Path(__file__).resolve().parents[1]
 TOOLS=Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0"
 
-PREVIOUS={16:"0.1.2f1",15:"0.1.2",14:"0.1.1",1:"0.1.0",2:"0.1.0",13:"0.1.1cbt10p1",
+PREVIOUS={17:"0.1.3",16:"0.1.2f1",15:"0.1.2",14:"0.1.1",1:"0.1.0",2:"0.1.0",13:"0.1.1cbt10p1",
           **{n+2:f"0.1.1cbt{n}" for n in (1,2,3,4,6,7,8,9,10)}}
 
 def check(valid, note):
@@ -25,15 +25,24 @@ def signed(apk):
     codes=re.findall(r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})$",out,re.M)
     if len(codes)!=1: raise SystemExit("Unexpected signer count")
     return codes[0]
+def verify_history(payload):
+    rows=[row.split("\t") for row in payload.decode("utf-8").splitlines()]
+    expected=[("0.2.0",18),("0.1.3",17),("0.1.2f1",16),("0.1.2",15),("0.1.1",14),("0.1.0",2)]
+    check(all(len(row)==4 for row in rows) and
+          [(name,int(code)) for name,code,_,_ in rows]==expected and
+          [row[3] for row in rows]==["pc"]+["android"]*(len(expected)-1) and
+          all(0<len(note.encode())<=3000 and "<!--" not in note for _,_,note,_ in rows) and
+          "предзагруз" in rows[3][2] and "CBT5" not in str(rows),
+          "offline history includes platform labels and six stable versions, newest first")
 def verify(apk, prior=None):
     original=signed(apk)
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='17' versionName='0.1.3'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='18' versionName='0.2.0'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.1.3 (17), BLD application ID, SDK 26/35, ARM64")
+        "0.2.0 (18), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
         check(any(f"name='app.local.yandexmusicbld' versionCode='{code}' versionName='{name}'" in old
@@ -53,12 +62,7 @@ def verify(apk, prior=None):
     with zipfile.ZipFile(apk) as z, tempfile.TemporaryDirectory() as work:
         check(z.testzip() is None and len(z.namelist())==len(set(z.namelist())),"archive structure and CRC")
         check(all(entry.date_time==(1980,1,1,0,0,0) for entry in z.infolist()),"fixed ZIP timestamps for repeatable builds")
-        notes=[row.split("\t") for row in z.read("assets/release-notes.txt").decode("utf-8").splitlines()]
-        expected=[("0.1.3",17),("0.1.2f1",16),("0.1.2",15),("0.1.1",14),("0.1.0",2)]
-        check([(name,int(code)) for name,code,_ in notes]==expected and
-              all(0<len(note.encode())<=3000 for _,_,note in notes) and
-              "предзагруз" in notes[2][2] and "CBT5" not in str(notes),
-              "offline history includes five stable versions, newest first")
+        verify_history(z.read("assets/release-notes.txt"))
         names=z.namelist()
         chrome={f"assets/update/{material}/{d}.webp" for d in range(10)
                 for material in ("yellow","green","red","green-pulse","red-pulse")}
@@ -110,6 +114,6 @@ def verify(apk, prior=None):
                   not (set(deps)-safe), "AArch64 ELF, dependencies and 16 KiB segments · "+path.name)
     print("SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),apk.name)
 if __name__=="__main__":
-    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.1.3-arm64-v8a.apk",
+    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.2.0-arm64-v8a.apk",
            Path(sys.argv[2]) if len(sys.argv)>2 else None)
 

@@ -105,6 +105,25 @@ final class ReportUpload {
                 if(name.size()==2&&Integer.valueOf(7).equals(name.get(0))&&host.equals(name.get(1)))return cert;
             throw new CertificateException();
         }
+        // A DNS-only diagnostics configuration never opts in to the update mirror.
+        // Validate the same pinned certificate before opening any GET connection.
+        HttpsURLConnection publicUpdate(String path,Opener opener)throws Exception{
+            if(der==null||!(path.equals("releases.json")||path.equals("announcement-v2.json")||
+                path.matches("files/v[0-9][a-zA-Z0-9.]{0,22}-build[0-9]{1,9}/YandexMusicBLD-(?:[0-9][a-zA-Z0-9.]{0,22}-arm64-v8a[.]apk|[0-9]{1,9}-to-[0-9]{1,9}[.]ympatch)")))
+                throw new IOException("Unsupported mirror file");
+            SSLSocketFactory pin=pinnedSockets();
+            HttpsURLConnection cn=opener.open(new URL("https",host,PORT,"/v1/updates/"+path));
+            try{
+                cn.setSSLSocketFactory(pin);
+                cn.setInstanceFollowRedirects(false);
+                cn.setUseCaches(false);
+                cn.setRequestMethod("GET");
+                cn.setConnectTimeout(3500);
+                cn.setReadTimeout(path.startsWith("files/")?12000:5000);
+                cn.setRequestProperty("Accept-Encoding","identity");
+                return cn;
+            }catch(Exception e){cn.disconnect();throw e;}
+        }
         private SSLSocketFactory pinnedSockets()throws GeneralSecurityException,IOException{
             X509Certificate cert=certificate();
             KeyStore store=KeyStore.getInstance(KeyStore.getDefaultType());

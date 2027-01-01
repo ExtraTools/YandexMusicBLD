@@ -632,7 +632,7 @@ public final class Smoke extends Instrumentation {
     private void betaHistory()throws IOException{
         ui(()->{main.act("profile");main.act("updates");});
         await("history-hero",()->main.alpha!=null&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-        List<String> versions=Arrays.asList("0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
+        List<String> versions=Arrays.asList("0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
         ui(()->{
             expect(Updates.next==null&&Updates.entries.size()==versions.size(),"offline release count");
             int previous=Integer.MAX_VALUE;
@@ -642,9 +642,13 @@ public final class Smoke extends Instrumentation {
                 previous=item.code;
                 View row=releaseRow(item.version);
                 expect(row!=null&&row.isSelected()==(i==0),"row for "+item.version);
+                String label=i==0?"Только ПК":"Только Android";
+                expect(item.platform.equals(i==0?"pc":"android")&&includes(row,label)&&
+                    row.getContentDescription().toString().contains(label),"platform badge for "+item.version);
             }
             expect(releaseRow("0.1.1cbt5")==null,"unpublished build");
         });
+        platformHistoryCheck();
         preparedVersionCheck();
         shot("history-installed");
         ui(()->releaseRow(Updates.name()).performClick());
@@ -666,6 +670,22 @@ public final class Smoke extends Instrumentation {
             ui(()->releaseRow(name).performClick());
         }
         note("offline-stable-releases-in-order-no-false-update");
+    }
+    private void platformHistoryCheck()throws IOException {
+        String tag="v0.2.0F2-build19";
+        String digest=String.format(Locale.ROOT,"%064d",0);
+        String feed="[{\"draft\":false,\"tag_name\":\""+tag+"\",\"html_url\":\"https://github.com/ExtraTools/YandexMusicBLD/releases/tag/"+tag+
+            "\",\"body\":\"<!-- bld:pc -->\\n- Первый запуск\\n<!-- /bld:pc -->\",\"assets\":[{\"name\":\"YandexMusicBLD-0.2.0F2-arm64-v8a.apk\","+
+            "\"size\":12345,\"digest\":\"sha256:"+digest+"\"}]}]";
+        for(String scope:new String[]{"pc","android","all"}){
+            List<Updates.Release> rows=Updates.parse(feed.replace("bld:pc","bld:"+scope));
+            expect(rows.size()==1,"release with Android package");
+            Updates.Release r=rows.get(0);
+            expect(scope.equals(r.platform)&&r.notes.equals("Первый запуск")&&r.tag.equals(tag)&&
+                r.apkDigest.equals(digest)&&r.bytes==12345&&r.available,"platform independent of APK channel");
+        }
+        expect(Updates.parse(feed.replace("arm64-v8a.apk","Windows-x64-Setup.exe")).isEmpty(),
+            "a desktop installer must never be treated as an APK");
     }
     private void preparedVersionCheck()throws IOException {
         File file=new File(app.getCacheDir(),"verified.apk");

@@ -1,0 +1,70 @@
+namespace bld
+
+// One process. Drawing, hit regions and decisions are issued by Blood.
+// Text, commands and numeric buffers are borrowed for one native call only.
+extern service Host {
+    fn open() -> u64 = "pc_open"
+    fn close() = "pc_close"
+    fn get(key:i32) -> i32 = "pc_get"
+    fn ticks() -> u64 = "pc_clock"
+    fn send(key:[u8],value:[u8]) -> u64 = "pc_command"
+    fn audio(key:u64) -> u64 = "pc_audio"
+    fn wait(ms:u64) -> u64 = "pc_wait"
+    fn poll(mut buffer:[u8]) -> u64 = "pc_next"
+    fn dirty() -> i32 = "pc_redraw"
+    fn motion(x:i32,y:i32,w:i32,h:i32) = "pc_motion"
+    fn begin(tick:i32) = "pc_begin"
+    fn finish() = "pc_end"
+    fn clip(x:i32,y:i32,w:i32,h:i32) = "pc_clip"
+    fn hit(name:[u8],x:i32,y:i32,w:i32,h:i32,cursor:i32) = "pc_hit"
+    fn hot(name:[u8]) -> u64 = "pc_hot"
+    fn box(x:i32,y:i32,w:i32,h:i32,r:i32,ink:u32,alpha:i32) = "pc_box"
+    fn glow(x:i32,y:i32,w:i32,h:i32,ink:u32,alpha:i32) = "pc_glow"
+    fn text(value:[u8],x:i32,y:i32,w:i32,size:i32,face:i32,ink:u32,align:i32) -> i32 = "pc_text"
+    fn image(key:[u8],x:i32,y:i32,w:i32,h:i32,r:i32,tint:u32,alpha:i32) -> i32 = "pc_image"
+    fn metal(x:i32,y:i32,w:i32,h:i32,time:f32,signal:[f32],jets:[f32]) = "pc_metal"
+    fn levels(mut out:[f32]) = "pc_levels"
+}
+
+fn emit(action:str,value:str) needs { Host } {
+    let _result=Host.send(action,value)
+}
+fn click(id:str,x:i32,y:i32,w:i32,h:i32) needs { Host } {
+    Host.hit(id,x,y,w,h,1)
+}
+fn put(text:str,x:i32,y:i32,w:i32,size:i32,weight:i32,ink:u32) needs { Host } {
+    let _size=Host.text(text,x,y,w,size,weight,ink,0)
+}
+fn center(text:str,x:i32,y:i32,w:i32,size:i32,weight:i32,ink:u32) needs { Host } {
+    let _size=Host.text(text,x,y,w,size,weight,ink,1)
+}
+fn rightLabel(text:str,x:i32,y:i32,w:i32,size:i32,weight:i32,ink:u32) needs { Host } {
+    let _size=Host.text(text,x,y,w,size,weight,ink,2)
+}
+fn measure(text:str,size:i32,weight:i32) -> i32 needs { Host } {
+    Host.text(text,0,0,16000,size,weight,0,-1)
+}
+fn pic(key:str,x:i32,y:i32,w:i32,h:i32,r:i32) -> bool needs { Host } {
+    Host.image(key,x,y,w,h,r,0xffffffff,255)==1
+}
+fn glyph(key:str,x:i32,y:i32,size:i32,ink:u32) needs { Host } {
+    let _loaded=Host.image("@icons/$key",x-size/2,y-size/2,size,size,0,ink,255)
+}
+fn solid(x:i32,y:i32,w:i32,h:i32,r:i32,ink:u32) needs { Host } {
+    Host.box(x,y,w,h,r,ink,255)
+}
+
+fn pcReadEvent(n:u64) -> str needs { Host } {
+    if n==0 { return "" }
+    if n<4096 {
+        let small=[0u8;4096]
+        let len=Host.poll(mut small)
+        if len>4096 { return "" }
+        return std.text.from_utf8_lossy(small[..len])
+    }
+    let bytes=std.bytes.Bytes.zeroed(0)
+    if n<=33554432 { bytes.resize(n,0) }
+    let size=Host.poll(mut bytes.slice_mut(0,bytes.len()))
+    if size!=n || size>bytes.len() { return "" }
+    std.text.from_utf8_lossy(bytes)
+}

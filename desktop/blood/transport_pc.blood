@@ -1,0 +1,322 @@
+namespace bld
+fn pcRandomize(input:Vec<u64>,start:u64,seed:u64) -> Vec<u64> {
+    let order=input.clone()
+    let count=shuffledOrder(seed,start,mut order)
+    if count!=input.len() {return input.clone()}
+    for i in 0..count {
+        let j=order[i]
+        order[i]=input[j]
+    }
+    order
+}
+fn pcPlace(ids:Vec<u64>,item:u64) -> u64 {
+    for k in 0..ids.len() { if ids[k]==item {return k} }
+    0
+}
+fn pcQueueStep(s:PcState,action:str) -> str {
+    let end=if s.origin=="wave" && s.wave!="" {"1"} else {"0"}
+    dispatch("op\tqueue\naction\t$action\ncount\t${s.order.len()}\nat\t${s.at}\nrepeat\t${s.repeat}\nelapsed\t${s.position}\nwave\t$end\n")
+}
+fn pcVolume(mut s:PcState,v:u64) needs { Host } {
+    s.volume=std.num.min(v,100)
+    if s.volume>0 { s.audible=s.volume }
+    emit("audio.volume","${s.volume}")
+    s.saveAt=s.now+700
+}
+fn playerSync(mut s:PcState) needs { Host } {
+    if !s.ready {return}
+    let state=Host.audio(0)
+    s.playing=state==1 || state==5
+    s.position=Host.audio(1)
+    let len=Host.audio(2)
+    if len>0 {s.length=len}
+}
+// A late playlist or wave response may still append songs. Manual playback
+// controls revoke only its permission to change the current song.
+fn cancelAdvancePc(mut s:PcState) {
+    s.queueAdvance=false
+    s.extendWave=false
+}
+fn seekTo(mut s:PcState,ms:u64) needs { Host } {
+    cancelAdvancePc(mut s)
+    if !s.ready {return}
+    s.position=std.num.min(s.length,ms)
+    if Host.send("audio.seek","${s.position}")==0 {notifyPc(mut s,"Не удалось перемотать трек")}
+    s.repaint=true
+}
+fn pcPlayFile(mut s:PcState,path:str) -> bool needs { Host } {
+    if path=="" || Host.send("audio.open",path)==0 {return false}
+    startDecoderPc(mut s,true)
+}
+fn startDecoderPc(mut s:PcState,play:bool) -> bool needs { Host } {
+    let resume=s.retryPosition
+    if resume>0 && Host.send("audio.seek","$resume")==0 {
+        emit("audio.close","")
+        return false
+    }
+    emit("audio.volume","${s.volume}")
+    if play && Host.send("audio.play","")==0 {
+        emit("audio.close","")
+        return false
+    }
+    s.retryPosition=0
+    s.waiting=false
+    s.ready=true
+    s.playing=play
+    s.started=s.now
+    playerSync(mut s)
+    true
+}
+fn pcResetSong(mut s:PcState) needs { Host } {
+    if s.waiting || s.partialId>0 {emit("job.cancelStream","")}
+    s.partialId=0
+    s.retryPosition=0
+    if s.ready || s.playing { emit("audio.close","") }
+    s.playing=false
+    cancelAdvancePc(mut s)
+    s.ready=false
+    s.waiting=false
+    s.position=0
+    s.prepared=false
+    s.length=0
+    s.lyricLines=Vec.new<LyricPc>()
+    s.lyricState=""
+    s.lyricId=0
+    if !s.win { emit("media","") }
+}
+fn pcStartSong(mut s:PcState,pos:u64) needs { Host } {
+    if pos>=s.order.len() {return}
+    pcResetSong(mut s)
+    s.at=pos
+    let item=s.order[pos]
+    let id=serialPc(mut s)
+    s.playId=id
+    s.length=s.songs[item].length
+    emit("title","${s.songs[item].title} · ${s.songs[item].artist} — BLD")
+    if !s.win {emit("media","${s.songs[item].title}\t${s.songs[item].artist}")}
+    let path=s.songs[item].path.clone()
+    if path!="" && pcPlayFile(mut s,path) {return}
+    if s.songs[item].local {
+        notifyPc(mut s,"Не удалось открыть файл или устройство вывода")
+        return
+    }
+    if s.uid=="" || s.songs[item].id=="" {return}
+    s.waiting=true
+    s.streamQuality=s.quality.clone()
+    if Host.send("job.stream","$id\t${s.songs[item].id}\t${s.quality}")==0 {
+        s.waiting=false
+        notifyPc(mut s,"Не удалось запросить трек")
+    }
+}
+fn pcStartOrder(mut s:PcState,at:u64) needs { Host } {
+    if at>=s.shown.len() {return}
+    startTailPc(mut s)
+    s.origin=s.page.clone()
+    s.waveSeed=if s.page=="wave" {s.station.clone()} else {""}
+    s.orderKey=listIdentity(s)
+    s.wave=if s.page=="wave" {s.viewSession.clone()} else {""}
+    s.extendWave=false
+    s.extendId=0
+    s.sequence=s.shown.clone()
+    if s.shuffled {
+        s.order=pcRandomize(s.sequence,at,s.now)
+        pcStartSong(mut s,0)
+    } else {
+        s.order=s.sequence.clone()
+        pcStartSong(mut s,at)
+    }
+}
+fn pcPause(mut s:PcState) needs { Host } {
+    cancelAdvancePc(mut s)
+    if s.ready {
+        emit("audio.pause","")
+        playerSync(mut s)
+    } else if s.waiting {
+        s.waiting=false
+        s.playId=0
+        s.partialId=0
+        emit("job.cancelStream","")
+    }
+    s.repaint=true
+}
+fn togglePc(mut s:PcState) needs { Host } {
+    if !hasSong(s) {
+        pcStartOrder(mut s,0)
+        return
+    }
+    if s.playing || s.waiting {pcPause(mut s)
+        return}
+    cancelAdvancePc(mut s)
+    if !s.ready && s.partialId>0 {s.waiting=true
+        return}
+    if s.ready && Host.send("audio.play","")>0 {playerSync(mut s)
+        return}
+    let at=s.at
+    pcStartSong(mut s,at)
+}
+fn skipPc(mut s:PcState,action:str) needs { Host } {
+    if !hasSong(s) {return}
+    if action=="end" && s.sleepEnd {s.sleepEnd=false
+        cancelAdvancePc(mut s)
+        s.playing=false
+        notifyPc(mut s,"Таймер сна остановил музыку")
+        return}
+    if (action=="next" || action=="end" && s.repeat!="one") &&
+            s.queueOffset<s.queueRefs.len() && s.at+1==s.order.len() {
+        loadTailPc(mut s,true)
+        return
+    }
+    let next=pcQueueStep(s,action)
+    match next {
+        "restart"=>{
+            let wasOn=s.playing || action=="end"
+            seekTo(mut s,0)
+            if wasOn {emit("audio.play","")}
+            playerSync(mut s)
+        },
+        "more"=>extendPc(mut s,true),
+        "stop" | "radio"=>{
+            if action=="end" {
+                s.playing=false
+                s.position=s.length
+            } else if action=="next" && s.order.len()>0 {
+                pcStartSong(mut s,0)
+            }
+        },
+        _=>pcStartSong(mut s,pcInt(next)),
+    }
+}
+fn shufflePc(mut s:PcState) {
+    s.shuffled=!s.shuffled
+    if !hasSong(s) {return}
+    if s.shuffled {
+        s.order=pcRandomize(s.order,s.at,s.now)
+        s.at=0
+    } else {
+        let cur=s.order[s.at]
+        s.at=pcPlace(s.sequence,cur)
+        s.order=s.sequence.clone()
+    }
+    s.prepared=false
+}
+fn nextPreload(mut s:PcState) needs { Host } {
+    if !s.playing || s.uid=="" || s.repeat=="one" || s.sleepEnd {return}
+    if s.at+4>=s.order.len() && s.now>s.queueRetryAt && s.now>s.started+1600 &&
+          canReadTailPc(s) && s.queuePageId==0 {
+        loadTailPc(mut s,false)
+    }
+    if s.wave!="" && s.at+2>=s.order.len() && s.now>s.extendAfter && s.now>s.started+2000 {
+        extendPc(mut s,false)
+    }
+    if s.prepared || s.at+1>=s.order.len() {return}
+    let id=s.order[s.at+1]
+    if s.songs[id].local || s.songs[id].path!="" {s.prepared=true
+        return}
+    if s.now-s.started<1400 || s.length>0 && s.position+40000<s.length && s.position<8000 {return}
+    let token=serialPc(mut s)
+    s.preloadId=token
+    s.preloadTrack=id
+    s.prepared=Host.send("job.preload","$token\t${s.songs[id].id}\t${s.quality}")>0
+}
+fn markPc(mut s:PcState,id:u64) needs { Host } {
+    if id>=s.songs.len() {return}
+    let liked=!s.songs[id].liked
+    if s.songs[id].local {
+        s.songs[id].liked=liked
+        let path=s.songs[id].path.clone()
+        s.favorites.insert(path,liked)
+        savePc(s)
+        if s.page=="favorites" && s.uid=="" {localFilter(mut s)}
+        return
+    }
+    if !s.songs[id].pendingLike {
+        let add=if liked {"1"} else {"0"}
+        s.songs[id].pendingLike=Host.send("job.like","$id\t${s.songs[id].id}\t$add")>0
+    }
+}
+fn pcLineIndex(s:PcState) -> u64 {
+    let at=0u64
+    for i in 0..s.lyricLines.len() {
+        if s.lyricLines[i].ms>s.position {break}
+        at=i
+    }
+    at
+}
+fn pcReadLyrics(mut s:PcState,body:str) {
+    s.lyricLines=Vec.new<LyricPc>()
+    let rows=timedText(body)
+    if rows!="" {
+        for entry in rows.lines() {
+            let (time,line)=pcPair(entry,9)
+            if line!="" {s.lyricLines.push(LyricPc {text:line.clone(),ms:pcInt(time)})}
+        }
+        s.lyricState="synced"
+    } else {
+        for line in body.lines() {
+            if line.trim()!="" && line.len()<4096 {s.lyricLines.push(LyricPc {text:line.clone(),ms:0})}
+        }
+        s.lyricState="text"
+    }
+    if s.lyricLines.len()==0 {s.lyricState="empty"}
+}
+fn loadLyrics(mut s:PcState) needs { Host } {
+    if !hasSong(s) || s.lyricState!="" {return}
+    let item=s.order[s.at]
+    let id=serialPc(mut s)
+    s.lyricId=id
+    s.lyricState="loading"
+    if s.songs[item].local {emit("job.lrc","$id\t${s.songs[item].path}")}
+    else {emit("job.words","$id\t${s.songs[item].id}\tLRC")}
+}
+test "play seek and previous revoke late playlist and wave jumps" {
+    let s=PcState {}
+    s.songs.push(Song {id:"1"})
+    s.order.push(0)
+    s.sequence.push(0)
+    s.queueRefs.push("2")
+    s.queuePageId=10
+    s.extendId=11
+    provide { Host } {
+        // Exercise manual resume while a partial stream awaits its final file.
+        s.queueAdvance=true
+        s.extendWave=true
+        s.partialId=7
+        togglePc(mut s)
+        assert s.waiting && !s.queueAdvance && !s.extendWave
+        s.queueAdvance=true
+        s.extendWave=true
+        seekTo(mut s,2100)
+        assert !s.queueAdvance && !s.extendWave
+        s.queueAdvance=true
+        s.extendWave=true
+        s.position=4000
+        skipPc(mut s,"prev")
+        assert !s.queueAdvance && !s.extendWave
+        assert s.queuePageId==10 && s.extendId==11
+        finishTailPc(mut s,10,0,"2\tt\tartist\t\t55\t\t\t")
+    }
+    assert s.at==0 && s.order.len()==2 && s.order[1]==1
+}
+
+test "PC queue keeps the playing song through shuffle and undo" {
+    let s=PcState {}
+    for i in 0..11 {addLocal(mut s,"/t$i.mp3\tSong $i\tBand\t55000")}
+    s.sequence=s.local.clone()
+    s.order=s.local.clone()
+    s.at=4
+    shufflePc(mut s)
+    assert s.order[0]==4
+    shufflePc(mut s)
+    assert s.at==4 && s.order[s.at]==4
+    s.position=3999
+    assert pcQueueStep(s,"prev")=="restart"
+    s.repeat="one"
+    assert pcQueueStep(s,"end")=="restart"
+    assert pcQueueStep(s,"next")=="5"
+}
+test "PC player reads a sidecar and finds the playing line" {
+    let s=PcState {}
+    pcReadLyrics(mut s,"[00:00.01]Начало\n[00:01.40]Вторая строка\n")
+    s.position=1400
+    assert pcLineIndex(s)==1 && s.lyricLines[1].text=="Вторая строка"
+}

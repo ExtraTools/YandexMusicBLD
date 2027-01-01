@@ -1,0 +1,199 @@
+namespace bld
+fn pcPlatform(s:PcState) -> str { if s.win {"Windows"} else {"Linux"} }
+fn preference(s:PcState,key:str,label:str,icon:str,value:str,x:i32,y:i32,w:i32) needs { Host } {
+    if Host.hot(key)>0 { solid(x,y-26,w,52,13,s.c.hover) }
+    glyph(icon,x+26,y,22,s.c.quiet)
+    put(label,x+52,y,w-270,16,1,s.c.text)
+    rightLabel(value,x+w-240,y,193,14,1,s.c.quiet)
+    glyph("right",x+w-23,y,17,s.c.quiet)
+    click(key,x,y-26,w,52)
+}
+fn flipSetting(s:PcState,key:str,label:str,icon:str,on:bool,x:i32,y:i32,w:i32) needs { Host } {
+    if Host.hot(key)>0 {solid(x,y-26,w,52,13,s.c.hover)}
+    glyph(icon,x+26,y,22,s.c.quiet)
+    put(label,x+52,y,w-146,16,1,s.c.text)
+    solid(x+w-66,y-13,48,26,13,if on {s.c.tint} else {s.c.faded})
+    solid(x+w-if on {41} else {63},y-10,20,20,10,if on {s.c.on} else {0xffffffu32})
+    click(key,x,y-26,w,52)
+}
+fn qualityLabel(q:str) -> str {
+    match q { "high"=>"Высокое","low"=>"Экономное","lossless"=>"Без потерь",_=>"Оптимальное",}
+}
+fn pageTitle(s:PcState,name:str,x:i32,y:i32,w:i32) needs { Host } {
+    circleBtn(s,"back","left",x+37,y+39,36,23,2)
+    put(name,x+74,y+39,w-108,29,2,s.c.text)
+}
+fn settingsPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
+    let edge=clampPc(w/17,30,87)
+    let box=x+edge
+    let content=w-edge*2
+    let height=792i32
+    let start=y+77
+    s.maxScroll=clampPc(height-(bottom-start),0,10000)
+    s.scroll=clampPc(s.scroll,0,s.maxScroll)
+    let t=start-s.scroll
+    pageTitle(s,"Настройки",x,y,w)
+    Host.clip(x,start,w,bottom-start-8)
+    let profileLabel=if s.uid!="" {s.name.clone()} else {"Яндекс ID"}
+    solid(box,t+8,content,110,20,s.c.surface)
+    if s.uid=="" {
+        glyph("person",box+54,t+63,40,s.c.quiet)
+        put(profileLabel,box+98,t+48,content-304,22,2,s.c.text)
+        put("Подключите коллекцию и Мою волну",box+98,t+79,content-252,15,0,s.c.quiet)
+        button(s,"sign","Войти","",box+content-134,t+63,110,43,true)
+    } else {
+        glyph("person",box+54,t+63,42,s.c.mark)
+        put(profileLabel,box+96,t+48,content-290,22,2,s.c.text)
+        put(s.user,box+96,t+80,content-260,15,0,s.c.quiet)
+        button(s,"profile","Профиль","",box+content-154,t+63,128,42,false)
+    }
+    put("Оформление",box,t+161,245,21,2,s.c.text)
+    let themes=["dark","amoled","light"]
+    let each=(content-24)/3
+    for i in 0..3 {
+        let kind=themes[i]
+        let origin=box+i.to_i32()*(each+12)
+        let active=s.theme==kind
+        let outer=if active {s.c.mark} else if Host.hot("theme:$kind")>0 {s.c.faded} else {s.c.rule}
+        let tile=pcTheme(kind)
+        solid(origin,t+189,each,67,16,outer)
+        solid(origin+2,t+191,each-4,63,14,tile.page)
+        glyph(if kind=="light" {"light"} else {"dark"},origin+28,t+222,24,tile.text)
+        put(themeTitle(kind),origin+49,t+222,each-82,15,1,tile.text)
+        if active {glyph("check",origin+each-22,t+222,18,tile.mark)}
+        click("theme:$kind",origin,t+189,each,67)
+    }
+    put("Музыка",box,t+300,245,21,2,s.c.text)
+    solid(box,t+329,content,173,16,s.c.surface)
+    preference(s,"quality","Качество звука","equalizer",qualityLabel(s.quality),box+5,t+361,content-10)
+    preference(s,"eq","Эквалайзер","same",if s.eq==0 {"Выключен"} else {"Включён"},box+5,t+415,content-10)
+    preference(s,"folderPick","Музыка на компьютере","folder",pcCount(s.local.len()),box+5,t+469,content-10)
+    put("Приложение",box,t+545,245,21,2,s.c.text)
+    solid(box,t+573,content,173,16,s.c.surface)
+    flipSetting(s,"motion","Жидкий металл и анимации","bolt",s.animations,box+5,t+605,content-10)
+    flipSetting(s,"notify","Показывать уведомления","info",s.notices,box+5,t+659,content-10)
+    preference(s,"updates","Обновления","refresh","0.2.0",box+5,t+713,content-10)
+    Host.clip(0,0,s.width,s.height)
+    circleBtn(s,"updates","refresh",x+w-40,y+39,37,21,2)
+    scrollBar(s,start,bottom-16,x+w-12)
+}
+fn versionPc(s:PcState,x:i32,y:i32,maxWidth:i32) needs { Host } {
+    let version=if s.updateName=="" {"0.2.0"} else {s.updateName.clone()}
+    let before=if s.updateName=="" {"0.1.3"} else {"0.2.0"}
+    let fields=version.split(".")
+    let prior=before.split(".")
+    let scale=clampPc((maxWidth-56)*9/(version.len().to_i32()*5+12),62,155)
+    let ink=if s.updateName!="" {"-pulse"} else {""}
+    let pos=x
+    for i in 0..fields.len() {
+        let changed=i>=prior.len() || fields[i]!=prior[i]
+        let kind=if i==0 {if changed {"red$ink"} else {"red"}} else if changed {"green$ink"} else {"yellow"}
+        if i>0 {
+            let _ok=pic("@digits/dot",pos,y,scale*48/176,scale,0)
+            pos=pos+scale*48/176+3
+        }
+        let digits=fields[i]
+        for j in 0..digits.len() {
+            if digits.byte(j)<48 || digits.byte(j)>57 {
+                put(digits[j..].clone(),pos,y+scale*4/5,101,scale/4,2,0xff524b)
+                pos=pos+scale/2
+                break
+            }
+            let ch=digits[j..j+1]
+            let w=scale*if ch=="1" {75} else {124}/176
+            let _ok=pic("@digits/$kind-$ch",pos,y,w,scale,0)
+            pos=pos+w+2
+        }
+    }
+    if pos+scale*3/2<x+maxWidth+6 {
+        let _ok=pic("@digits/alpha-star",pos+8,y,scale*3/2,scale,0)
+    }
+}
+fn updatesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
+    let left=x+37
+    let area=w-74
+    let compact=bottom-y<600
+    let banner=if compact {176i32} else {217i32}
+    let view=y+76
+    let by=bottom-50
+    let end=by-44
+    let visible=end-view
+    let total=banner+66+if s.folded {58i32} else {185i32}
+    s.maxScroll=clampPc(total-visible,0,5000)
+    s.scroll=clampPc(s.scroll,0,s.maxScroll)
+    let top=view-s.scroll
+    let platform=pcPlatform(s)
+    pageTitle(s,"Обновления",x,y,w)
+    Host.clip(left,view,area,visible)
+    solid(left,top,area,banner,20,0x0b0b0f)
+    let silkWidth=clampPc(area,320,1090)
+    let cut=clampPc(top+6,view,end)
+    let height=clampPc(top+banner-6-cut,0,end-cut)
+    Host.clip(left+2,cut,area-4,height)
+    let _ok=pic("@silk",left+(area-silkWidth)/2,top+banner/2-silkWidth/4,silkWidth,silkWidth/2,1)
+    let k=if compact {96i32} else {145i32}
+    let natural=clampPc(area*68/100,348,k*4)
+    versionPc(s,left+24,top+14,natural)
+    Host.box(left+22,top+banner-42,174,34,17,0x09090d,207)
+    put("${pcPlatform(s)}   /   Сборка 18",left+34,top+banner-25,area-52,14,1,0xd1d0d5)
+    Host.clip(left,view,area,visible)
+    let hist=top+banner+34
+    put("История версий",left,hist,area-225,22,2,s.c.text)
+    button(s,"releases","Выпуски на GitHub","link",left+area-195,hist,195,39,false)
+    let start=hist+32
+    if !s.folded {Host.box(left+9,start+21,2,133,1,s.c.quiet,105)}
+    solid(left+3,start+13,14,14,7,s.c.mark)
+    put("0.2.0",left+34,start+20,97,23,2,s.c.text)
+    Host.box(left+124,start+4,119,32,16,0x448efa,42)
+    center("Только ПК",left+124,start+20,119,14,1,if s.c.light {0x104e91u32} else {0x9ccaffu32})
+    glyph(if s.folded {"down"} else {"up"},left+area-16,start+19,19,s.c.quiet)
+    click("fold",left,start,area,40)
+    if !s.folded {
+        put("BLD для Windows и Linux на Blood",left+35,start+62,area-64,16,1,s.c.text)
+        put("Музыка из папок, очередь и эквалайзер",left+35,start+93,area-64,15,0,s.c.quiet)
+        put("Моя волна, поиск и коллекция с Яндекс ID",left+35,start+122,area-64,15,0,s.c.quiet)
+        put("Жидкий металл реагирует на звук",left+35,start+151,area-64,15,0,s.c.quiet)
+    }
+    Host.clip(0,0,s.width,s.height)
+    scrollBar(s,view,end,x+w-12)
+    let status=if s.updateState=="" {"BLD 0.2.0 для $platform"} else {s.updateState.clone()}
+    put(status,left,by,area-308,15,1,s.c.quiet)
+    if s.updateName!="" {button(s,"releaseOpen","Открыть выпуск","link",left+area-264,by,264,50,true)}
+    else {button(s,"releaseCheck",if s.checking {"Проверяем…"} else {"Проверить обновления"},"",left+area-263,by,263,50,true)}
+}
+fn notesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
+    pageTitle(s,"Уведомления",x,y,w)
+    let left=x+32
+    let width=w-64
+    let top=y+82
+    let bodyHeight=bottom-top-15
+    button(s,"newsRefresh",if s.newsBusy {"Загрузка…"} else {"Обновить"},"refresh",x+w-180,y+39,152,42,false)
+    if s.newsOffline && s.newsRows!="" {
+        rightLabel("Сохранённые новости",left+width-348,y+39,176,14,0,s.c.quiet)
+    }
+    if s.newsRows=="" {
+        emptyList(s,x+38,(top+bottom)/2,w-76,if s.newsBusy {"Проверяем уведомления…"} else {"Пока нет уведомлений"})
+        return
+    }
+    let rows=s.newsRows.lines()
+    s.maxScroll=clampPc(rows.len().to_i32()*186-bodyHeight,0,5000)
+    s.scroll=clampPc(s.scroll,0,s.maxScroll)
+    Host.clip(left,top,width,bodyHeight)
+    for i in 0..rows.len() {
+        let fields=rows[i].split("\t")
+        if fields.len()<5 {continue}
+        let ty=top+i.to_i32()*186-s.scroll
+        if ty>=top+bodyHeight || ty+174<=top {continue}
+        let key="story:$i"
+        solid(left,ty,width,174,19,if Host.hot(key)>0 {s.c.hover} else {s.c.surface})
+        if !sawPost(s.readNotice,fields[0]) {solid(left+width-33,ty+28,9,9,5,s.c.mark)}
+        put(fields[3],left+22,ty+32,width-55,21,2,s.c.text)
+        let preview=fields[4][..fields[4].floor_char_boundary(std.num.min(fields[4].len(),1024))].clone().replace(postBreak()," ")
+        let _end=paragraphs(preview,left+22,ty+67,width-56,3,15,s.c.quiet)
+        put("Читать",left+22,ty+144,width-74,15,1,s.c.mark)
+        glyph("right",left+width-31,ty+144,17,s.c.quiet)
+        click(key,left,ty,width,174)
+    }
+    Host.clip(0,0,s.width,s.height)
+    scrollBar(s,top,bottom-16,x+w-11)
+}

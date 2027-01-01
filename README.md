@@ -1,31 +1,35 @@
 <p align="center">
-  <img src="docs/brand/cover-0.1.3.webp" width="100%" alt="YandexMusicBLD · Alpha 0.1.3">
+  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18"><img src="docs/brand/pc-0.2.0.webp" width="100%" alt="Яндекс Музыка BLD 0.2.0 · Теперь на ПК"></a>
 </p>
 
 <p align="center">
-  <strong>Независимый клиент Яндекс Музыки для Android на языке Blood</strong><br>
-  Слушай «Мою волну», скачивай треки или добавляй музыку с телефона.
+  <strong>Независимый клиент Яндекс Музыки для Windows, Linux и Android на языке Blood</strong><br>
+  Слушай «Мою волну», ищи альбомы и открывай музыку с устройства.
 </p>
 
-<p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.3-build17/YandexMusicBLD-0.1.3-arm64-v8a.apk"><img src="docs/brand/android-0.1.2.webp" width="100%" alt="Скачать APK 0.1.3 · Android 8+ · ARM64 · 4,6 МБ"></a>
-</p>
+| Платформа | Скачать 0.2.0 | Как установить |
+|---|---|---|
+| Windows 10 и 11 · x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) · [Переносимая версия](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Portable.zip) | [Windows](desktop/README.md) |
+| Linux · x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/yamusic-bld_0.2.0-18_amd64.deb) · [Архив tar.gz](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Linux-x86_64.tar.gz) | [Linux](desktop/packaging/linux/README.md) |
+| Android 8+ · ARM64 | [APK для телефона](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-arm64-v8a.apk) | [Android](docs/ANDROID.md) |
 
-<p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17">Релиз 0.1.3</a> ·
-  <a href="docs/ANDROID.md">Установка</a> ·
-  <a href="CHANGELOG.md">История версий</a>
-</p>
+[Страница выпуска](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18) · [История версий](CHANGELOG.md) · [Сборка из исходников](docs/BUILD.md)
 
-**С 0.1.2 и 0.1.2f1** открой «Обновления» и нажми «Проверить обновления». Если GitHub ещё не вернул новый выпуск, [скачай APK](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.1.3-build17/YandexMusicBLD-0.1.3-arm64-v8a.apk) и открой его через «Загрузки» Android. Удалять BLD не нужно.
+## Музыка на компьютере
 
-## Что нового в 0.1.3
+Перетащи папку с музыкой в окно BLD. Треки с компьютера можно слушать без интернета и входа в аккаунт. Чтобы открыть «Мою волну», лайки и плейлисты, войди через Яндекс ID.
 
-**Музыка в файловом менеджере.** На Android 10 и новее новые треки по умолчанию сохраняются в `Music/BLD`. Плеер читает тот же файл, который можно открыть в другом приложении. [Как устроены папки](docs/ANDROID.md#куда-сохраняются-треки).
+- В поиске есть треки, исполнители, альбомы и плейлисты.
+- В плеере можно открыть очередь, текст трека и эквалайзер. Для мини-плеера нажми **Ctrl + M**.
+- Жидкий металл реагирует на музыку. Движение можно отключить в настройках.
 
-**Номера версий.** Обновления теперь поддерживают четыре числовые части и буквенный суффикс. Например, клиент распознаёт номера 0.1.3f1, 0.1.3.1 и 0.1.3.1F2.
+[Клавиши управления и форматы](desktop/README.md#первое-прослушивание)
 
-[Замеры 0.1.2 и 0.1.1](docs/RESULTS.md) · [Все изменения](CHANGELOG.md)
+## Музыка на телефоне
+
+В истории у 0.2.0 стоит «Только ПК». На Android обновился номер сборки и появилась поддержка зеркала для обновлений и объявлений. Открой «Обновления» и нажми «Проверить обновления» или установи новый APK поверх предыдущего.
+
+На Android 10 и новее новые треки по умолчанию сохраняются в `Music/BLD`. Плеер читает тот же файл, который можно открыть в другом приложении. [Как устроены папки](docs/ANDROID.md#куда-сохраняются-треки).
 
 <p align="center">
   <a href="docs/screens/home.png"><img src="docs/screens/home.png" width="31%" alt="Моя волна"></a>
@@ -36,7 +40,7 @@
   <sub>Тестовые данные · Главная из 0.1.1, плеер и качество из 0.1.0</sub>
 </p>
 
-## Первый запуск
+### Первый запуск на Android
 
 - **Свои треки.** Открой «Коллекция» → «На устройстве» → «Добавить музыку». Выбери песни или папку.
 - **Каталог Яндекса.** В профиле нажми «Войти через Яндекс» и введи код на [ya.ru/device](https://ya.ru/device). Для каталога нужны подходящая подписка и доступ к сервису в твоём регионе.
@@ -46,12 +50,16 @@
 
 В [истории версий](CHANGELOG.md) собраны все десять тестовых сборок от CBT1 до [CBT10 P1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10p1-build13). После CBT4 вышла сразу CBT6. В приложении без сети доступна история основных выпусков.
 
-[Выпуск 0.1.2](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2-build15) · [Выпуск 0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14) · [Выпуск 0.1.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases)
+[Выпуск 0.1.3](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17) · [Выпуск 0.1.2](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2-build15) · [Выпуск 0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14) · [Выпуск 0.1.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases)
 
 </details>
 
 <details>
 <summary><b>Как сообщить об ошибке</b></summary>
+
+На ПК укажи систему, версию BLD, источник музыки и шаги для повтора в [сообщении об ошибке](https://github.com/ExtraTools/YandexMusicBLD/issues/new). Скрой персональные данные.
+
+На Android доступны подробные журналы.
 
 1. Открой «Профиль» → «Настройки» → [«Журнал событий»](docs/LOGS.md). На экране видно до 100 событий. «Сохранить TXT» выгружает весь сохранившийся журнал.
 2. Для [сообщения об ошибке](https://github.com/ExtraTools/YandexMusicBLD/issues/new) укажи версию Android, время сбоя по Москве и шаги для повтора. Прикладывай только нужные строки без личных данных.

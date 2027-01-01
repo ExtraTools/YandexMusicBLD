@@ -72,19 +72,35 @@ fn shaLabel(s:str) -> bool {
     true
 }
 // GitHub renders Markdown. Inside the app keep the short changelog only.
-fn releaseBullets(input:str) -> str {
+struct ReleaseBody {
+    notes:str,
+    platform:str,
+}
+fn releaseBody(input:str) -> ReleaseBody {
+    // Older unmarked release bodies belong to Android. A platform describes
+    // the notes only, never which package may be installed.
+    let platform="android"
     let list=Vec.new<str>()
     for line in input.replace("\r","").split("\n") {
         let t=line.trim()
+        if t=="<!-- bld:pc -->" || t=="<!-- bld:all -->" || t=="<!-- bld:android -->" {
+            platform=if t=="<!-- bld:pc -->" { "pc" } else if t=="<!-- bld:all -->" { "all" } else { "android" }
+            // Drop Markdown links and introductory text above the change list.
+            list=Vec.new<str>()
+            continue
+        }
         if t.starts_with("<!-- /bld") || t.starts_with("## Установка") || t=="---" { break }
         if t.is_empty() || t.starts_with("#") || t.starts_with("<!--") || t.starts_with("[") { continue }
         let body=if t.starts_with("- ") || t.starts_with("* ") { t[2..].clone() } else { t.clone() }
         list.push(body.replace("**","").replace("\t"," ").trim().clone())
         if list.len()>=25 { break }
     }
-    std.text.join(list," • ")
+    ReleaseBody { notes:std.text.join(list," • "), platform:platform }
 }
-fn parseRelease(v:std.json.Cursor,build:u64) -> str fails { std.json.Bad } {
+fn releaseBullets(input:str) -> str {
+    releaseBody(input).notes
+}
+fn parseRelease(v:std.json.Cursor,build:u64,platforms:bool) -> str fails { std.json.Bad } {
     if v.bool_or("draft",true)? { return "" }
     // A numeric tag can already exist while GitHub still marks it as a preview.
     // Preview notes are bundled locally and must never trigger an automatic update.
@@ -97,7 +113,8 @@ fn parseRelease(v:std.json.Cursor,build:u64) -> str fails { std.json.Bad } {
     let code=std.num.parse_u64(pair[1]) ?? 0
     let key=versionRank(version,false)
     if code==0 || key.base==0 { return "" }
-    let notes=releaseBullets(v.field("body")?.as_str() ?? "")
+    let body=releaseBody(v.field("body")?.as_str() ?? "")
+    let notes=body.notes
     if stringField(v,"html_url")!="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/$tag" { return "" }
     let files=v.field("assets")?
     let apk="YandexMusicBLD-$version-arm64-v8a.apk"
@@ -115,7 +132,8 @@ fn parseRelease(v:std.json.Cursor,build:u64) -> str fails { std.json.Bad } {
     }
     if apkInfo.is_empty() { return "" }
     let clipped=if notes.len()>3000 { notes[..notes.floor_char_boundary(3000)].clone() } else { notes.clone() }
-    "$version\t$code\t$tag\t$apkInfo\t$small\t$clipped"
+    let record="$version\t$code\t$tag\t$apkInfo\t$small\t$clipped"
+    if platforms { "$record\t${body.platform}" } else { record }
 }
 fn releaseList(s:Map<str,str>) -> str fails { std.json.Bad } {
     let data=std.bytes.of_str(val(s,"json"))
@@ -123,9 +141,10 @@ fn releaseList(s:Map<str,str>) -> str fails { std.json.Bad } {
     let result=""
     let version=versionRank(val(s,"version"),true)
     let build=n(s,"build")
+    let platforms=yes(s,"platforms")
     loop {
         let .Some(row)=list.next_elem()? else { break }
-        let r=parseRelease(row,build) ?? ""
+        let r=parseRelease(row,build,platforms) ?? ""
         if r=="" { continue }
         let parts=r.split("\t")
         let code=std.num.parse_u64(parts[1]) ?? 0
@@ -150,7 +169,7 @@ test "only an explicit choice can override automatic patch savings" {
 }
 fn updatePanel(s:Map<str,str>) -> str {
     let ui=head("Обновления","back","releaseSettings")
-    let installed=if versionRank(val(s,"version"),true).base>0 { val(s,"version") } else { "0.1.3" }
+    let installed=if versionRank(val(s,"version"),true).base>0 { val(s,"version") } else { "0.2.0" }
     let fresh=val(s,"nextVersion")
     let available=yes(s,"available") && versionAfter(versionRank(fresh,false),versionRank(installed,true))
     let number=if available { fresh.clone() } else { installed.split("cbt")[0].clone() }
@@ -255,6 +274,16 @@ test "release parser rejects drafts, numeric previews and a different channel" {
     let raw=r#"[{"draft":false,"tag_name":"v0.1.1-build3","html_url":"https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build3","body":"Фикс","assets":[{"name":"YandexMusicBLD-0.1.1-arm64-v8a.apk","size":300,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}]"#
     let req="op\treleases\nversion\t0.1.0\nbuild\t2\njson\t"
     assert dispatch("$req$raw\n").starts_with("upgrade\t0.1.1\t3\t")
+    let scope=req.replace("json","platforms\t1\njson")
+    let pc=raw.replace("Фикс",r#"**BLD** [APK](https://github.com/)\r\n<!-- bld:pc -->\r\n- Плеер\n- Поиск\n<!-- /bld:pc -->\nУстановка"#)
+    let row=dispatch("$scope$pc\n")
+    assert row.starts_with("upgrade\t0.1.1\t3\t") && row.ends_with("\tПлеер • Поиск\tpc\n")
+    assert dispatch("$req$pc\n").ends_with("\tПлеер • Поиск\n")
+    assert dispatch("$scope$raw\n").ends_with("\tФикс\tandroid\n")
+    let shared=pc.replace("bld:pc","bld:all").replace("0.1.1","0.2.0F2")
+    assert dispatch("$scope$shared\n").ends_with("\tПлеер • Поиск\tall\n")
+    let desktop=pc.replace("arm64-v8a.apk","Windows-x64-Setup.exe")
+    assert dispatch("$scope$desktop\n")==""
     let draft=raw.replace("false","true")
     assert dispatch("$req$draft\n")==""
     let preview=raw.replace("false",r#"false,"prerelease":true"#)

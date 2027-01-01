@@ -1,0 +1,159 @@
+namespace bld
+
+// Remember exact IDs. Reordering the feed must not resurrect old stories.
+fn sawPost(ids:str,id:str) -> bool {
+    id!="" && (",$ids,").contains(",$id,")
+}
+fn rememberPost(ids:str,id:str) -> str {
+    if id.len()>80 || !validKey(id.replace(".","-")) {return ids.clone()}
+    let result=id.clone()
+    let count=1u64
+    for key in ids.split(",") {
+        if count>=64 {break}
+        if key==id || key.len()>80 || !validKey(key.replace(".","-")) || sawPost(result,key) {continue}
+        result.push(",$key")
+        count=count+1
+    }
+    result
+}
+fn hasUnread(rows:str,ids:str) -> bool {
+    for row in rows.lines() {
+        let (id,rest)=pcPair(row,9)
+        if rest!="" && !sawPost(ids,id) {return true}
+    }
+    false
+}
+fn readPost(mut s:PcState) needs { Host } {
+    if s.noticeId=="" {return}
+    let id=s.noticeId.clone()
+    s.readNotice=rememberPost(s.readNotice,id)
+    s.unread=hasUnread(s.newsRows,s.readNotice)
+    s.noticeId=""
+    s.noticeLines=Vec.new<str>()
+    s.noticeOffset=0
+    savePc(s)
+}
+// Measure once on open. Split long unbroken words at UTF-8 boundaries.
+fn articleLines(body:str) -> Vec<str> needs { Host } {
+    let lines=Vec.new<str>()
+    for block in body.split(postBreak()) {
+        if block.trim()=="" {continue}
+        let current=""
+        for word in block.split(" ") {
+            if word=="" {continue}
+            let candidate=if current=="" {word.clone()} else {"$current $word"}
+            if measure(candidate,17,0)<=466 {
+                current=candidate.clone()
+                continue
+            }
+            if current!="" {lines.push(current.clone())}
+            current=word.clone()
+            while measure(current,17,0)>466 {
+                let from=1u64
+                let last=std.num.min(current.len(),1024)
+                while from<last {
+                    let half=(from+last+1)/2
+                    if measure(current[..current.floor_char_boundary(half)].clone(),17,0)<=466 {from=half}
+                    else {last=half-1}
+                }
+                let at=current.floor_char_boundary(from)
+                if at==0 || at>=current.len() {break}
+                lines.push(current[..at].clone())
+                current=current[at..].clone()
+            }
+        }
+        if current!="" {lines.push(current)}
+    }
+    lines
+}
+fn openPost(mut s:PcState,item:u64) needs { Host } {
+    let rows=s.newsRows.lines()
+    if item>=rows.len() {return}
+    let fields=rows[item].split("\t")
+    if fields.len()<5 {return}
+    s.noticeId=fields[0].clone()
+    s.noticeKind=fields[1].clone()
+    s.noticeAction=fields[2].clone()
+    s.noticeTitle=fields[3].clone()
+    s.noticeLines=articleLines(fields[4])
+    s.noticeOffset=0
+    s.overlay="notice"
+    s.selected=false
+    s.focus=""
+}
+fn applyNews(mut s:PcState,text:str,cached:bool) needs { Host } {
+    if s.overlay=="notice" {
+        let present=false
+        for line in text.lines() {
+            if line.starts_with("${s.noticeId}\t") {present=true}
+        }
+        if !present {s.overlay=""
+            s.noticeId=""
+            s.noticeLines=Vec.new<str>()}
+    }
+    s.newsRows=text.clone()
+    s.newsOffline=cached
+    s.unread=hasUnread(text,s.readNotice)
+    if cached || !s.notices || !s.unread || s.page=="welcome" || s.page=="news" ||
+        s.mini || s.hidden || s.overlay!="" || s.focus!="" {return}
+    let rows=text.lines()
+    for i in 0..rows.len() {
+        let (id,_info)=pcPair(rows[i],9)
+        if !sawPost(s.readNotice,id) {openPost(mut s,i)
+            break}
+    }
+}
+fn fromCachePc(mut s:PcState,snapshot:str) needs { Host } {
+    if s.newsRows!="" && !s.newsOffline {return}
+    let (stamp,body)=pcPair(snapshot,10)
+    let now=Host.get(8).to_u64()
+    let fetched=pcInt(stamp)
+    if fetched==0 || fetched>now || now-fetched>604800 {return}
+    let platform=if s.win {"windows"} else {"linux"}
+    let rows=pcNewsForBuild(body,platform,"0.2.0",18,now,"")
+    if rows!="!malformed" {applyNews(mut s,rows,true)}
+}
+fn postHeight(s:PcState) -> i32 {
+    clampPc(243+s.noticeLines.len().to_i32()*25,316,clampPc(s.height-78,340,630))
+}
+fn postRange(s:PcState) -> i32 {
+    clampPc(s.noticeLines.len().to_i32()*25-(postHeight(s)-243),0,1000000)
+}
+fn postPanel(s:PcState,tx:i32,y:i32,w:i32,h:i32) needs { Host } {
+    let top=y+149
+    let visible=h-243
+    let maxOffset=postRange(s)
+    let offset=clampPc(s.noticeOffset,0,maxOffset)
+    Host.clip(tx+w-251,y+1,196,78)
+    hero(s,tx+w-251,y-9,196)
+    Host.clip(0,0,s.width,s.height)
+    let _end=paragraphs(s.noticeTitle,tx,y+98,w-20,2,21,s.c.text)
+    Host.clip(tx,top,w,visible)
+    for i in 0..s.noticeLines.len() {
+        let py=top+12+i.to_i32()*25-offset
+        if py>top+visible+16 {break}
+        if py>=top-16 {put(s.noticeLines[i],tx,py,w-21,17,0,s.c.quiet)}
+    }
+    Host.clip(0,0,s.width,s.height)
+    if maxOffset>0 {
+        let length=clampPc(visible*visible/(visible+maxOffset),19,visible)
+        let slide=(visible-length)*offset/maxOffset
+        solid(tx+w-5,top,4,visible,2,s.c.rule)
+        solid(tx+w-5,top+slide,4,length,2,s.c.quiet)
+    }
+    let label=match s.noticeAction {"windows"=>"Открыть на GitHub","updates" | "history"=>"К обновлениям",_=>"Понятно",}
+    button(s,"offer",label,"",tx,y+h-49,w,46,true)
+}
+
+test "read items survive reordering, exact ids, cap and duplicates" {
+    let first=rememberPost("a,feature-v1","feature-v11")
+    assert first=="feature-v11,a,feature-v1"
+    assert rememberPost(first,"a")=="a,feature-v11,feature-v1"
+    assert !sawPost(first,"feature")
+    assert !hasUnread("a\tnews\nfeature-v1\tnews",first)
+    assert hasUnread("feature-v1\tnews\nfeature-v2\tnews",first)
+    let ids=""
+    for i in 1..68 {ids=rememberPost(ids,"b$i")}
+    assert ids.split(",").len()==64
+    assert sawPost(ids,"b67") && !sawPost(ids,"b1")
+}

@@ -1,0 +1,138 @@
+namespace bld
+fn profileReceived(mut s:PcState,body:str) needs { Host } {
+    let v=body.split("\t")
+    if v.len()<2 || v[0]=="" {return}
+    s.uid=v[0].clone()
+    s.user=v[1].clone()
+    s.name=if v.len()>2 && v[2]!="" {v[2].clone()} else {s.user.clone()}
+    s.avatarAt=0
+    if v.len()>3 {s.avatar=v[3].clone()}
+    savePc(s)
+    s.authPending=false
+    s.code=""
+    s.overlay=""
+    if s.page=="welcome" || s.page=="profile" || s.page=="library" && !s.playing {
+        cloudAction(mut s,"wave","")
+    }
+    s.likesPending=Host.send("job.favorites","0\t")>0
+}
+fn cloudAnswer(mut s:PcState,action:str,id:u64,status:u64,body:str) needs { Host } {
+    match action {
+        "scan"=>scanResult(mut s,id,status,body),
+        "updates" | "updatesGit" | "news" | "newsGit"=>publicPc(mut s,action,status,body),
+        "fetch"=>finishCatalog(mut s,id,status,body),
+        "extend"=>extendDone(mut s,id,status,body),
+        "continue"=>finishTailPc(mut s,id,status,body),
+        "login" | "restore"=>{
+            if action=="login" && !s.authPending {return}
+            s.authPending=false
+            if status==0 {profileReceived(mut s,body)}
+            else if action=="login" {
+                s.code=""
+                s.authProblem=if status==9 {"Срок действия кода истёк"} else {pcIssue(status)}
+            } else if status!=2 && status!=11 {notifyPc(mut s,pcIssue(status))}
+        },
+        "logout"=>if status!=0 {notifyPc(mut s,"Не удалось удалить токен из системного хранилища")},
+        "stream"=>if id==s.playId && id>0 && (s.waiting || s.partialId==id) && hasSong(s) {
+            let partial=s.partialId==id
+            let opened=partial && s.ready
+            let broken=opened && Host.audio(0)==4
+            let retry=partial && (!s.ready || broken)
+            let play=s.waiting || broken && s.playing
+            if broken {s.retryPosition=s.position}
+            s.partialId=0
+            s.waiting=false
+            if status==0 && body!="" {
+                let item=s.order[s.at]
+                if s.streamQuality==s.quality {s.songs[item].path=body.clone()}
+                if (play || retry) && (Host.send("audio.open",body)==0 || !startDecoderPc(mut s,play)) {
+                    s.ready=false
+                    s.playing=false
+                    notifyPc(mut s,"Не удалось запустить аудио")
+                }
+            } else {
+                if opened {emit("audio.close","")
+                    s.ready=false
+                    s.playing=false}
+                if status!=1 {notifyPc(mut s,pcIssue(status))}
+            }
+        },
+        "preload"=>if status==0 && id==s.preloadId && id>0 && s.preloadTrack<s.songs.len() && s.uid!="" {
+            if !s.songs[s.preloadTrack].local {s.songs[s.preloadTrack].path=body.clone()}
+        },
+        "like"=>if id<s.songs.len() {
+            if s.songs[id].pendingLike && status==0 {
+                let value=!s.songs[id].liked
+                s.songs[id].liked=value
+                s.likes.insert(s.songs[id].id.clone(),value)
+                let fresh=Vec.new<str>()
+                if value {fresh.push(s.songs[id].id.clone())}
+                for key in s.likedIds {if key!=s.songs[id].id {fresh.push(key.clone())}}
+                s.likedIds=move fresh
+                if !value && viewPage(s)=="favorites" {
+                    let list=Vec.new<u64>()
+                    for current in s.shown {if current!=id {list.push(current)}}
+                    s.shown=move list
+                    s.totalMs=rowTotal(s)
+                }
+            } else if status!=0 {notifyPc(mut s,pcIssue(status))}
+            s.songs[id].pendingLike=false
+        },
+        "favorites"=>if s.uid!="" {
+            s.likesPending=false
+            if status==0 {
+                s.likesLoaded=true
+                s.likedIds=Vec.new<str>()
+                s.likes=Map.new<str,bool>()
+                for raw in body.lines() {
+                    if musicTrackId(raw) {
+                        s.likes.insert(raw.clone(),true)
+                        s.likedIds.push(raw.clone())
+                    }
+                }
+                for song in mut s.songs {
+                    if !song.local {song.liked=s.likes.get(song.id) ?? false}
+                }
+                if viewPage(s)=="favorites" {likedPc(mut s)}
+            } else if viewPage(s)=="favorites" {
+                s.cloudLoading=false
+                s.cloudProblem=pcIssue(status)
+            }
+        },
+        "lrc" | "words"=>if id==s.lyricId && id!=0 {
+            if action=="words" && (status!=0 || body=="") && s.lyricState=="loading" && hasSong(s) {
+                s.lyricState="fallback"
+                emit("job.words","$id\t${s.songs[s.order[s.at]].id}\tTEXT")
+            } else if status==0 {pcReadLyrics(mut s,body)}
+            else {s.lyricState="empty"}
+        },
+        _=>{},
+    }
+}
+fn backgroundPc(mut s:PcState,action:str,value:str) needs { Host } {
+    if action=="tile" || action=="miss" {
+        let (kind,number)=pcPair(value,58)
+        let id=pcInt(number)
+        let until=if action=="miss" {s.now+90000} else {0u64}
+        if kind=="card" {
+            for c in mut s.cards {if c.serial==id {c.tile=until}}
+        } else if kind=="entity" {
+            if s.coverId==id {s.entityTile=until}
+        } else if kind=="portrait" {s.avatarAt=until}
+        else if id<s.songs.len() {
+            if kind=="large" {s.songs[id].large=until}
+            else {s.songs[id].tile=until}
+        }
+        return
+    }
+    if action=="authCode" && s.authPending {
+        let (code,_ttl)=pcPair(value,9)
+        s.code=code.clone()
+        return
+    }
+    if action.starts_with("result.") {
+        let (info,body)=pcPair(value,10)
+        let (item,status)=pcPair(info,9)
+        cloudAnswer(mut s,action[7..],pcInt(item),pcInt(status),body)
+    }
+}

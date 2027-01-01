@@ -1,0 +1,17 @@
+Яндекс Музыка BLD для Linux x86_64
+
+Распакуйте архив целиком. Запускайте ./yamusic-bld без sudo.
+Оставьте каталоги assets и licenses рядом с исполняемым файлом.
+
+Для добавления приложения в меню текущего пользователя выполните
+    python3 shortcut.py --install
+Перед перемещением или удалением этой копии уберите ярлык
+    python3 shortcut.py --remove
+
+Необходимы glibc от @GLIBC@, X11 либо XWayland, libX11, libcurl с OpenSSL,
+OpenSSL 3 и системные корневые сертификаты. Для аудио нужен PulseAudio
+(подходит PipeWire с pipewire-pulse) или ALSA. Декодер встроен.
+
+Для защищённого хранения сеанса нужны libsecret и работающий Secret Service.
+Для выбора папки в диалоге установите zenity или kdialog. Для открытия
+ссылок нужен xdg-open из пакета xdg-utils. Лицензии находятся в licenses.

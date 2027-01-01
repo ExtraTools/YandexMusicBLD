@@ -25,11 +25,14 @@ import static app.local.yandexmusicbld.Main.W;
 
 final class News {
     private static final String FEED="https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/main/announcement-v2.json";
-    private static final String WINDOWS="https://github.com/ExtraTools/YandexMusicRS/releases/latest";
+    private static final String WINDOWS="https://github.com/ExtraTools/YandexMusicBLD/releases";
     private static final ExecutorService serial=Workers.pool("news",1);
     private static final long MAX_AGE=7L*24*60*60*1000;
     private long next;
-    private boolean fetching;
+    private boolean fetching,manualPending;
+    private static final long REFRESH=20*60_000L,RETRY=3*60_000L;
+    private final Runnable poll=()->check(false);
+    private List<Entry> deferred;
     private final Main host;
     private Dialog pop;
     private boolean offered,scheduled,fromUpdates;
@@ -97,8 +100,30 @@ final class News {
         if(obj.isNull(key))return fallback;
         return OffsetDateTime.parse(obj.optString(key)).toEpochSecond();
     }
+    // Do not let optString/optLong/optBoolean turn malformed targeting
+    // into an unconditional announcement or a successful empty response.
+    private static final String[] STRINGS={"id","title","body","html","kind","action","platform",
+        "min_version","max_version","poster","poster_description"};
+    private static int limit(JSONObject item,String key,int fallback)throws IOException{
+        if(!item.has(key))return fallback;
+        Object v=item.opt(key);
+        if(!(v instanceof Integer)||((Integer)v)<1)throw new IOException();
+        return (Integer)v;
+    }
+    private static void validate(JSONObject item)throws Exception{
+        for(String key:STRINGS)if(item.has(key)&&!(item.opt(key) instanceof String))throw new IOException();
+        if(!item.getString("id").matches("[A-Za-z0-9._-]{1,80}")||item.getString("title").trim().isEmpty()
+            ||item.has("enabled")&&!(item.opt("enabled") instanceof Boolean)
+            ||limit(item,"min_build",1)>limit(item,"max_build",Integer.MAX_VALUE)
+            ||!item.optString("platform").matches("|android|all|desktop|pc|windows|linux")
+            ||!item.optString("kind","info").matches("info|news|important")
+            ||!item.optString("action").matches("|history|updates|windows"))throw new IOException();
+    }
     static List<Entry> parse(String json,boolean manual)throws Exception{
+        UpdateMirror.document(json,'{');
         JSONObject feed=new JSONObject(json);
+        if(!(feed.opt("enabled") instanceof Boolean)||feed.has("items")&&!(feed.opt("items") instanceof JSONArray))
+            throw new IOException();
         ArrayList<Entry> list=new ArrayList<>();
         if(!feed.getBoolean("enabled"))return list;
         JSONArray items=feed.has("items")?feed.getJSONArray("items"):new JSONArray().put(feed);
@@ -107,10 +132,12 @@ final class News {
         List<String> hidden=Arrays.asList(get("readNews").split(","));
         Set<String> seen=new HashSet<>();
         int build=Updates.build();String version=Updates.name();
-        for(int i=0;i<items.length()&&list.size()<6;i++){
+        for(int i=0;i<items.length();i++){
             JSONObject obj=items.getJSONObject(i);
+            validate(obj);
             String key=obj.getString("id");
             if(!seen.add(key))throw new IOException();
+            if(list.size()==6)continue;
             String decision=call("notice","id",key,"enabled",obj.optBoolean("enabled",true)?1:0,
                 "kind",obj.optString("kind","info"),"action",obj.optString("action"),"title",obj.optString("title"),
                 "minVersion",obj.optString("min_version"),"maxVersion",obj.optString("max_version"),
@@ -128,19 +155,29 @@ final class News {
     }
     void check(boolean manual){
         if(host.checkSelfPermission("android.permission.INTERNET")!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
-        if(fetching||!manual&&(!on("announcements")||!host.page.equals("home")||System.currentTimeMillis()<next))return;
-        fetching=true;long now=System.currentTimeMillis(),began=Journal.now();
-        if(manual)host.toast("Проверяем новости…");
+        if(!manual&&(!host.active||!on("announcements")||!host.page.equals("home")||pop!=null))return;
+        if(manual&&!manualPending){manualPending=true;host.toast("Проверяем новости…");}
+        if(fetching)return;
+        long now=System.currentTimeMillis();
+        host.h.removeCallbacks(poll);
+        if(!manual&&now<next){
+            host.h.postDelayed(poll,Math.min(next-now,REFRESH));
+            return;
+        }
+        fetching=true;long began=Journal.now();
         serial.execute(()->{
             AtomicFile cache=new AtomicFile(new File(app.getCacheDir(),"news.json"));
             List<Entry> rows=Collections.emptyList();
             boolean fresh=false;
             try{
                 if(on("offline"))throw new InterruptedIOException();
-                HttpsURLConnection cn=Net.publicData(FEED);
-                String raw;
-                try{raw=Net.read(cn.getInputStream(),1550000);}finally{cn.disconnect();}
-                rows=parse(raw,true);fresh=true;
+                UpdateMirror.Feed<List<Entry>> feed=UpdateMirror.prefer(Updates.mirror(),()->on("offline"),site->{
+                    Net.guard();
+                    HttpsURLConnection cn=site==null?Net.publicData(FEED):site.open(UpdateMirror.NEWS);
+                    return UpdateMirror.feed(cn,1550000,()->on("offline"),raw->parse(raw,true));
+                },unused->false);
+                String raw=feed.raw;
+                rows=feed.value;fresh=true;
                 try{write(cache,raw);}catch(IOException e){Journal.error("news_error","cache",e,began);}
             }catch(Exception e){
                 if(!on("offline"))Journal.error("news_error","feed",e,began);
@@ -150,13 +187,17 @@ final class News {
             Journal.operation("news_result",fresh?"online":"cached",rows.size(),Journal.span(began));
             List<Entry> items=rows;boolean ok=fresh;
             Net.ui.post(()->{
-                fetching=false;next=now+(ok?1200000:180000);
-                if(host.isDestroyed())return;
+                fetching=false;next=System.currentTimeMillis()+(ok?REFRESH:RETRY);
+                boolean show=manualPending;manualPending=false;
+                if(host.isDestroyed()||host.isFinishing())return;
+                // Keep the open card and its pager stable until dismissal.
+                if(pop!=null){deferred=items;return;}
                 accept(items);
                 if(!host.active)return;
                 String page=host.page;
                 if(page.equals("home")||page.equals("updates"))host.changed();
-                if(!manual)return;
+                if(page.equals("home")&&on("announcements"))check(false);
+                if(!show)return;
                 if(!available())host.toast(ok?"Новых объявлений нет":"Лента Alpha пока недоступна");
                 else reveal(true);
             });
@@ -217,7 +258,9 @@ final class News {
         scheduled=false;
         if(canOffer()&&!fetching&&host.hasWindowFocus())reveal(false);
     }
-    void cancelDelay(){host.h.removeCallbacks(delayed);scheduled=false;}
+    void cancelDelay(){
+        host.h.removeCallbacks(delayed);host.h.removeCallbacks(poll);scheduled=false;
+    }
     void destroy(){cancelDelay();if(pop!=null){pop.setOnDismissListener(null);pop.dismiss();pop=null;}}
     void reveal(boolean archive){
         if(pop!=null||!host.active||host.isFinishing())return;
@@ -246,7 +289,7 @@ final class News {
         d.setCanceledOnTouchOutside(true);
         d.setOnDismissListener(x->{
             if(pop!=d)return;
-            pop=null;accept(items);
+            pop=null;accept(deferred==null?items:deferred);deferred=null;
             if(host.active&&!host.isFinishing()&&(host.page.equals("home")||host.page.equals("updates")))host.changed();
         });
         d.setOnKeyListener((dialog,key,event)->{
@@ -277,7 +320,8 @@ final class News {
         final String selected;
         final long next;
         Memory(News source){
-            entries=source.items;offered=source.offered;archive=source.fromUpdates;next=source.next;
+            entries=source.items;offered=source.offered;archive=source.fromUpdates;
+            next=source.deferred==null?source.next:0;
             selected=source.pop!=null&&source.index<entries.size()?entries.get(source.index).id:"";
         }
     }

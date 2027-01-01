@@ -1,0 +1,121 @@
+namespace bld
+fn profilePc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
+    pageTitle(s,"Профиль",x,y,w)
+    let top=y+76
+    let edge=clampPc(w/17,30,87)
+    let width=w-2*edge
+    let left=x+edge
+    let room=bottom-top-15
+    s.maxScroll=clampPc(485-room,0,5000)
+    s.scroll=clampPc(s.scroll,0,s.maxScroll)
+    let py=top-s.scroll
+    Host.clip(x,top,w,room)
+    let size=clampPc(w*63/100,340,635)
+    hero(s,x+w-size,py-size/9,size)
+    let cy=py+150
+    let key="portrait:${s.uid}"
+    solid(left,cy-45,90,90,45,0x9567fc)
+    solid(left+3,cy-42,84,84,42,s.c.page)
+    if !pic(key,left+6,cy-39,78,78,39) {
+        solid(left+6,cy-39,78,78,39,s.c.surface)
+        glyph("person",left+45,cy,34,s.c.text)
+        if s.avatar!="" && s.avatarAt<=s.now {
+            let url="https://avatars.yandex.net/get-yapic/${s.avatar}/islands-200"
+            let sent=Host.send("job.cover","$key\tlarge\t$url")
+            s.avatarAt=if sent>0 {s.now+90000} else {s.now+2000}
+        }
+    }
+    let area=clampPc(w*58/100-134,160,width-140)
+    put(s.name,left+109,cy-16,area,clampPc(w/29,22,38),2,s.c.text)
+    put(s.user,left+110,cy+22,area,17,1,s.c.quiet)
+    solid(left,py+236,width,174,18,s.c.surface)
+    preference(s,"favorites","Мне нравится","heart","",left+6,py+269,width-12)
+    preference(s,"playlists","Мои плейлисты","playlist","",left+6,py+323,width-12)
+    preference(s,"settings","Настройки","settings",themeTitle(s.theme),left+6,py+377,width-12)
+    button(s,"signout","Выйти из аккаунта","",left,py+452,187,41,false)
+    Host.clip(0,0,s.width,s.height)
+    scrollBar(s,top,bottom-16,x+w-12)
+}
+fn catalogTile(mut s:PcState,i:u64,x:i32,y:i32,d:i32) needs { Host } {
+    let artist=s.cards[i].kind=="artist"
+    let radius=if artist {d/2} else {15i32}
+    let key="card:${s.cards[i].serial}"
+    if Host.hot("card:$i")>0 {solid(x-8,y-8,d+16,d+75,20,s.c.hover)}
+    if !pic(key,x,y,d,d,radius) {
+        let color:[u32;5]=[0x493679,0x472750,0x124252,0x3e3349,0x334373]
+        solid(x,y,d,d,radius,color[i%5])
+        glyph(if artist {"person"} else {"disc"},x+d/2,y+d/2,d/3,0xe5e2ef)
+        if s.cards[i].art!="" && s.cards[i].tile<=s.now {
+            let art=s.cards[i].art.clone()
+            let sent=Host.send("job.cover","$key\tlarge\t$art")
+            s.cards[i].tile=if sent>0 {s.now+10000} else {s.now+1400}
+        }
+    }
+    let sub=if artist {"Исполнитель"} else if s.cards[i].subtitle!="" {s.cards[i].subtitle.clone()}
+         else if s.cards[i].kind=="album" {"Альбом"} else {"Плейлист"}
+    if artist {
+        center(s.cards[i].title,x,y+d+21,d,16,2,s.c.text)
+        center(sub,x,y+d+44,d,14,0,s.c.quiet)
+    } else {
+        put(s.cards[i].title,x+1,y+d+21,d-1,16,2,s.c.text)
+        put(sub,x+1,y+d+44,d-1,14,0,s.c.quiet)
+    }
+    click("card:$i",x-6,y-6,d+12,d+71)
+}
+fn catalogGrid(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
+    let n=clampPc((w+24)/178,3,12)
+    let cols=n.to_u64()
+    let pitch=clampPc((w+24)/n,98,253)
+    let d=pitch-24
+    let h=d+85
+    let rows=(s.cards.len()+cols-1)/cols
+    let room=bottom-y
+    if room<55 {return}
+    s.maxScroll=clampPc(rows.to_i32()*h-room,0,50000000)
+    s.scroll=clampPc(s.scroll,0,s.maxScroll)
+    let first=(s.scroll/h).to_u64()
+    let last=std.num.min(rows,first+(room/h).to_u64()+2)
+    Host.clip(x-8,y,w+16,room)
+    for row in first..last {
+        let sy=y+9+(row-first).to_i32()*h-s.scroll%h
+        for col in 0..cols {
+            let i=row*cols+col
+            if i>=s.cards.len() {break}
+            catalogTile(mut s,i,x+col.to_i32()*pitch,sy,d)
+        }
+    }
+    Host.clip(0,0,s.width,s.height)
+    scrollBar(s,y,bottom,x+w+17)
+}
+fn catalogPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
+    let search=s.page=="search"
+    let rows=search && s.section=="tracks"
+    pageTitle(s,if search {"Поиск"} else {"Мои плейлисты"},x,y,w)
+    if search {
+        textField(s,"query",s.query,"Трек, исполнитель или альбом",x+27,y+104,w-178)
+        button(s,"submit","Найти","",x+w-139,y+104,112,43,true)
+        let names=["Треки","Артисты","Альбомы","Плейлисты"]
+        let keys=["tracks","artists","albums","lists"]
+        let slot=[90i32,113,115,137]
+        let pos=x+27
+        for i in 0..4 {
+            let key=keys[i]
+            button(s,"category:$key",names[i],"",pos,y+163,slot[i],37,s.section==key)
+            pos=pos+slot[i]+9
+        }
+    }
+    if search {hitMore(s,x,y+39,w,bottom)}
+    let top=y+if search {202} else {85}
+    if rows && s.shown.len()>0 {
+        songList(mut s,x+20,top,w-40,bottom-12,false)
+    } else if !rows && s.cards.len()>0 {
+        catalogGrid(mut s,x+30,top-5,w-60,bottom-13)
+    } else {
+        s.maxScroll=0
+        let text=if s.cloudLoading {"Загружаем…"} else if s.cloudProblem!="" {s.cloudProblem.clone()}
+            else if search && s.previousQuery=="" {"Введите запрос и нажмите Enter"}
+            else if search {"Попробуйте другой запрос"} else {"В коллекции пока нет плейлистов"}
+        glyph(if search {"search"} else {"playlist"},x+w/2,(top+bottom)/2-25,42,s.c.faded)
+        emptyList(s,x+25,(top+bottom)/2+26,w-50,text)
+    }
+}

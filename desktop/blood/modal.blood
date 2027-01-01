@@ -1,0 +1,113 @@
+namespace bld
+fn listAction(s:PcState,key:str,label:str,icon:str,x:i32,y:i32,w:i32,selected:bool) needs { Host } {
+    if selected || Host.hot(key)>0 {solid(x,y-20,w,40,11,if selected {s.c.selection} else {s.c.hover})}
+    let ink=if selected {s.c.mark} else {s.c.text}
+    if icon!="" {glyph(icon,x+22,y,20,ink)}
+    let start=if icon!="" {44i32} else {14i32}
+    put(label,x+start,y,w-35-start,15,1,ink)
+    if selected {glyph("check",x+w-21,y,20,ink)}
+    click(key,x,y-20,w,40)
+}
+fn paragraphs(text:str,x:i32,y:i32,w:i32,maxLines:u64,size:i32,ink:u32) -> i32 needs { Host } {
+    let line=""
+    let bottom=y
+    let count=0u64
+    for part in text.split(" ") {
+        if part=="" {continue}
+        let candidate=if line=="" {part.clone()} else {"$line $part"}
+        if measure(candidate,size,0)>w && line!="" {
+            count=count+1
+            if count>=maxLines {put("$line…",x,bottom,w,size,0,ink)
+                return bottom}
+            put(line,x,bottom,w,size,0,ink)
+            bottom=bottom+size+7
+            line=part.clone()
+        } else {line=candidate.clone()}
+    }
+    if line!="" {put(line,x,bottom,w,size,0,ink)}
+    bottom
+}
+fn modal(s:PcState) needs { Host } {
+    let name=s.overlay.clone()
+    if name=="" || s.mini {return}
+    let width=match name {"eq"=>635i32,"folder" | "notice"=>548,"sign"=>472,"track"=>368,_=>394,}
+    let height=match name {"eq"=>550i32,"sign"=>362,"notice"=>postHeight(s),"folder"=>274,"logout"=>240,
+        "track"=>if s.menuItem<s.songs.len() && s.songs[s.menuItem].local {273} else {399},
+        "timer"=>394,"quality"=>278,"volumeOpen"=>135,_=>222,}
+    let title=match name {
+        "sign"=>"Вход через Яндекс","folder"=>"Папка с музыкой","eq"=>"Эквалайзер",
+        "timer"=>"Таймер сна","logout"=>"Выйти из аккаунта?","quality"=>"Качество звука",
+        "volumeOpen"=>"Громкость","track"=>"О треке","notice"=>if s.noticeKind=="important" {"Важное"} else {"Новости BLD"},_=>"",}
+    let x=(s.width-width)/2
+    let y=(s.height-height)/2
+    let cx=s.width/2
+    let tx=x+26
+    let w=width-52
+    Host.box(0,0,s.width,s.height,0,0x000000,if s.c.light {90} else {171})
+    click("dismiss",0,0,s.width,s.height)
+    solid(x-1,y-1,width+2,height+2,24,s.c.rule)
+    solid(x,y,width,height,23,s.c.surface)
+    Host.hit("surface",x,y,width,height,0)
+    put(title,tx,y+37,w-46,23,2,s.c.text)
+    circleBtn(s,"dismiss","close",x+width-36,y+37,34,20,4)
+    if name=="sign" {
+        if s.code!="" {
+            center("Введите код на ya.ru/device",tx,y+91,w,17,0,s.c.quiet)
+            center(s.code,tx,y+151,w,43,2,s.c.mark)
+            button(s,"openCode","Открыть Яндекс ID","link",tx,y+231,w,50,true)
+            button(s,"copyCode","Скопировать код","",tx,y+293,w,47,false)
+        } else if s.authProblem!="" {
+            let _line=paragraphs(s.authProblem,tx,y+111,w,3,17,s.c.quiet)
+            button(s,"sign","Повторить","refresh",tx,y+237,w,49,true)
+            button(s,"dismiss","Закрыть","",tx,y+295,w,46,false)
+        } else {
+            center("Получаем код входа…",tx,y+154,w,19,1,s.c.quiet)
+            button(s,"dismiss","Отмена","",tx,y+274,w,46,false)
+        }
+    } else if name=="logout" {
+        let _line=paragraphs("Музыка с компьютера и настройки останутся на этом устройстве.",tx,y+92,w,3,15,s.c.quiet)
+        button(s,"logoff","Выйти","",tx,y+183,w,44,true)
+    } else if name=="folder" {
+        put("Укажите путь или перетащите папку в окно",tx,y+87,w,16,0,s.c.quiet)
+        textField(s,"path",s.edited,"Путь к папке",tx,y+135,w)
+        button(s,"useFolder","Открыть","folder",tx,y+211,w,46,true)
+    } else if name=="quality" {
+        let labels=["Экономное","Оптимальное","Высокое","Без потерь"]
+        let keys=["low","normal","high","lossless"]
+        for i in 0..4 {
+            listAction(s,"qualitySet:${keys[i]}",labels[i],"",x+15,y+93+i.to_i32()*44,width-30,s.quality==keys[i])
+        }
+    } else if name=="eq" {
+        let options=presets().lines()
+        listAction(s,"eqSet:0","Выключен","",x+14,y+88,width/2-18,s.eq==0)
+        for i in 1..options.len() {
+            if i>=22 {break}
+            let label=options[i].split("\t")[0]
+            listAction(s,"eqSet:${i+1}",label,"",x+14+(i/11).to_i32()*(width/2-8),y+88+(i%11).to_i32()*42,width/2-18,s.eq==i+1)
+        }
+    } else if name=="timer" {
+        let desc=if s.sleepUntil>s.now {"Осталось ${sleepClock((s.sleepUntil-s.now)/1000)}"} else if s.sleepEnd {"До конца текущего трека"} else {"Когда остановить музыку"}
+        put(desc,tx,y+80,w,15,0,s.c.quiet)
+        let periods=[15u64,30,45,60]
+        for i in 0..4 {listAction(s,"timerSet:${periods[i]}","${periods[i]} минут","history",x+16,y+125+i.to_i32()*43,width-32,false)}
+        listAction(s,"timerSet:end","В конце трека","note",x+16,y+298,width-32,s.sleepEnd)
+        listAction(s,"timerSet:0","Выключить таймер","close",x+16,y+342,width-32,false)
+    } else if name=="volumeOpen" {
+        pcSound(s,tx+35,y+88,w-100)
+        rightLabel("${s.volume}%",x+width-78,y+88,50,14,1,s.c.quiet)
+    } else if name=="track" && s.menuItem<s.songs.len() {
+        let track=s.songs[s.menuItem]
+        listAction(s,"menuPlay","Слушать","triangle",x+14,y+87,width-28,false)
+        listAction(s,"addQueue","В конец очереди","play-last",x+14,y+131,width-28,false)
+        listAction(s,"menuLike",if track.liked {"Убрать из понравившихся"} else {"Мне нравится"},"heart",x+14,y+175,width-28,false)
+        if track.local {listAction(s,"reveal","Показать папку","folder",x+14,y+219,width-28,false)}
+        else {
+            listAction(s,"trackWave","Моя волна по треку","sun",x+14,y+219,width-28,false)
+            listAction(s,"similar","Похожие треки","same",x+14,y+263,width-28,false)
+            if track.artistId!="" {listAction(s,"artist","К исполнителю","person",x+14,y+307,width-28,false)}
+            if track.album!="" {listAction(s,"album","К альбому","disc",x+14,y+351,width-28,false)}
+        }
+    } else if name=="notice" {
+        postPanel(s,tx,y,w,height)
+    }
+}

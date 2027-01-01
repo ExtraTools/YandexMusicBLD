@@ -18,7 +18,9 @@ class HistoryTests(unittest.TestCase):
             out = Path(tmp) / 'notes'
             history.write(out)
             rows = [line.split('\t') for line in out.read_text(encoding='utf-8').splitlines()]
-        self.assertEqual([(r[0],int(r[1])) for r in rows], [('0.1.3',17),('0.1.2f1',16),('0.1.2',15),('0.1.1',14),('0.1.0',2)])
+        self.assertEqual([(r[0],int(r[1])) for r in rows], [('0.2.0',18),('0.1.3',17),('0.1.2f1',16),('0.1.2',15),('0.1.1',14),('0.1.0',2)])
+        self.assertEqual([r[3] for r in rows], ['pc'] + ['android'] * 5)
+        self.assertTrue(all('<!--' not in r[2] and 'https://' not in r[2] for r in rows))
         old = history.preview_records(self.text, '0.1.1', '0.1.1', 14)
         self.assertEqual([r[1] for r in old], [13,12,11,10,9,8,6,5,4,3])
         self.assertEqual(old[0][0], '0.1.1cbt10p1')
@@ -27,6 +29,21 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn('CBT5', rows[-1][2])
         self.assertEqual(len(set(row[0] for row in rows)), len(rows))
         self.assertNotIn('0.1.1cbt5', [row[0] for row in rows])
+
+    def test_platform_blocks_and_legacy_notes(self):
+        for scope in ('android', 'pc', 'all'):
+            block = f"<!-- bld:{scope} -->\n- **Новые функции**\n<!-- /bld:{scope} -->"
+            text = self.changelog('0.2.0F2', '0.1.2f1').replace('- Test', block + '\n- Footer', 1)
+            rows = history.records(text)
+            self.assertEqual(rows[0], ('0.2.0F2', 2, ['Новые функции'], scope))
+            self.assertEqual(rows[1], ('0.1.2f1', 1, ['Test'], 'android'))
+
+    def test_invalid_platform_blocks_rejected(self):
+        for body in ('<!-- bld:pc -->\n- Test', '<!-- bld:unknown -->',
+                     '<!-- bld:pc -->\n- Test\n<!-- /bld:all -->',
+                     '<!-- bld:pc -->\n<!-- bld:android -->', '<!-- /bld:pc -->'):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                history.records(self.changelog('0.2.0').replace('- Test',body))
 
     def test_preview_history_expires_next_cycle(self):
         self.assertFalse(history.preview_records(self.text, '0.1.2', '0.1.2', 15))

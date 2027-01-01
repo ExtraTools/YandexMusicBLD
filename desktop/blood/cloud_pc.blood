@@ -1,0 +1,361 @@
+namespace bld
+fn pcIssue(status:u64) -> str {
+    match status {
+        2=>"Войдите в Яндекс ID",
+        4=>"Не удалось сохранить данные на этом компьютере",
+        7=>"Достигнут лимит ответа сервера",
+        9=>"Время ожидания истекло",
+        10=>"Нет доступа. Проверьте подписку и регион",
+        11=>"Сейчас недоступно",
+        15=>"Слишком много запросов. Попробуйте позже",
+        _=>"Не удалось загрузить данные. Проверьте подключение",
+    }
+}
+fn requestNews(mut s:PcState) needs { Host } {
+    if !s.newsBusy {
+        s.nextCheck=s.now+1200000
+        s.newsBusy=Host.send("job.news","0\t")>0
+    }
+}
+fn pcCheck(mut s:PcState) needs { Host } {
+    if s.checking {return}
+    s.checking=Host.send("job.updates","0\t")>0
+    s.updateState=if s.checking {"Проверяем обновления…"} else {"Проверка сейчас недоступна"}
+}
+// A mixed queue may contain songs from both the library and the account.
+// Keep local playback, but discard all handles into the previous session.
+fn forgetCloudPc(mut s:PcState) {
+    let order=Vec.new<u64>()
+    let sequence=Vec.new<u64>()
+    let position=0u64
+    if hasSong(s) && s.songs[s.order[s.at]].local {
+        for i in 0..s.order.len() {
+            if s.songs[s.order[i]].local {
+                if i==s.at {position=order.len()}
+                order.push(s.order[i])
+            }
+        }
+        for k in s.sequence {if s.songs[k].local {sequence.push(k)}}
+    }
+    s.order=move order
+    s.sequence=move sequence
+    s.at=position
+    s.keys=Map.new<str,u64>()
+    for i in 0..s.songs.len() {
+        if s.songs[i].local {s.keys.insert(s.songs[i].path.clone(),i)}
+        else {s.songs[i]=Song {}}
+    }
+    s.prepared=false
+    s.queueOffset=0
+    s.queueRetryAt=0
+    s.batch=""
+}
+fn logoutPc(mut s:PcState) needs { Host } {
+    if hasSong(s) && !s.songs[s.order[s.at]].local {
+        pcResetSong(mut s)
+        emit("title","Яндекс Музыка BLD")
+    }
+    forgetCloudPc(mut s)
+    s.playId=0
+    s.catalogId=0
+    s.cloudLoading=false
+    s.uid=""
+    s.name=""
+    s.user=""
+    s.code=""
+    s.avatar=""
+    s.wave=""
+    s.station=""
+    s.waveSeed=""
+    s.queueRefs=Vec.new<str>()
+    s.queuePageId=0
+    s.queueAdvance=false
+    s.cloud=Vec.new<u64>()
+    s.cards=Vec.new<CoverCard>()
+    s.likes=Map.new<str,bool>()
+    s.likedIds=Vec.new<str>()
+    s.likesLoaded=false
+    s.likesPending=false
+    s.checking=false
+    s.newsBusy=false
+    s.updateState=""
+    s.mirrorValid=false
+    s.extendId=0
+    s.extendWave=false
+    s.preloadId=0
+    s.visits=Vec.new<Visit>()
+    s.overlay=""
+    if s.folder!="" {showPage(mut s,"library")} else {showPage(mut s,"welcome")}
+    s.visits=Vec.new<Visit>()
+    savePc(s)
+}
+fn queryPc(mut s:PcState) needs { Host } {
+    let q=s.query.trim().clone()
+    if q=="" {clearCatalog(mut s)
+        s.previousQuery=""
+        return}
+    if q.len()>500 {notifyPc(mut s,"Сократите запрос")
+        return}
+    let group=match s.section {"artists"=>"findArtists","albums"=>"findAlbums","lists"=>"findLists",_=>"search",}
+    s.cards=Vec.new<CoverCard>()
+    s.shown=Vec.new<u64>()
+    s.appending=false
+    s.previousQuery=q.clone()
+    s.scroll=0
+    pcFetch(mut s,group,"0",q)
+}
+fn clearCatalog(mut s:PcState) {
+    s.cloud=Vec.new<u64>()
+    s.cards=Vec.new<CoverCard>()
+    s.shown=Vec.new<u64>()
+    s.cloudProblem=""
+    s.totalMs=0
+    s.scroll=0
+    s.appending=false
+    s.morePages=false
+    s.refIds=Vec.new<str>()
+    s.catalogId=0
+    s.cloudLoading=false
+}
+fn cloudAction(mut s:PcState,a:str,b:str) needs { Host } {
+    match a {
+        "sign"=>{
+            if s.authPending {return}
+            s.overlay="sign"
+            s.code=""
+            s.authProblem=""
+            s.authPending=Host.send("job.login","0\t")>0
+            if !s.authPending {s.authProblem="Не удалось начать вход"}
+        },
+        "copyCode"=>if s.code!="" {emit("copy",s.code)
+            notifyPc(mut s,"Код скопирован")},
+        "openCode"=>if s.code!="" {emit("copy",s.code)
+            if Host.send("job.device","")==0 {notifyPc(mut s,"Откройте ya.ru/device и вставьте код")}},
+        "signout"=>s.overlay="logout",
+        "logoff"=>{
+            if Host.send("job.logout","0\t")>0 {logoutPc(mut s)}
+            else {notifyPc(mut s,"Не удалось выйти. Попробуйте ещё раз")}
+        },
+        "search"=>showPage(mut s,"search"),
+        "category"=>{s.section=b.clone()
+            s.focus="query"
+            queryPc(mut s)},
+        "submit"=>queryPc(mut s),
+        "morePage"=>morePc(mut s),
+        "playlists"=>{
+            showPage(mut s,"playlists")
+            clearCatalog(mut s)
+            pcFetch(mut s,"playlists","","")
+        },
+        "wave" | "freshWave" | "trackWave" | "favWave"=>{
+            let seed=if a=="trackWave" && s.menuItem<s.songs.len() {s.songs[s.menuItem].id.clone()} else if a=="favWave" {"favorites"} else {""}
+            showPage(mut s,"wave")
+            clearCatalog(mut s)
+            if a=="wave" && s.origin=="wave" && s.wave!="" && hasSong(s) {
+                s.shown=s.sequence.clone()
+                s.totalMs=rowTotal(s)
+                s.viewSession=s.wave.clone()
+                s.station=s.waveSeed.clone()
+                return
+            }
+            s.station=seed.clone()
+            s.viewSession=""
+            s.autoPlay=a!="wave"
+            pcFetch(mut s,"wave",seed,"")
+        },
+        "card"=>{
+            let i=pcInt(b)
+            if i>=s.cards.len() {return}
+            let id=s.cards[i].id.clone()
+            let kind=s.cards[i].kind.clone()
+            let owner=s.cards[i].owner.clone()
+            let title=s.cards[i].title.clone()
+            let image=s.cards[i].art.clone()
+            let sub=s.cards[i].subtitle.clone()
+            showPage(mut s,"entity")
+            clearCatalog(mut s)
+            s.entityArt=image.clone()
+            s.caption=sub.clone()
+            s.title=title.clone()
+            let query=if kind=="artist" || kind=="album" {kind.clone()} else if owner!="" {"sharedList"} else {"playlist"}
+            pcFetch(mut s,query,id,owner)
+        },
+        "artist" | "album" | "similar"=>{
+            if a=="artist" && s.page=="full" && s.overlay=="" && hasSong(s) {s.menuItem=s.order[s.at]}
+            let i=s.menuItem
+            if i>=s.songs.len() || s.songs[i].local {return}
+            let id=match a {"artist"=>s.songs[i].artistId.clone(),"album"=>s.songs[i].album.clone(),_=>s.songs[i].id.clone(),}
+            if id=="" {return}
+            if s.page=="entity" {rememberPc(mut s)
+                clearViewPc(mut s)}
+            showPage(mut s,"entity")
+            s.title=match a {"artist"=>s.songs[i].artist.clone(),"album"=>"Альбом",_=>"Похожие треки",}
+            s.entityArt=s.songs[i].art.clone()
+            s.caption=if a=="artist" {"Исполнитель"} else {s.songs[i].artist.clone()}
+            pcFetch(mut s,a,id,"")
+        },
+        "releaseCheck"=>pcCheck(mut s),
+        "newsRefresh"=>requestNews(mut s),
+        "releases"=>emit("open","https://github.com/ExtraTools/YandexMusicBLD/releases"),
+        "project"=>emit("open","https://github.com/ExtraTools/YandexMusicBLD"),
+        "releaseOpen"=>if s.updateUrl.starts_with("https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v") {
+            emit("open",s.updateUrl)
+        },
+        "offer"=>{
+            readPost(mut s)
+            s.overlay=""
+            if s.noticeAction=="windows" {emit("open","https://github.com/ExtraTools/YandexMusicBLD/releases")}
+            else if s.noticeAction=="updates" || s.noticeAction=="history" {showPage(mut s,"updates")}
+        },
+        "reveal"=>if s.folder!="" {emit("reveal",s.folder)
+            s.overlay=""},
+        "menuPlay"=>{
+            s.overlay=""
+            if s.menuQueue {
+                let item=menuPosition(s,s.order)
+                if item<s.order.len() {pcStartSong(mut s,item)}
+            } else {
+                let pos=menuPosition(s,s.shown)
+                if pos<s.shown.len() {pcStartOrder(mut s,pos)}
+            }
+        },
+        "menuLike"=>{s.overlay=""
+            let item=s.menuItem
+            markPc(mut s,item)},
+        "addQueue"=>{
+            s.overlay=""
+            let item=s.menuItem
+            if item>=s.songs.len() {return}
+            s.order.push(item)
+            s.sequence.push(item)
+            if s.order.len()==1 {pcStartSong(mut s,0)}
+            else {notifyPc(mut s,"Трек добавлен в очередь")}
+        },
+        _=>{},
+    }
+}
+fn finishCatalog(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
+    if id==0 || id!=s.catalogId {return}
+    let append=s.appending
+    s.appending=false
+    s.cloudLoading=false
+    if status!=0 {
+        restoreRefs(mut s)
+        s.cloudProblem=pcIssue(status)
+        s.autoPlay=false
+        if append {notifyPc(mut s,pcIssue(status))}
+        return
+    }
+    let kind=s.catalogKind.clone()
+    let cards=kind=="playlists" || kind.starts_with("find")
+    s.cloud=Vec.new<u64>()
+    if !append {
+        s.shown=Vec.new<u64>()
+        s.cards=Vec.new<CoverCard>()
+    }
+    let before=s.cards.len()
+    let placeholders=false
+    if !append && (kind=="sharedList" || kind=="playlist" || kind=="uuidList") && rows.contains("@id\t") {
+        placeholders=true
+    }
+    for row in rows.lines() {
+        if row.starts_with("@session\t") { s.viewSession=row[9..].clone() }
+        else if row.starts_with("@batch\t") { s.batch=row[7..].clone() }
+        else if row.starts_with("@record\t") {capturePcRecord(mut s,row)}
+        else if row.starts_with("@id\t") && placeholders {s.refIds.push(trackRefPc(row[4..].clone()))}
+        else if row.starts_with("@") {continue}
+        else if cards {pcAddCard(mut s,row)}
+        else {
+            let added=addCloud(mut s,row)
+            if placeholders && added {s.refIds.push(s.songs[s.cloud[s.cloud.len()-1]].id.clone())}
+        }
+    }
+    if placeholders && s.refIds.len()>0 {
+        refsPage(mut s)
+        return
+    }
+    let available=if cards {s.cards.len()-before} else {s.cloud.len()}
+    if append {s.pageNumber=s.pageNumber+1}
+    let pageKind=kind=="search" || kind=="tracksPage" || kind.starts_with("find") || kind=="artist" || kind=="artistPage"
+    s.morePages=s.refIds.len()>0 || pageKind && available>0 && s.pageNumber<499
+    let indexed=Map.new<str,bool>()
+    if append && pageKind {
+        for k in s.shown {indexed.insert(s.songs[k].id.clone(),true)}
+        for i in 0..before {indexed.insert("${s.cards[i].id}/${s.cards[i].owner}",true)}
+    }
+    if append && cards {
+        let clean=Vec.new<CoverCard>()
+        for i in 0..s.cards.len() {
+            let key="${s.cards[i].id}/${s.cards[i].owner}"
+            if i>=before && (indexed.get(key) ?? false) {continue}
+            clean.push(s.cards[i].clone())
+        }
+        if clean.len()==before {s.morePages=false}
+        s.cards=move clean
+    }
+    let oldCount=s.shown.len()
+    if kind=="tracks" && s.pendingRefs!="" {
+        let returned=Map.new<str,u64>()
+        for k in s.cloud {returned.insert(s.songs[k].id.clone(),k)}
+        for ref in s.pendingRefs.split(",") {
+            let pos=returned.get(trackRefPc(ref)) ?? s.songs.len()
+            if pos<s.songs.len() && (viewPage(s)!="favorites" || s.songs[pos].liked) {s.shown.push(pos)}
+        }
+        s.pendingRefs=""
+    } else {
+        for k in s.cloud {
+            if append && pageKind && (indexed.get(s.songs[k].id) ?? false) {continue}
+            s.shown.push(k)
+        }
+    }
+    if append && pageKind && !cards && s.shown.len()==oldCount {s.morePages=false}
+    if append && s.queueRefs.len()==0 && hasSong(s) && s.orderKey==listIdentity(s) && !s.shuffled && s.sequence.len()==oldCount && oldCount>0 {
+        for k in oldCount..s.shown.len() {s.sequence.push(s.shown[k])
+            s.order.push(s.shown[k])}
+        s.prepared=false
+    }
+    s.totalMs=rowTotal(s)
+    if s.autoPlay && s.page=="wave" && kind=="wave" && s.shown.len()>0 {pcStartOrder(mut s,0)}
+    s.autoPlay=false
+}
+fn publicPc(mut s:PcState,action:str,status:u64,data:str) needs { Host } {
+    let platform=if s.win {"windows"} else {"linux"}
+    if action=="updates" || action=="updatesGit" {
+        let v=if status==0 {pcReleaseInfo(data,platform,"0.2.0",18)} else {"!malformed"}
+        if action=="updates" && (v=="current" || v=="!malformed") {
+            s.mirrorValid=v=="current"
+            emit("job.updates","0\tgithub")
+            return
+        }
+        let fields=v.split("\t")
+        s.checking=false
+        s.updateName=""
+        s.updateUrl=""
+        if fields.len()>=4 && fields[0]=="update" {
+            s.updateName=fields[1].clone()
+            s.updateState="Доступно обновление ${fields[1]}"
+            s.updateUrl=fields[3].clone()
+        } else if v=="current" || s.mirrorValid {s.updateState="Установлена последняя версия"}
+        else {s.updateState="Не удалось проверить обновления"}
+        s.mirrorValid=false
+        return
+    }
+    let now=Host.get(8).to_u64()
+    let text=if status==0 {pcNewsForBuild(data,platform,"0.2.0",18,now,"")} else {"!malformed"}
+    if text=="!malformed" {
+        if action=="news" {emit("job.news","0\tgithub")
+            return}
+        s.nextCheck=s.now+180000
+        s.newsBusy=false
+        s.newsOffline=true
+        s.newsRows=""
+        s.unread=false
+        emit("newsCache","")
+        if s.page=="news" {notifyPc(mut s,"Не удалось загрузить свежие новости")}
+        return
+    }
+    s.newsBusy=false
+    emit("cacheNews","$now\n$data")
+    if !s.newsOffline && text==s.newsRows && text!="" {return}
+    applyNews(mut s,text,false)
+}

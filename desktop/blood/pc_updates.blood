@@ -1,0 +1,298 @@
+namespace bld
+
+// Only navigation to a canonical BLD release page is offered. Neither asset
+// URLs nor free-form feed text are ever returned as commands or opened.
+fn pcField(row:std.json.Cursor,key:str,fallback:str) -> str {
+    let v=row.field(key) ?? { return fallback.clone() }
+    v.as_str() ?? "!"
+}
+fn pcLine(text:str,maxChars:u64) -> str {
+    let t=text.replace("\r"," ").replace("\n"," ").replace("\t"," ").trim().clone()
+    let n=0u64
+    for ch in t.chars() {
+        n=n+1
+        if n>maxChars || ch<32 || (ch>=127 && ch<=159) ||
+            (ch>=8232 && ch<=8238) || (ch>=8294 && ch<=8297) { return "" }
+    }
+    t
+}
+fn pcArtifact(r:std.json.Cursor,platform:str,version:str,tag:str,code:str) -> bool {
+    let assets=r.field("assets") ?? { return false }
+    let base="https://github.com/ExtraTools/YandexMusicBLD/releases/download/$tag/"
+    let found=false
+    for i in 0..129 {
+        let .Some(a)=assets.next_elem() ?? { return false } else { return found }
+        let name=pcField(a,"name","")
+        let matchFile=if platform=="windows" {
+            name=="YandexMusicBLD-$version-Windows-x64-Setup.exe" ||
+            name=="YandexMusicBLD-$version-Windows-x64-Portable.zip"
+        } else {
+            name=="YandexMusicBLD-$version-Linux-x86_64.tar.gz" ||
+            name=="yamusic-bld_${version}-${code}_amd64.deb"
+        }
+        if !matchFile { continue }
+        if pcField(a,"state","uploaded")!="uploaded" || (a.u64_or("size",0) ?? 0)==0 { continue }
+        let url=pcField(a,"browser_download_url","$base$name")
+        if url!="$base$name" { continue }
+        found=true
+    }
+    false
+}
+fn pcReleaseInfo(json:str,platform:str,version:str,code:u64) -> str {
+    let current=versionRank(version,false)
+    if current.base==0 || code==0 || (platform!="windows" && platform!="linux") ||
+        json.len()>3072000 || !json.trim().starts_with("[") || !json.trim().ends_with("]") { return "!malformed" }
+    let records=std.json.Cursor.new(std.bytes.of_str(json))
+    let newest=current
+    let best=code
+    let result="current"
+    let hasTag=false
+    for i in 0..101 {
+        let .Some(r)=records.next_elem() ?? { return "!malformed" } else {
+            if i>0 && !hasTag { return "!malformed" }
+            return result
+        }
+        let tag=pcField(r,"tag_name","")
+        if tag!="" && tag!="!" { hasTag=true }
+        if (r.bool_or("draft",true) ?? true) || (r.bool_or("prerelease",false) ?? true) { continue }
+        if !tag.starts_with("v") || tag.len()>40 { continue }
+        let fields=tag[1..].clone().split("-build")
+        if fields.len()!=2 { continue }
+        let v=fields[0]
+        let digits=fields[1]
+        if !numberId(digits) || digits.len()>9 || digits.starts_with("0") { continue }
+        let build=std.num.parse_u64(digits) ?? 0
+        let key=versionRank(v,false)
+        if build<=code || !versionAfter(key,current) || versionAfter(newest,key) ||
+            (!versionAfter(key,newest) && build<=best) { continue }
+        let page="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/$tag"
+        if pcField(r,"html_url","")!=page || !pcArtifact(r,platform,v,tag,digits) { continue }
+        let text=pcField(r,"body","")
+        let notes=if text=="!" || text.len()>65536 { "" } else { releaseBullets(text) }
+        let brief=pcLine(notes[..notes.floor_char_boundary(std.num.min(notes.len(),2400))].clone(),2400)
+        newest=key
+        best=build
+        result="update\t$v\t$build\t$page\t$brief"
+    }
+    "!malformed"
+}
+
+// RFC 3339 to whole Unix seconds, independent of the process timezone.
+// An invalid boundary suppresses the item instead of extending its lifetime.
+fn pcInstant(s:str,missing:u64) -> u64 {
+    let bad=std.u64.MAX
+    if s=="" { return missing }
+    if s.len()<20 || s.len()>35 { return bad }
+    for i in 0..s.len() {
+        let c=s.byte(i)
+        if c<32 || c>126 { return bad }
+    }
+    if s.byte(4)!=45 || s.byte(7)!=45 || (s.byte(10)!=84 && s.byte(10)!=116) ||
+        s.byte(13)!=58 || s.byte(16)!=58 { return bad }
+    let y=std.num.parse_u64(s[..4]) ?? { return bad }
+    let m=std.num.parse_u64(s[5..7]) ?? { return bad }
+    let d=std.num.parse_u64(s[8..10]) ?? { return bad }
+    let h=std.num.parse_u64(s[11..13]) ?? { return bad }
+    let minute=std.num.parse_u64(s[14..16]) ?? { return bad }
+    let sec=std.num.parse_u64(s[17..19]) ?? { return bad }
+    if y<1970 || y>9999 || m==0 || m>12 || d==0 || d>31 || h>23 || minute>59 || sec>59 { return bad }
+    let zone=19u64
+    if s.byte(zone)==46 {
+        zone=20
+        while zone<s.len() && s.byte(zone)>=48 && s.byte(zone)<=57 { zone=zone+1 }
+        if zone==20 || zone>29 { return bad }
+    }
+    if zone>=s.len() { return bad }
+    let sign=s.byte(zone)
+    let offset=0u64
+    if sign==90 || sign==122 {
+        if zone+1!=s.len() { return bad }
+    } else {
+        if (sign!=43 && sign!=45) || zone+6!=s.len() || s.byte(zone+3)!=58 { return bad }
+        let hours=std.num.parse_u64(s[zone+1..zone+3]) ?? { return bad }
+        let minutes=std.num.parse_u64(s[zone+4..]) ?? { return bad }
+        if hours>23 || minutes>59 { return bad }
+        offset=hours*3600+minutes*60
+    }
+    let leap=y%4==0 && (y%100!=0 || y%400==0)
+    let prior=y-1
+    let days=(y-1970)*365+prior/4+prior/400-prior/100-477
+    for month in 1..m+1 {
+        let length=match month {
+            2=>if leap {29u64} else {28u64},
+            4|6|9|11=>30u64,
+            _=>31u64,
+        }
+        if month<m { days=days+length }
+        else if d>length { return bad }
+    }
+    let local=(days+d-1)*86400+h*3600+minute*60+sec
+    if sign==45 { return local+offset }
+    if local<offset { return bad }
+    local-offset
+}
+
+// Keep paragraph boundaries inside a single tab-delimited feed row. The
+// record separator cannot come from an untrusted source (pcLine rejects it).
+fn postBreak() -> str {
+    let c=std.bytes.Bytes.with_capacity(1)
+    c.push_byte(30)
+    c.to_str() ?? ""
+}
+fn pcPostBody(raw:str,limit:u64) -> str {
+    if pcLine(raw,limit)=="" {return ""}
+    raw.replace("\r\n","\n").replace("\r","\n").replace("\t"," ").trim().replace("\n",postBreak())
+}
+// Reuse the Android markup allowlist, then remove all formatting and links.
+// A native text label never interprets the result as HTML.
+fn pcArticle(html:str) -> str {
+    if html.len()>32000 { return "" }
+    let valid=newsMarkup(html)
+    if valid=="" { return "" }
+    let out=""
+    let at=0u64
+    while at<valid.len() {
+        let open=valid.find_from("<",at) ?? { out.push(valid[at..]);break }
+        out.push(valid[at..open])
+        let end=valid.find_from(">",open+1) ?? { return "" }
+        let tag=valid[open+1..end]
+        if tag=="li" {out.push("• ")}
+        if tag=="br" || tag=="br/" || tag=="/li" || tag=="/p" || tag=="/blockquote" || tag.starts_with("/h") { out.push("\n") }
+        at=end+1
+    }
+    let plain=out.replace("&nbsp;"," ").replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"")
+        .replace("&#39;","'").replace("&apos;","'").replace("&amp;","&")
+    pcPostBody(plain,16384)
+}
+fn pcPost(item:std.json.Cursor,platform:str,version:str,code:u64,now:u64,seen:str) -> str {
+    if !(item.bool_or("enabled",true) ?? false) { return "" }
+    let scope=pcField(item,"platform","")
+    if scope!="" && scope!="all" && scope!="pc" && scope!="desktop" && scope!=platform { return "" }
+    let id=pcField(item,"id","")
+    if id.len()>80 || !validKey(id.replace(".","-")) || seen.contains(",$id,") { return "" }
+    let begin=pcInstant(pcField(item,"starts_at",""),0)
+    let end=pcInstant(pcField(item,"expires_at",""),std.u64.MAX-1)
+    if begin==std.u64.MAX || end==std.u64.MAX || now<begin || now>=end { return "" }
+    let low=item.u64_or("min_build",1) ?? 0
+    let high=item.u64_or("max_build",4294967295) ?? 0
+    if low==0 || code<low || code>high || high>4294967295 { return "" }
+    let floor=pcField(item,"min_version","")
+    let ceil=pcField(item,"max_version","")
+    let current=versionRank(version,false)
+    if floor!="" {
+        let n=versionRank(floor,false)
+        if n.base==0 || versionAfter(n,current) { return "" }
+    }
+    if ceil!="" {
+        let n=versionRank(ceil,false)
+        if n.base==0 || versionAfter(current,n) { return "" }
+    }
+    let kind=pcField(item,"kind","info")
+    if kind!="news" && kind!="info" && kind!="important" { return "" }
+    let action=match pcField(item,"action","") {
+        ""=>"close", "windows"=>"windows", "history"=>"history", "updates"=>"updates",
+        _=>{ return "" },
+    }
+    let title=pcLine(pcField(item,"title",""),64)
+    let raw=pcField(item,"body","")
+    let body=pcPostBody(raw,480)
+    let html=pcField(item,"html","")
+    if html=="!" { return "" }
+    // The shared Android markup reader caps UTF-8 bytes. A valid long
+    // Unicode announcement can exceed it. Keep its verified plain summary.
+    let text=if html=="" || html.len()>32000 {body} else {pcArticle(html)}
+    if title=="" || title=="!" || raw=="!" || (raw!="" && body=="") || (html!="" && text=="") { return "" }
+    "$id\t$kind\t$action\t$title\t$text"
+}
+fn pcNewsForBuild(json:str,platform:str,version:str,code:u64,now:u64,seen:str) -> str {
+    if json.len()>1550000 || !json.trim().starts_with("{") || !json.trim().ends_with("}") ||
+        (platform!="windows" && platform!="linux") || versionRank(version,false).base==0 ||
+        code==0 || seen.len()>8192 { return "!malformed" }
+    let feed=std.json.Cursor.new(std.bytes.of_str(json))
+    let _enabled=feed.field("enabled") ?? { return "!malformed" }
+    if !(feed.bool_or("enabled",false) ?? { return "!malformed" }) { return "" }
+    let omit=",$seen,"
+    let items=feed.field("items") ?? {
+        if pcField(feed,"id","")=="" || pcField(feed,"title","")=="" { return "!malformed" }
+        return pcPost(feed,platform,version,code,now,omit)
+    }
+    let rows=Vec.new<str>()
+    for i in 0..17 {
+        let .Some(item)=items.next_elem() ?? { return "!malformed" } else { return std.text.join(rows,"\n") }
+        if rows.len()>=6 { continue }
+        let row=pcPost(item,platform,version,code,now,omit)
+        if row!="" {
+            let id=pcField(item,"id","")
+            omit.push("$id,")
+            rows.push(row)
+        }
+    }
+    "!malformed"
+}
+fn pcNewsInfo(json:str,platform:str,version:str,now:u64,seen:str) -> str {
+    pcNewsForBuild(json,platform,version,18,now,seen)
+}
+
+test "PC selects canonical release pages with a matching platform artifact" {
+    let win=r#"{"draft":false,"prerelease":false,"tag_name":"v0.2.1-build19","html_url":"https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.1-build19","body":" ## Changes\n- **Pulse**\n- More\tmusic","assets":[{"name":"YandexMusicBLD-0.2.1-Windows-x64-Setup.exe","size":80000,"browser_download_url":"https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.1-build19/YandexMusicBLD-0.2.1-Windows-x64-Setup.exe"}]}"#
+    let url="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.1-build19"
+    let ready="update\t0.2.1\t19\t$url\tPulse • More music"
+    let feed="[$win]"
+    assert pcReleaseInfo(feed,"windows","0.2.0",18)==ready
+    assert pcReleaseInfo(feed,"linux","0.2.0",18)=="current"
+    assert pcReleaseInfo(feed,"windows","0.2.1",18)=="current"
+    assert pcReleaseInfo(feed,"windows","0.2.0",19)=="current"
+    assert pcReleaseInfo(feed.replace("Setup.exe","Portable.zip"),"windows","0.2.0",18)==ready
+    assert pcReleaseInfo(feed.replace("Windows-x64-Setup.exe","Linux-x86_64.tar.gz"),"linux","0.2.0",18)==ready
+    let deb=feed.replace("YandexMusicBLD-0.2.1-Windows-x64-Setup.exe","yamusic-bld_0.2.1-19_amd64.deb")
+    assert pcReleaseInfo(deb,"linux","0.2.0",18)==ready
+    assert pcReleaseInfo(feed.replace("Windows-x64-Setup.exe","arm64-v8a.apk"),"windows","0.2.0",18)=="current"
+    assert pcReleaseInfo(feed.replace("github.com/","github.com.invalid/"),"windows","0.2.0",18)=="current"
+    assert pcReleaseInfo(feed.replace("YandexMusicBLD/","YandexMusicRS/"),"windows","0.2.0",18)=="current"
+    assert pcReleaseInfo(feed.replace("/download/","/redirect/"),"windows","0.2.0",18)=="current"
+    assert pcReleaseInfo(feed.replace("false","true"),"windows","0.2.0",18)=="current"
+    let next=win.replace("0.2.1","0.3.0F2").replace("19","20")
+    assert pcReleaseInfo("[$next,$win]","windows","0.2.0",18).starts_with("update\t0.3.0F2\t20\t")
+    assert pcReleaseInfo("[$win,$next]","windows","0.2.0",18).starts_with("update\t0.3.0F2\t20\t")
+    assert pcReleaseInfo("[{}]","linux","0.2.0",18)=="!malformed"
+    assert pcReleaseInfo("[","linux","0.2.0",18)=="!malformed"
+}
+test "PC news respects RFC 3339, build, platform and dismissal filters" {
+    assert pcInstant("1970-01-01T00:00:00Z",5)==0
+    assert pcInstant("2000-02-29T01:00:00.123+01:00",5)==951782400
+    assert pcInstant("2026-12-31T21:00:00-03:00",5)==1798761600
+    assert pcInstant("2027-02-29T00:00:00Z",5)==std.u64.MAX
+    let a=r#"{"id":"a.1","title":"Музыка BLD","kind":"important","platform":"windows","min_version":"0.2.0","max_build":18,"starts_at":"2027-01-01T03:00:00+03:00","expires_at":"2027-01-01T00:00:10Z","action":"history","html":"<p>Новые <b>треки</b></p><p>Слова &amp; звук</p>"}"#
+    let b=r#"{"id":"b","platform":"all","title":"Обновление","body":"На ПК"}"#
+    let multiple="{\"enabled\":true,\"items\":[$a,$a,$b]}"
+    let now=1798761600u64
+    let details="b\tinfo\tclose\tОбновление\tНа ПК"
+    let sep=postBreak()
+    let rich="a.1\timportant\thistory\tМузыка BLD\tНовые треки${sep}Слова & звук"
+    assert pcNewsInfo(multiple,"windows","0.2.0",now,"")=="$rich\n$details"
+    assert pcNewsInfo(multiple,"linux","0.2.0",now,"")==details
+    assert pcNewsInfo(multiple,"windows","0.2.0",now-1,"")==details
+    assert pcNewsInfo(multiple,"windows","0.2.0",now+10,"")==details
+    assert pcNewsInfo(multiple,"windows","0.2.0",now,"a.1")==details
+    assert pcNewsInfo(multiple,"windows","0.2.0",now,"a.1,b")==""
+    assert pcNewsInfo(multiple,"windows","0.1.9",now,"")==details
+    assert pcNewsForBuild(multiple,"windows","0.2.0",19,now,"")==details
+    assert pcNewsInfo(multiple.replace("history","https://invalid"),"windows","0.2.0",now,"")==details
+    assert pcNewsInfo(multiple.replace("<b>","<script>"),"windows","0.2.0",now,"")==details
+    assert pcNewsInfo("{}","windows","0.2.0",now,"")=="!malformed"
+    assert pcNewsInfo(r#"{"enabled":true,"id":"a","title":"a","html":4}"#,"windows","0.2.0",now,"")==""
+    assert pcNewsInfo(multiple.replace("true","false"),"windows","0.2.0",now,"")==""
+}
+
+test "desktop announcements preserve breaks and accept long Cyrillic articles" {
+    let text=""
+    for i in 0..8050 {text.push("б")}
+    let article=pcArticle("<p>$text</p><p>Музыка</p>")
+    let sep=postBreak()
+    assert article=="${text}${sep}Музыка"
+    assert pcPostBody("A\r\nB\nC",20)=="A${sep}B${sep}C"
+    let wide=""
+    for i in 0..12000 {wide.push("先")}
+    let json="{\"enabled\":true,\"id\":\"long\",\"title\":\"Post\",\"body\":\"Summary\",\"html\":\"<p>$wide</p>\"}"
+    assert pcNewsInfo(json,"linux","0.2.0",1798761600,"")=="long\tinfo\tclose\tPost\tSummary"
+}

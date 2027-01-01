@@ -1,0 +1,144 @@
+namespace bld
+fn extendPc(mut s:PcState,playNext:bool) needs { Host } {
+    if s.wave=="" || s.origin!="wave" || s.order.len()==0 {return}
+    if playNext {s.extendWave=true}
+    if s.extendId>0 {return}
+    let list=Vec.new<str>()
+    for k in lowered(s.order.len(),12)..s.order.len() {
+        let key=s.songs[s.order[k]].id
+        if key!="" {list.push(key.clone())}
+    }
+    let history=std.text.join(list,",")
+    let serial=serialPc(mut s)
+    if Host.send("job.extend","$serial\tmore\t${s.wave}\t$history")>0 {s.extendId=serial}
+    else {s.extendWave=false
+        s.extendAfter=s.now+10000
+        if playNext {notifyPc(mut s,"Волна не загрузилась. Попробуйте ещё раз")}}
+}
+fn extendDone(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
+    if s.extendId!=id || id==0 || s.wave=="" || s.origin!="wave" {return}
+    s.extendId=0
+    let play=s.extendWave
+    s.extendWave=false
+    s.extendAfter=s.now+if status==0 {1500} else {15000}
+    if status!=0 {
+        if play {notifyPc(mut s,pcIssue(status))}
+        return
+    }
+    let old=s.wave.clone()
+    let target=s.order.len()
+    let update=viewPage(s)=="wave" && s.viewSession==old
+    s.cloud=Vec.new<u64>()
+    for row in rows.lines() {
+        if row.starts_with("@session\t") && row.len()>9 {s.wave=row[9..].clone()}
+        else if row.starts_with("@batch\t") && row.len()>7 {s.batch=row[7..].clone()}
+        else if !row.starts_with("@") {let _added=addCloud(mut s,row)}
+    }
+    for k in s.cloud {
+        if s.order.len()>0 && k==s.order[s.order.len()-1] {continue}
+        s.order.push(k)
+        s.sequence.push(k)
+    }
+    if update {
+        s.viewSession=s.wave.clone()
+        s.shown=s.sequence.clone()
+        s.totalMs=rowTotal(s)
+        s.orderKey=listIdentity(s)
+    }
+    if target==s.order.len() {
+        s.extendAfter=s.now+20000
+        if play {notifyPc(mut s,"Волна закончилась. Начните новую")}
+    } else if play && s.at+1==target {pcStartSong(mut s,target)}
+}
+fn refsPage(mut s:PcState) needs { Host } {
+    let n=std.num.min(100,s.refIds.len())
+    let ids=Vec.new<str>()
+    let rest=Vec.new<str>()
+    for i in 0..s.refIds.len() {
+        if i<n {ids.push(s.refIds[i].clone())}
+        else {rest.push(s.refIds[i].clone())}
+    }
+    if ids.len()==0 {
+        s.morePages=false
+        s.cloudLoading=false
+        return
+    }
+    s.refIds=move rest
+    s.appending=true
+    s.morePages=s.refIds.len()>0
+    pcFetch(mut s,"tracks",std.text.join(ids,","),"")
+}
+fn likedPc(mut s:PcState) needs { Host } {
+    s.shown=Vec.new<u64>()
+    s.refIds=Vec.new<str>()
+    s.totalMs=0
+    s.scroll=0
+    s.catalogId=0
+    s.cloudProblem=""
+    s.morePages=false
+    s.baseKind="likes"
+    if !s.likesLoaded {
+        if !s.likesPending {s.likesPending=Host.send("job.favorites","0\t")>0}
+        s.cloudLoading=s.likesPending
+        if !s.likesPending {s.cloudProblem="Не удалось обновить список"}
+        return
+    }
+    for k in s.likedIds {if s.likes.get(k) ?? false {s.refIds.push(k.clone())}}
+    refsPage(mut s)
+}
+fn morePc(mut s:PcState) needs { Host } {
+    if !s.morePages || s.cloudLoading || s.pageNumber>=499 {return}
+    if s.refIds.len()>0 {refsPage(mut s)
+        return}
+    s.appending=true
+    let next=s.pageNumber+1
+    let q=s.baseQuery.clone()
+    let id=s.entity.clone()
+    let kind=s.baseKind.clone()
+    if kind=="search" || kind=="tracksPage" {pcFetch(mut s,"tracksPage","$next",q)}
+    else if kind.starts_with("find") {pcFetch(mut s,kind,"$next",q)}
+    else if kind=="artist" || kind=="artistPage" {pcFetch(mut s,"artistPage",id,"$next")}
+    else {s.morePages=false
+        s.appending=false}
+}
+fn restoreRefs(mut s:PcState) {
+    if s.catalogKind=="tracks" && s.pendingRefs!="" {
+        let ids=Vec.new<str>()
+        for item in s.pendingRefs.split(",") {ids.push(item.clone())}
+        for item in s.refIds {ids.push(item.clone())}
+        s.refIds=move ids
+        s.pendingRefs=""
+        s.morePages=true
+    }
+}
+fn hitMore(s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
+    if s.morePages || s.appending && s.cloudLoading {
+        let label=if s.cloudLoading {"Загружаем…"} else if s.cloudProblem!="" {"Повторить"} else {"Показать ещё"}
+        button(s,"morePage",label,"",x+w-175,y,151,35,false)
+    }
+}
+fn capturePcRecord(mut s:PcState,row:str) {
+    let fields=row.split("\t")
+    if fields.len()<7 {return}
+    if fields[1]!="" {s.title=fields[1].clone()}
+    if fields[3]!="" {s.caption=fields[3].clone()}
+    if fields[4]!="" {s.caption.push("   ·   ${fields[4]}")}
+    if fields[6]!="" {s.entityArt=fields[6].clone()}
+}
+fn nextPageAuto(mut s:PcState) needs { Host } {
+    if !s.morePages || s.cloudLoading || s.cloudProblem!="" || s.overlay!="" || s.hidden {return}
+    if s.page!="search" && s.page!="favorites" && s.page!="entity" {return}
+    if s.maxScroll>0 && s.scroll>0 && s.scroll+154>=s.maxScroll {morePc(mut s)}
+}
+fn viewEntityTile(mut s:PcState,x:i32,y:i32,d:i32) needs { Host } {
+    let key="entity:${s.coverId}"
+    let r=if s.baseKind=="artist" {d/2} else {17i32}
+    if !pic(key,x,y,d,d,r) {
+        solid(x,y,d,d,r,s.c.surface)
+        glyph(if s.baseKind=="artist" {"person"} else {"disc"},x+d/2,y+d/2,d/3,s.c.faded)
+        if s.entityTile<=s.now {
+            let rc=Host.send("job.cover","$key\tlarge\t${s.entityArt}")
+            s.entityTile=if rc>0 {s.now+90000} else {s.now+1200}
+        }
+    }
+}

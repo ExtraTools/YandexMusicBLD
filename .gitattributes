@@ -3,3 +3,4 @@ android/assets/*.txt -text
 *.png binary
 *.webp binary
 *.ttf binary
+*.ico binary

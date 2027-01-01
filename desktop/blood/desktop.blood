@@ -1,0 +1,146 @@
+namespace bld
+fn dimensions(mut s:PcState) needs { Host } {
+    s.width=Host.get(0)
+    s.height=Host.get(1)
+    s.win=Host.get(4)==1
+    s.repaint=true
+}
+fn drawPc(mut s:PcState,partial:bool) needs { Host } {
+    Host.begin(if partial {1} else {0})
+    let w=s.width
+    let h=s.height
+    solid(0,0,w,h,0,s.c.bg)
+    pcPulse(mut s.pulse,s.now,s.playing && s.animations)
+    if s.mini {miniPc(mut s)}
+    else if s.page=="welcome" { welcome(s) }
+    else if s.page=="full" && hasSong(s) {fullPc(mut s)}
+    else {
+        let left=pcWidth(s)
+        let top=pcTop(s)
+        let width=w-left-14
+        let base=pcBase(s)
+        solid(left,top,width,base-top,20,s.c.page)
+        sidebar(s)
+        let span=s.now-s.animStart
+        let motion=if s.animations && span<195 { (195-span.to_i32())*(195-span.to_i32())*s.direction/3100 } else {0i32}
+        let x=left+motion
+        match s.page {
+            "settings"=>settingsPc(mut s,x,top,width,base),
+            "news"=>notesPc(mut s,x,top,width,base),
+            "updates"=>updatesPc(mut s,x,top,width,base),
+            "profile"=>profilePc(mut s,x,top,width,base),
+            "search" | "playlists"=>catalogPc(mut s,x,top,width,base),
+            _=>collectionHead(mut s,x,top,width,base),
+        }
+        pcBar(mut s)
+    }
+    windowBar(s)
+    modal(s)
+    showToast(s)
+    Host.finish()
+    s.lastFrame=s.now
+    s.repaint=false
+}
+fn pcInput(mut s:PcState,action:str,value:str) needs { Host } {
+    match action {
+        "hide"=>s.hidden=true,
+        "show"=>s.hidden=false,
+        "resize"=>dimensions(mut s),
+        "key"=>keyPc(mut s,value),
+        "paste" | "text"=>focusPc(mut s,value),
+        "music"=>s.directory=value.clone(),
+        "restore"=>restorePc(mut s,value),
+        "cachedNews"=>fromCachePc(mut s,value),
+        "streamReady"=>{
+            let serial=pcInt(value)
+            if s.waiting && serial>0 && serial==s.playId && hasSong(s) &&
+                Host.send("audio.feed","$serial\t${s.length}")>0 && startDecoderPc(mut s,true) {
+                s.partialId=serial
+            }
+        },
+        "playerState"=>playerSync(mut s),
+        "ended"=>if s.ready && Host.audio(0)==3 {skipPc(mut s,"end")},
+        "audioError"=>if s.ready && Host.audio(0)==4 {
+            if s.partialId>0 {
+                // A codec may need the end of the file. Retry only after
+                // commit, and never undo a pause or seek made by the user.
+                s.waiting=s.playing
+                s.retryPosition=s.position
+                emit("audio.close","")
+            } else {notifyPc(mut s,"Ошибка воспроизведения. Попробуйте другой трек")}
+            s.playing=false
+            s.ready=false
+        },
+        "tile" | "miss" | "authCode"=>backgroundPc(mut s,action,value),
+        _=>if action.starts_with("result.") {backgroundPc(mut s,action,value)}
+            else {actionPc(mut s,action,value)},
+    }
+    s.repaint=true
+}
+fn intervalPc(s:PcState) -> u64 {
+    if s.hidden {return if s.playing {250u64} else {1000u64}}
+    if s.repaint {return 0}
+    if s.animations && s.now<s.animStart+195 {return 16}
+    if s.playing {
+        if !s.animations || s.overlay!="" {return 240}
+        if s.page=="library" || s.page=="entity" || s.page=="wave" {return 41}
+        return 50
+    }
+    if s.focus!="" {return 280}
+    if s.saveAt>0 || s.messageUntil>s.now {return 210}
+    1000
+}
+fn tickPc(mut s:PcState) needs { Host } {
+    if s.saveAt>0 && s.now>=s.saveAt {s.saveAt=0
+        savePc(s)}
+    if s.sleepUntil>0 && s.now>=s.sleepUntil {
+        s.sleepUntil=0
+        pcPause(mut s)
+        notifyPc(mut s,"Таймер сна остановил музыку")
+    }
+    if s.playing {playerSync(mut s)
+        nextPreload(mut s)}
+    if s.toast!="" && s.messageUntil<=s.now {
+        s.toast=""
+        s.repaint=true
+    }
+    if s.hidden {return}
+    nextPageAuto(mut s)
+    if s.notices && s.page!="welcome" && s.now>=s.nextCheck && !s.newsBusy && s.now>s.began+3000 {
+        requestNews(mut s)
+    }
+    if s.page=="full" && s.showWords && hasSong(s) {loadLyrics(mut s)}
+    if s.focus!="" && s.now/570!=s.lastFrame/570 {s.repaint=true}
+    if s.playing && s.now>=s.lastFrame+28 || s.overlay=="timer" && s.now>=s.lastFrame+500 {s.repaint=true}
+    if s.animations && s.lastFrame<s.animStart+195 && s.now>s.lastFrame+10 {s.repaint=true}
+}
+pub fn main() {
+    provide { Host } {
+        if Host.open()==1 {
+            let state=PcState {}
+            dimensions(mut state)
+            state.now=Host.ticks()
+            state.began=state.now
+            while !state.quit {
+                let length=Host.wait(intervalPc(state))
+                state.now=Host.ticks()
+                if length>0 {
+                    let event=pcReadEvent(length)
+                    let (key,value)=pcPair(event,10)
+                    pcInput(mut state,key,value)
+                }
+                if !state.quit && Host.get(7)==0 {
+                    let partial=state.playing && !state.repaint && state.focus=="" && state.toast=="" && state.overlay==""
+                        && !state.hidden && state.lastFrame>state.animStart+240 && state.sleepUntil==0 && state.lastFrame!=0
+                    tickPc(mut state)
+                    if !state.hidden && (state.repaint || Host.dirty()==1) {
+                        let motion=partial && state.playing && state.overlay=="" && state.toast==""
+                        drawPc(mut state,motion)
+                    }
+                }
+            }
+            if state.saveAt>0 {savePc(state)}
+            Host.close()
+        }
+    }
+}
