@@ -1,4 +1,10 @@
-# Яндекс Музыка BLD 0.1.2f1 · Android
+# Яндекс Музыка BLD 0.1.3 · Android
+
+[Скачать APK для ARM64](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.1.3-arm64-v8a.apk) · [Исходники](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.1.3-source.zip) · [Что изменилось](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17) · [Контрольные суммы](SHA256SUMS)
+
+**Сборка 17 для Android 8 и новее.** На 0.1.2 и 0.1.2f1 доступно обновление через приложение. Открой скачанный APK в «Загрузках» Android и нажми «Обновить». Удалять приложение не нужно.
+
+## Предыдущая версия
 
 [Скачать APK для ARM64](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.1.2f1-arm64-v8a.apk) · [Исходники](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.1.2f1-source.zip) · [Что изменилось](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2f1-build16) · [Контрольные суммы](SHA256SUMS)
 
