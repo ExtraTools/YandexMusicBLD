@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18"><img src="docs/brand/pc-0.2.0.webp" width="100%" alt="Яндекс Музыка BLD 0.2.0 · Теперь на ПК"></a>
+  <a href="https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0.1-build19"><img src="docs/brand/fix-0.2.0.webp" width="100%" alt="Яндекс Музыка BLD 0.2.0 FIX · Живые новости"></a>
 </p>
 
 <p align="center">
@@ -7,13 +7,17 @@
   Слушай «Мою волну», ищи альбомы и открывай музыку с устройства.
 </p>
 
-| Платформа | Скачать 0.2.0 | Как установить |
+| Платформа | Скачать 0.2.0 FIX | Как установить |
 |---|---|---|
-| Windows 10 и 11 · x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) · [Переносимая версия](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/750df74205deb56a53bec550b9d1ce2ad13292a5/desktop/YandexMusicBLD-0.2.0-Windows-x64-Portable.zip) | [Windows](desktop/README.md) |
-| Linux · x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/yamusic-bld_0.2.0-18_amd64.deb) · [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/750df74205deb56a53bec550b9d1ce2ad13292a5/desktop/YandexMusicBLD-0.2.0-Linux-x86_64.tar.gz) | [Linux](desktop/packaging/linux/README.md) |
-| Android 8+ · ARM64 | [APK для телефона](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-arm64-v8a.apk) | [Android](docs/ANDROID.md) |
+| Windows 10 и 11 · x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0.1-build19/YandexMusicBLD-0.2.0.1-Windows-x64-Setup.exe) · [Переносимая версия](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/87d1674209d24455b36c0d75931a3c0198a9ff98/desktop/YandexMusicBLD-0.2.0.1-Windows-x64-Portable.zip) | [Windows](desktop/README.md) |
+| Linux · x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0.1-build19/yamusic-bld_0.2.0.1-19_amd64.deb) · [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/87d1674209d24455b36c0d75931a3c0198a9ff98/desktop/YandexMusicBLD-0.2.0.1-Linux-x86_64.tar.gz) | [Linux](desktop/packaging/linux/README.md) |
+| Android 8+ · ARM64 | [APK для телефона](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0.1-build19/YandexMusicBLD-0.2.0.1-arm64-v8a.apk) | [Android](docs/ANDROID.md) |
 
-[Страница выпуска](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18) · [История версий](CHANGELOG.md) · [Сборка из исходников](docs/BUILD.md)
+[Страница выпуска](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0.1-build19) · [История версий](CHANGELOG.md) · [Сборка из исходников](docs/BUILD.md)
+
+## Живые новости
+
+Пока BLD открыт, новости появляются сами. Можно продолжать слушать музыку. Если связь оборвётся, лента обновится при подключении. Прочитанные новости сохраняются в списке. Получение объявлений можно отключить в настройках.
 
 ## Музыка на компьютере
 
@@ -27,7 +31,7 @@
 
 ## Музыка на телефоне
 
-В истории у 0.2.0 стоит «Только ПК». На Android обновился номер сборки и появилась поддержка зеркала для обновлений и объявлений. Открой «Обновления» и нажми «Проверить обновления» или установи новый APK поверх предыдущего.
+На телефоне открой «Обновления» и нажми «Проверить обновления» или установи APK поверх предыдущей версии. В свойствах Android сборка 19 отображается как 0.2.0.1, а в BLD — как 0.2.0 FIX. В истории 0.2.0 отмечена как «Только ПК», а 0.2.0 FIX — как «Общее».
 
 На Android 10 и новее новые треки по умолчанию сохраняются в `Music/BLD`. Плеер читает тот же файл, который можно открыть в другом приложении. [Как устроены папки](docs/ANDROID.md#куда-сохраняются-треки).
 
@@ -50,7 +54,7 @@
 
 В [истории версий](CHANGELOG.md) собраны все десять тестовых сборок от CBT1 до [CBT10 P1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1cbt10p1-build13). После CBT4 вышла сразу CBT6. В приложении без сети доступна история основных выпусков.
 
-[Выпуск 0.1.3](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17) · [Выпуск 0.1.2](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2-build15) · [Выпуск 0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14) · [Выпуск 0.1.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases)
+[Выпуск 0.2.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18) · [Выпуск 0.1.3](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17) · [Выпуск 0.1.2](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.2-build15) · [Выпуск 0.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.1-build14) · [Выпуск 0.1.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.0-build2) · [Все выпуски](https://github.com/ExtraTools/YandexMusicBLD/releases)
 
 </details>
 

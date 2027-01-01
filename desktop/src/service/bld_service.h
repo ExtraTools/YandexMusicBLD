@@ -51,6 +51,9 @@ int bld_like(BldService *s, const char *id, int add);
 int bld_cache(BldService *s, const char *track_id, const char *quality, BldText *local_path);
 int bld_cover(BldService *s, const char *link, BldText *local_path);
 int bld_mirror(BldService *s, const char *kind, BldText *json);
+/* previous is the last verified, unmodified feed, or "" on first contact.
+ * A successful empty reply means no change. Never falls back to another origin. */
+int bld_watch(BldService *s, const char *previous, BldText *json);
 int bld_public(BldService *s, const char *kind, BldText *json);
 
 /* Offline ABI adapters. No transport, session or filesystem access. */

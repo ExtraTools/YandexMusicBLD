@@ -5,6 +5,8 @@ import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.text.*;
 import android.util.AtomicFile;
 import android.view.*;
@@ -27,16 +29,27 @@ final class News {
     private static final String FEED="https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/main/announcement-v2.json";
     private static final String WINDOWS="https://github.com/ExtraTools/YandexMusicBLD/releases";
     private static final ExecutorService serial=Workers.pool("news",1);
+    private static final ExecutorService live=Workers.pool("news-watch",1);
+    private static final ExecutorService closer=Workers.pool("news-close",1);
     private static final long MAX_AGE=7L*24*60*60*1000;
-    private long next;
-    private boolean fetching,manualPending;
     private static final long REFRESH=20*60_000L,RETRY=3*60_000L;
-    private final Runnable poll=()->check(false);
-    private List<Entry> deferred;
     private final Main host;
+    private final Runnable poll=()->check(false),transition=this::recheck;
+    private final UpdateMirror.WatchDelay cooldown=new UpdateMirror.WatchDelay();
+    private UpdateMirror.Watch watch;
+    private String revision=UpdateMirror.UNKNOWN;
+    private boolean fetching,manualPending;
+    private String manualPage="";
+    private volatile int generation;
+    private long next;
+    private Snapshot latest;
+    private ConnectivityManager manager;
+    private ConnectivityManager.NetworkCallback observer;
+    private Network network;
     private Dialog pop;
-    private boolean offered,scheduled,fromUpdates;
-    private List<Entry> items=Collections.emptyList();
+    private boolean scheduled,fromUpdates,touching,needsDraw;
+    private final Set<String> offered=new HashSet<>();
+    private List<Entry> items=Collections.emptyList(),deferred;
     private int pending=-1,index;
     private String restore="";
     private final Runnable delayed=this::offer;
@@ -119,7 +132,20 @@ final class News {
             ||!item.optString("kind","info").matches("info|news|important")
             ||!item.optString("action").matches("|history|updates|windows"))throw new IOException();
     }
-    static List<Entry> parse(String json,boolean manual)throws Exception{
+    private static final class Snapshot {
+        String raw;
+        final List<Entry> rows;
+        final String revision;
+        long boundary=Long.MAX_VALUE;
+        Snapshot(String raw,boolean paired)throws Exception{
+            this.raw=raw;
+            revision=paired?UpdateMirror.revision(raw):UpdateMirror.UNKNOWN;
+            rows=parse(raw,true,this);
+        }
+        void at(long time,long now){if(time>now)boundary=Math.min(boundary,time);}
+    }
+    static List<Entry> parse(String json,boolean manual)throws Exception{return parse(json,manual,null);}
+    private static List<Entry> parse(String json,boolean manual,Snapshot clock)throws Exception{
         UpdateMirror.document(json,'{');
         JSONObject feed=new JSONObject(json);
         if(!(feed.opt("enabled") instanceof Boolean)||feed.has("items")&&!(feed.opt("items") instanceof JSONArray))
@@ -137,12 +163,14 @@ final class News {
             validate(obj);
             String key=obj.getString("id");
             if(!seen.add(key))throw new IOException();
+            long begin=date(obj,"starts_at",0),end=date(obj,"expires_at",Long.MAX_VALUE);
+            if(clock!=null){clock.at(begin,now);clock.at(end,now);}
             if(list.size()==6)continue;
             String decision=call("notice","id",key,"enabled",obj.optBoolean("enabled",true)?1:0,
                 "kind",obj.optString("kind","info"),"action",obj.optString("action"),"title",obj.optString("title"),
                 "minVersion",obj.optString("min_version"),"maxVersion",obj.optString("max_version"),
                 "minBuild",obj.optLong("min_build",1),"maxBuild",obj.optLong("max_build",Integer.MAX_VALUE),
-                "begin",date(obj,"starts_at",0),"end",date(obj,"expires_at",Long.MAX_VALUE),"now",now,
+                "begin",begin,"end",end,"now",now,
                 "build",build,"version",version,"platform",obj.optString("platform"),"hidden",!manual&&hidden.contains(key)?1:0);
             if(!decision.isEmpty())list.add(new Entry(obj,decision));
         }
@@ -153,57 +181,190 @@ final class News {
         try{out.write(raw.getBytes(StandardCharsets.UTF_8));cache.finishWrite(out);}
         catch(IOException e){cache.failWrite(out);throw e;}
     }
-    void check(boolean manual){
-        if(host.checkSelfPermission("android.permission.INTERNET")!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
-        if(!manual&&(!host.active||!on("announcements")||!host.page.equals("home")||pop!=null))return;
-        if(manual&&!manualPending){manualPending=true;host.toast("Проверяем новости…");}
-        if(fetching)return;
-        long now=System.currentTimeMillis();
-        host.h.removeCallbacks(poll);
-        if(!manual&&now<next){
-            host.h.postDelayed(poll,Math.min(next-now,REFRESH));
-            return;
-        }
-        fetching=true;long began=Journal.now();
+    private static AtomicFile cache(){return new AtomicFile(new File(app.getCacheDir(),"news.json"));}
+    private static void store(String raw){
         serial.execute(()->{
-            AtomicFile cache=new AtomicFile(new File(app.getCacheDir(),"news.json"));
-            List<Entry> rows=Collections.emptyList();
-            boolean fresh=false;
-            try{
-                if(on("offline"))throw new InterruptedIOException();
-                UpdateMirror.Feed<List<Entry>> feed=UpdateMirror.prefer(Updates.mirror(),()->on("offline"),site->{
-                    Net.guard();
-                    HttpsURLConnection cn=site==null?Net.publicData(FEED):site.open(UpdateMirror.NEWS);
-                    return UpdateMirror.feed(cn,1550000,()->on("offline"),raw->parse(raw,true));
-                },unused->false);
-                String raw=feed.raw;
-                rows=feed.value;fresh=true;
-                try{write(cache,raw);}catch(IOException e){Journal.error("news_error","cache",e,began);}
-            }catch(Exception e){
-                if(!on("offline"))Journal.error("news_error","feed",e,began);
-                long age=now-cache.getBaseFile().lastModified();
-                if(age>=0&&age<MAX_AGE)try{rows=parse(Net.read(cache.openRead(),1550000),true);}catch(Exception ignored){}
+            long began=Journal.now();
+            try{write(cache(),raw);}catch(IOException e){Journal.error("news_error","cache",e,began);}
+        });
+    }
+    private boolean foreground(){return host.active&&!host.isDestroyed()&&!host.isFinishing();}
+    private boolean automatic(){return foreground()&&on("announcements");}
+    private void stopWatch(){
+        if(watch!=null){watch.cancel(closer);watch=null;}
+    }
+    private void listen(){
+        if(observer!=null)return;
+        manager=host.getSystemService(ConnectivityManager.class);
+        if(manager==null)return;
+        observer=new ConnectivityManager.NetworkCallback(){
+            @Override public void onAvailable(Network n){
+                if(observer!=this||n.equals(network))return;
+                network=n;stopWatch();cooldown.networkChanged();next=0;
+                host.h.removeCallbacks(poll);host.h.postDelayed(poll,350);
             }
-            Journal.operation("news_result",fresh?"online":"cached",rows.size(),Journal.span(began));
-            List<Entry> items=rows;boolean ok=fresh;
-            Net.ui.post(()->{
-                fetching=false;next=System.currentTimeMillis()+(ok?REFRESH:RETRY);
-                boolean show=manualPending;manualPending=false;
-                if(host.isDestroyed()||host.isFinishing())return;
-                // Keep the open card and its pager stable until dismissal.
-                if(pop!=null){deferred=items;return;}
-                accept(items);
-                if(!host.active)return;
-                String page=host.page;
-                if(page.equals("home")||page.equals("updates"))host.changed();
-                if(page.equals("home")&&on("announcements"))check(false);
-                if(!show)return;
-                if(!available())host.toast(ok?"Новых объявлений нет":"Лента Alpha пока недоступна");
-                else reveal(true);
-            });
+            @Override public void onLost(Network n){
+                if(observer!=this||!n.equals(network))return;
+                network=null;stopWatch();
+                host.h.removeCallbacks(poll);host.h.postDelayed(poll,RETRY);
+            }
+        };
+        try{
+            network=manager.getActiveNetwork();
+            manager.registerDefaultNetworkCallback(observer,host.h);
+        }catch(RuntimeException denied){observer=null;}
+    }
+    void pause(){
+        cancelDelay();stopWatch();touching=false;
+        generation++;fetching=false;manualPending=false;
+        host.h.removeCallbacks(transition);
+        if(observer!=null){
+            try{manager.unregisterNetworkCallback(observer);}catch(RuntimeException ignored){}
+            observer=null;network=null;
+        }
+    }
+    void preferencesChanged(){
+        pause();next=0;
+        if(automatic())entered();
+    }
+    // Only one outstanding feed request per activity. The normal fetch is a
+    // separate lane and can preempt a long poll for a manual refresh.
+    void check(boolean manual){
+        if(!foreground()||!manual&&!automatic()||
+            host.checkSelfPermission("android.permission.INTERNET")!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
+        host.h.removeCallbacks(poll);
+        if(manual){
+            if(!manualPending){manualPending=true;manualPage=host.page;host.toast("Проверяем новости…");}
+            stopWatch();
+        }
+        if(fetching||watch!=null)return;
+        boolean offline=on("offline");
+        UpdateMirror mirror=offline?null:Updates.mirror();
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(!manual){
+            long delay=Long.MAX_VALUE;
+            if(mirror!=null){
+                listen();
+                delay=cooldown.remaining(now);
+                if(delay==0){startWatch(mirror,now);return;}
+            }
+            if(!host.page.equals("home")||pop!=null||now<next){
+                if(host.page.equals("home")&&pop==null)delay=Math.min(delay,Math.max(1,next-now));
+                if(delay!=Long.MAX_VALUE)host.h.postDelayed(poll,delay);
+                return;
+            }
+        }
+        fetching=true;
+        int ticket=generation;
+        boolean cached=latest!=null;
+        serial.execute(()->refresh(ticket,mirror,cached));
+    }
+    private void refresh(int ticket,UpdateMirror mirror,boolean cached){
+        if(ticket!=generation)return;
+        long began=Journal.now();
+        Snapshot result=null;
+        boolean fresh=false;
+        java.util.function.BooleanSupplier stopped=()->ticket!=generation||on("offline");
+        try{
+            UpdateMirror.Feed<Snapshot> feed=UpdateMirror.prefer(mirror,stopped,site->{
+                Net.guard();
+                HttpsURLConnection cn=site==null?Net.publicData(FEED):site.open(UpdateMirror.NEWS);
+                return UpdateMirror.feed(cn,UpdateMirror.NEWS_LIMIT,stopped,raw->new Snapshot(raw,site!=null));
+            },unused->false);
+            result=feed.value;fresh=true;
+        }catch(Exception e){
+            if(ticket!=generation)return;
+            if(!on("offline"))Journal.error("news_error","feed",e,began);
+            if(!cached){
+                AtomicFile file=cache();
+                long age=System.currentTimeMillis()-file.getBaseFile().lastModified();
+                if(age>=0&&age<MAX_AGE)try{
+                    result=new Snapshot(Net.read(file.openRead(),UpdateMirror.NEWS_LIMIT),false);
+                }catch(Exception ignored){}
+            }
+        }
+        Snapshot data=result;boolean ok=fresh;
+        Journal.operation("news_result",ok?"online":"cached",data==null?0:data.rows.size(),Journal.span(began));
+        Net.ui.post(()->{
+            if(ticket!=generation)return;
+            fetching=false;next=android.os.SystemClock.elapsedRealtime()+(ok?REFRESH:RETRY);
+            boolean show=manualPending&&manualPage.equals(host.page);manualPending=false;
+            if(!foreground())return;
+            if(data!=null)receive(data,ok);
+            if(show&&pop==null){
+                if(!available())host.toast(ok?"Новых объявлений нет":"Лента BLD пока недоступна");
+                else if(idle())reveal(true);
+            }
+            check(false);
+        });
+    }
+    private void startWatch(UpdateMirror mirror,long start){
+        UpdateMirror.Watch request=new UpdateMirror.Watch();
+        watch=request;
+        String previous=revision;
+        live.execute(()->{
+            try{
+                UpdateMirror.Feed<Snapshot> feed=request.read(mirror,previous,raw->new Snapshot(raw,true));
+                Net.ui.post(()->{
+                    if(watch!=request)return;
+                    watch=null;
+                    if(!automatic()||on("offline"))return;
+                    long now=android.os.SystemClock.elapsedRealtime();
+                    boolean changed=feed!=null&&!previous.equals(feed.value.revision);
+                    cooldown.success(start,now,changed);
+                    next=now+REFRESH;
+                    if(changed)receive(feed.value,true);
+                    check(false);
+                });
+            }catch(Exception e){
+                Net.ui.post(()->{
+                    if(watch!=request)return;
+                    watch=null;
+                    cooldown.failure(android.os.SystemClock.elapsedRealtime(),e);
+                    check(false);
+                });
+            }
         });
     }
 
+    // Only accepted UI-thread results can enqueue a cache write. A cancelled
+    // or superseded response can never undo a later manual refresh.
+    private void receive(Snapshot data,boolean fresh){
+        revision=data.revision;
+        if(fresh)store(data.raw);
+        latest=data;
+        if(data.boundary==Long.MAX_VALUE)data.raw=null;
+        scheduleBoundary();
+        if(pop!=null||!restore.isEmpty()){deferred=data.rows;return;}
+        boolean oldAvailable=available(),oldUnread=unread();
+        String oldName=name();
+        accept(data.rows);
+        if(host.page.equals("home")&&(oldAvailable!=available()||oldUnread!=unread())||
+            host.page.equals("updates")&&!oldName.equals(name()))needsDraw=true;
+        scheduleOffer();
+    }
+    // A scheduled item may become eligible with no change in HTTP bytes.
+    // Re-evaluate only at real timestamp boundaries, never on every 204.
+    private void scheduleBoundary(){
+        host.h.removeCallbacks(transition);
+        if(automatic()&&latest!=null&&latest.raw!=null){
+            long delay=latest.boundary*1000-System.currentTimeMillis();
+            host.h.postDelayed(transition,Math.max(0,delay));
+        }
+    }
+    private void recheck(){
+        Snapshot before=latest;
+        if(!automatic()||before==null||before.raw==null)return;
+        int ticket=generation;
+        serial.execute(()->{
+            try{
+                Snapshot after=new Snapshot(before.raw,!before.revision.equals(UpdateMirror.UNKNOWN));
+                Net.ui.post(()->{
+                    if(ticket==generation&&latest==before&&automatic())receive(after,false);
+                });
+            }catch(Exception ignored){}
+        });
+    }
     /** Unread and hidden are separate. A normal dismissal must leave an
      * article in the archive. Keep ids only, never status or URLs. */
     private static void remember(String key,String id){
@@ -227,6 +388,7 @@ final class News {
             batch.add(x);
         }
         items=Collections.unmodifiableList(batch);
+        offered.retainAll(candidates.keySet());
     }
     boolean available(){return !items.isEmpty();}
     boolean unread(){return pending>=0;}
@@ -238,35 +400,84 @@ final class News {
         if(pop!=null)pop.dismiss();
         if(host.active)host.changed();
     }
-    private boolean canOffer(){
-        return host.active&&!host.isDestroyed()&&!host.isFinishing()&&host.page.equals("home")
-            &&on("announcements")&&!offered&&pending>=0&&host.signIn==null&&pop==null&&host.options==null;
+    private boolean idle(){
+        return foreground()&&host.hasWindowFocus()&&host.signIn==null&&pop==null&&host.options==null&&
+            !touching&&!host.scrubbing&&host.fan==null&&host.capsule==null&&
+            !(host.getCurrentFocus() instanceof EditText);
     }
-    // Never intercept the gesture that brought the user here.
+    private int candidate(){
+        if(pending<0)return -1;
+        List<String> read=Arrays.asList(get("readNews").split(","));
+        for(int i=pending;i<items.size();i++){
+            Entry entry=items.get(i);
+            if(!read.contains(entry.id)&&!offered.contains(entry.id))return i;
+        }
+        return -1;
+    }
+    private boolean canOffer(){
+        return automatic()&&host.page.equals("home")&&pop==null&&candidate()>=0;
+    }
+    // Never intercept the gesture that brought the user here. Keep the
+    // pending ID through a permission prompt, a sheet or active text input.
     void entered(){
+        if(!foreground())return;
         if(!restore.isEmpty()){
             String id=restore;restore="";
             for(int i=0;i<items.size();i++)if(items.get(i).id.equals(id)){
-                index=i;host.h.post(()->{if(host.active&&host.signIn==null&&pop==null&&index<count())show();});break;
+                index=i;
+                host.h.post(()->{
+                    if(foreground()&&host.signIn==null&&pop==null&&index<count()&&items.get(index).id.equals(id))show();
+                });
+                break;
             }
         }
-        if(!canOffer()){cancelDelay();}
-        else if(!scheduled&&!fetching){scheduled=true;host.h.postDelayed(delayed,650);}
-        if(host.page.equals("home")&&on("announcements")&&pop==null)check(false);
+        if(!host.page.equals("home")&&!host.page.equals("updates"))needsDraw=false;
+        scheduleBoundary();scheduleOffer();check(false);
+    }
+    void touch(int action){
+        if(action==MotionEvent.ACTION_DOWN){
+            touching=true;unschedule();
+        }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+            touching=false;scheduleOffer();
+        }
+    }
+    void focus(boolean hasFocus){
+        if(!hasFocus){touching=false;unschedule();}
+        else scheduleOffer();
+    }
+    private void scheduleOffer(){
+        if(!foreground()||touching||pop!=null||(!needsDraw&&!canOffer())){unschedule();return;}
+        if(!scheduled){scheduled=true;host.h.postDelayed(delayed,400);}
     }
     private void offer(){
         scheduled=false;
-        if(canOffer()&&!fetching&&host.hasWindowFocus())reveal(false);
+        if(!foreground()||pop!=null||!host.hasWindowFocus())return;
+        if(!idle()){
+            if(!touching&&(needsDraw||canOffer())){
+                scheduled=true;host.h.postDelayed(delayed,900);
+            }
+            return;
+        }
+        if(needsDraw){
+            needsDraw=false;
+            if(host.page.equals("home")||host.page.equals("updates"))host.changed();
+        }
+        if(canOffer())reveal(false,true);
     }
-    void cancelDelay(){
-        host.h.removeCallbacks(delayed);host.h.removeCallbacks(poll);scheduled=false;
-    }
-    void destroy(){cancelDelay();if(pop!=null){pop.setOnDismissListener(null);pop.dismiss();pop=null;}}
-    void reveal(boolean archive){
-        if(pop!=null||!host.active||host.isFinishing())return;
+    private void unschedule(){host.h.removeCallbacks(delayed);scheduled=false;}
+    void cancelDelay(){unschedule();host.h.removeCallbacks(poll);}
+    void destroy(){pause();if(pop!=null){pop.setOnDismissListener(null);pop.dismiss();pop=null;}}
+    void reveal(boolean archive){reveal(archive,false);}
+    private void reveal(boolean archive,boolean automatic){
+        if(pop!=null||!foreground())return;
         accept(items);
         if(!available()){host.changed();return;}
-        offered=true;fromUpdates=archive;index=Math.max(0,pending);cancelDelay();show();
+        index=automatic?candidate():Math.max(0,pending);
+        if(index<0)return;
+        // A single popup covers its whole pager. Only a genuinely new ID
+        // should interrupt again after dismissal, even if a copy was cached.
+        for(Entry item:items)offered.add(item.id);
+        fromUpdates=archive;unschedule();show();
     }
     void step(int direction){
         if(pop==null||items.size()<2)return;
@@ -290,7 +501,8 @@ final class News {
         d.setOnDismissListener(x->{
             if(pop!=d)return;
             pop=null;accept(deferred==null?items:deferred);deferred=null;
-            if(host.active&&!host.isFinishing()&&(host.page.equals("home")||host.page.equals("updates")))host.changed();
+            if(foreground()&&(host.page.equals("home")||host.page.equals("updates")))host.changed();
+            scheduleOffer();check(false);
         });
         d.setOnKeyListener((dialog,key,event)->{
             if(event.getAction()!=KeyEvent.ACTION_UP)return false;
@@ -316,16 +528,23 @@ final class News {
     Dialog dialog(){return pop;}
     static final class Memory {
         final List<Entry> entries;
-        final boolean offered,archive;
+        final boolean archive;
+        final Set<String> offered;
+        final List<Entry> deferred;
+        final Snapshot latest;
         final String selected;
         final long next;
         Memory(News source){
-            entries=source.items;offered=source.offered;archive=source.fromUpdates;
+            entries=source.items;offered=new HashSet<>(source.offered);archive=source.fromUpdates;
+            deferred=source.deferred;latest=source.latest;
             next=source.deferred==null?source.next:0;
             selected=source.pop!=null&&source.index<entries.size()?entries.get(source.index).id:"";
         }
     }
     void restore(Memory state){
-        accept(state.entries);next=state.next;offered=state.offered;fromUpdates=state.archive;restore=state.selected;
+        accept(state.entries);next=state.next;offered.clear();offered.addAll(state.offered);
+        fromUpdates=state.archive;restore=state.selected;
+        latest=state.latest;deferred=state.deferred;
+        revision=latest==null?UpdateMirror.UNKNOWN:latest.revision;
     }
 }

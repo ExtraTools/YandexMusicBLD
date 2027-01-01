@@ -324,9 +324,9 @@ final class RsPreferences {
         TextView word=m.add(info,m.one("Музыка BLD",30,800,light?PAPER:ACCENT),F,40);
         word.setAutoSizeTextTypeUniformWithConfiguration(16,30,1,TypedValue.COMPLEX_UNIT_DIP);
         m.spacer(info,4);
-        TextView version=m.add(info,m.one("Версия "+Updates.version,16,500,PAPER),F,23);
+        TextView version=m.add(info,m.one("Версия "+ReleaseDigits.label(Updates.version),16,500,PAPER),F,23);
         version.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,TypedValue.COMPLEX_UNIT_DIP);
-        m.hit(hero,"updates","Обновления, версия "+Updates.version);
+        m.hit(hero,"updates","Обновления, версия "+ReleaseDigits.label(Updates.version));
     }
     void feature(String glyph,String text){
         LinearLayout row=block(m.row(),W,0,14);row.setGravity(Gravity.TOP);afterFeature=true;

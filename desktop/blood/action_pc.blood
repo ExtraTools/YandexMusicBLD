@@ -203,9 +203,11 @@ fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
             savePc(s)
         },
         "fold"=>s.folded=!s.folded,
+        "foldPrior"=>s.priorOpen=!s.priorOpen,
         "motion"=>{s.animations=!s.animations
             savePc(s)},
         "notify"=>{s.notices=!s.notices
+            resetWatchPc(mut s)
             savePc(s)},
         "timerSet"=>{
             s.sleepUntil=if item==0 {0u64} else {s.now+item*60000}

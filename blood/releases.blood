@@ -169,7 +169,7 @@ test "only an explicit choice can override automatic patch savings" {
 }
 fn updatePanel(s:Map<str,str>) -> str {
     let ui=head("Обновления","back","releaseSettings")
-    let installed=if versionRank(val(s,"version"),true).base>0 { val(s,"version") } else { "0.2.0" }
+    let installed=if versionRank(val(s,"version"),true).base>0 { val(s,"version") } else { "0.2.0.1" }
     let fresh=val(s,"nextVersion")
     let available=yes(s,"available") && versionAfter(versionRank(fresh,false),versionRank(installed,true))
     let number=if available { fresh.clone() } else { installed.split("cbt")[0].clone() }

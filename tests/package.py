@@ -6,7 +6,7 @@ import tempfile, hashlib, subprocess, sys, os, re, zipfile
 ROOT=Path(__file__).resolve().parents[1]
 TOOLS=Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0"
 
-PREVIOUS={17:"0.1.3",16:"0.1.2f1",15:"0.1.2",14:"0.1.1",1:"0.1.0",2:"0.1.0",13:"0.1.1cbt10p1",
+PREVIOUS={18:"0.2.0",17:"0.1.3",16:"0.1.2f1",15:"0.1.2",14:"0.1.1",1:"0.1.0",2:"0.1.0",13:"0.1.1cbt10p1",
           **{n+2:f"0.1.1cbt{n}" for n in (1,2,3,4,6,7,8,9,10)}}
 
 def check(valid, note):
@@ -27,22 +27,22 @@ def signed(apk):
     return codes[0]
 def verify_history(payload):
     rows=[row.split("\t") for row in payload.decode("utf-8").splitlines()]
-    expected=[("0.2.0",18),("0.1.3",17),("0.1.2f1",16),("0.1.2",15),("0.1.1",14),("0.1.0",2)]
+    expected=[("0.2.0.1",19),("0.2.0",18),("0.1.3",17),("0.1.2f1",16),("0.1.2",15),("0.1.1",14),("0.1.0",2)]
     check(all(len(row)==4 for row in rows) and
           [(name,int(code)) for name,code,_,_ in rows]==expected and
-          [row[3] for row in rows]==["pc"]+["android"]*(len(expected)-1) and
+          [row[3] for row in rows]==["all","pc"]+["android"]*(len(expected)-2) and
           all(0<len(note.encode())<=3000 and "<!--" not in note for _,_,note,_ in rows) and
-          "предзагруз" in rows[3][2] and "CBT5" not in str(rows),
-          "offline history includes platform labels and six stable versions, newest first")
+          "предзагруз" in rows[4][2] and "CBT5" not in str(rows),
+          "offline history includes platform labels and seven stable versions, newest first")
 def verify(apk, prior=None):
     original=signed(apk)
     android("zipalign","-c","-P","16","4",apk)
     print("PASS: native zip alignment 16 KiB")
     current=android("aapt","dump","badging",apk)
-    check("name='app.local.yandexmusicbld' versionCode='18' versionName='0.2.0'" in current and
+    check("name='app.local.yandexmusicbld' versionCode='19' versionName='0.2.0.1'" in current and
         "sdkVersion:'26'" in current and "targetSdkVersion:'35'" in current and
         "application-label:'YandexMusicBLD'" in current and "native-code: 'arm64-v8a'" in current,
-        "0.2.0 (18), BLD application ID, SDK 26/35, ARM64")
+        "0.2.0 FIX (19), BLD application ID, SDK 26/35, ARM64")
     if prior:
         old=android("aapt","dump","badging",prior)
         check(any(f"name='app.local.yandexmusicbld' versionCode='{code}' versionName='{name}'" in old
@@ -114,6 +114,6 @@ def verify(apk, prior=None):
                   not (set(deps)-safe), "AArch64 ELF, dependencies and 16 KiB segments · "+path.name)
     print("SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),apk.name)
 if __name__=="__main__":
-    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.2.0-arm64-v8a.apk",
+    verify(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build/arm64-v8a/YandexMusicBLD-0.2.0.1-arm64-v8a.apk",
            Path(sys.argv[2]) if len(sys.argv)>2 else None)
 

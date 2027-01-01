@@ -104,11 +104,9 @@ fn tickPc(mut s:PcState) needs { Host } {
         s.toast=""
         s.repaint=true
     }
+    watchTickPc(mut s)
     if s.hidden {return}
     nextPageAuto(mut s)
-    if s.notices && s.page!="welcome" && s.now>=s.nextCheck && !s.newsBusy && s.now>s.began+3000 {
-        requestNews(mut s)
-    }
     if s.page=="full" && s.showWords && hasSong(s) {loadLyrics(mut s)}
     if s.focus!="" && s.now/570!=s.lastFrame/570 {s.repaint=true}
     if s.playing && s.now>=s.lastFrame+28 || s.overlay=="timer" && s.now>=s.lastFrame+500 {s.repaint=true}

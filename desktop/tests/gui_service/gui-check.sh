@@ -21,8 +21,9 @@ echo 'pcm.!default { type pulse device "bldtest" }' > audio.conf
 export LANG=C.UTF-8
 case "${1:-}" in
     --extended) driver=stress-check.py;;
+    --watch) driver=watch-check.py;;
     "") driver=gui-check.py;;
-    *) echo "Use --extended or no arguments" >&2; exit 2;;
+    *) echo "Use --extended, --watch or no arguments" >&2; exit 2;;
 esac
 exec unshare -rUn bash -ce '
     pulseaudio --daemonize=no --use-pid-file=no --exit-idle-time=-1 -n -L module-native-protocol-unix -L "module-null-sink sink_name=bldtest rate=48000" >pulse.log 2>&1 &

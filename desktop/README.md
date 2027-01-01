@@ -1,15 +1,15 @@
 # Яндекс Музыка BLD для ПК
 
-[![Яндекс Музыка BLD 0.2.0](../docs/brand/pc-0.2.0.webp)](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18)
+[![Яндекс Музыка BLD 0.2.0 FIX](../docs/brand/fix-0.2.0.webp)](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0.1-build19)
 
 | Система | Установка | Без установки |
 |---|---|---|
-| Windows 10 и 11, x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) | [Архив ZIP](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/750df74205deb56a53bec550b9d1ce2ad13292a5/desktop/YandexMusicBLD-0.2.0-Windows-x64-Portable.zip) |
-| Linux x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/yamusic-bld_0.2.0-18_amd64.deb) | [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/750df74205deb56a53bec550b9d1ce2ad13292a5/desktop/YandexMusicBLD-0.2.0-Linux-x86_64.tar.gz) |
+| Windows 10 и 11, x64 | [Установщик](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0.1-build19/YandexMusicBLD-0.2.0.1-Windows-x64-Setup.exe) | [Архив ZIP](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/87d1674209d24455b36c0d75931a3c0198a9ff98/desktop/YandexMusicBLD-0.2.0.1-Windows-x64-Portable.zip) |
+| Linux x86_64 | [Пакет DEB](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0.1-build19/yamusic-bld_0.2.0.1-19_amd64.deb) | [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/87d1674209d24455b36c0d75931a3c0198a9ff98/desktop/YandexMusicBLD-0.2.0.1-Linux-x86_64.tar.gz) |
 
-**На Windows** установщик добавляет приложение в профиль текущего пользователя. Если выбрал ZIP, распакуй его целиком и запусти `YandexMusicBLD.exe`. Папки `assets` и `licenses` должны оставаться рядом с ним. В этом выпуске у EXE нет подписи Authenticode. Сверить SHA-256 можно командой `Get-FileHash .\YandexMusicBLD-0.2.0-Windows-x64-Setup.exe` и по списку контрольных сумм на странице выпуска.
+**На Windows** установщик добавляет приложение в профиль текущего пользователя. Если выбрал ZIP, распакуй его целиком и запусти `YandexMusicBLD.exe`. Папки `assets` и `licenses` должны оставаться рядом с ним. В этом выпуске у EXE нет подписи Authenticode. Сверить SHA-256 можно командой `Get-FileHash .\YandexMusicBLD-0.2.0.1-Windows-x64-Setup.exe` и по списку контрольных сумм на странице выпуска.
 
-**На Linux** открой каталог с пакетом и выполни `sudo apt install ./yamusic-bld_0.2.0-18_amd64.deb`. Для переносимой версии распакуй архив и запусти `./yamusic-bld`. Нужны glibc 2.34+, X11 или XWayland, libcurl с OpenSSL, OpenSSL 3 и PulseAudio, PipeWire с поддержкой PulseAudio или ALSA. Для входа нужен работающий Secret Service и libsecret. [Зависимости и ярлык](packaging/linux/README.md).
+**На Linux** открой каталог с пакетом и выполни `sudo apt install ./yamusic-bld_0.2.0.1-19_amd64.deb`. Для переносимой версии распакуй архив и запусти `./yamusic-bld`. Нужны glibc 2.34+, X11 или XWayland, libcurl с OpenSSL, OpenSSL 3 и PulseAudio, PipeWire с поддержкой PulseAudio или ALSA. Для входа нужен работающий Secret Service и libsecret. [Зависимости и ярлык](packaging/linux/README.md).
 
 ## Первое прослушивание
 
@@ -35,6 +35,8 @@
 
 Настройки, индекс и временные файлы лежат в `%LOCALAPPDATA%\YandexMusicBLD` на Windows, в `$XDG_DATA_HOME/yamusic-bld` и `$XDG_CACHE_HOME/yamusic-bld` на Linux. По умолчанию Linux использует `~/.local/share` и `~/.cache`. Эти пути общие для установленной и переносимой копий пользователя. Данные авторизации защищены DPAPI в Windows и системным хранилищем секретов в Linux. Выход из профиля выполняй в приложении.
 
+В 0.2.0 FIX (0.2.0.1, сборка 19) новости приходят в открытое окно BLD. Если ты печатаешь, читаешь другую новость или включил мини-плеер, новая карточка подождёт. Когда приложение свёрнуто, вернись в основное окно.
+
 При доступном зеркале клиент сначала проверяет там обновления и новости. Резервный канал использует GitHub. Новости фильтруются по платформе, версии и сроку действия. Непрочитанные сообщения доступны из меню, даже если ты закрыл первое всплывающее окно. [Как настроить сервер](../server/updates/README.md).
 
 ## Сборка
@@ -52,11 +54,11 @@ cd desktop
 python3 build.py linux --check
 python3 build.py linux --test
 python3 build.py linux
-python3 packaging/linux/package.py 0.2.0 18 "$BLD_OUT/linux/dist" "$BLD_OUT/packages" --smoke
+python3 packaging/linux/package.py 0.2.0.1 19 "$BLD_OUT/linux/dist" "$BLD_OUT/packages" --smoke
 
 export SDK=/path/to/xwin
 python3 build.py windows
-python3 packaging/windows/package.py 0.2.0 18 "$BLD_OUT/windows/dist" "$BLD_OUT/packages" "$BLD_OUT/windows/rc"
+python3 packaging/windows/package.py 0.2.0.1 19 "$BLD_OUT/windows/dist" "$BLD_OUT/packages" "$BLD_OUT/windows/rc"
 ```
 
 Исполняемые файлы появятся в `$BLD_OUT/{linux,windows}/dist`, пакеты в `$BLD_OUT/packages`. Для сборки со своим зеркалом до компиляции задай `BLD_MIRROR_ORIGIN` с HTTPS и `BLD_MIRROR_CERT` с путём к открытому PEM-сертификату сервера. Для IP-адреса сертификат обязателен.

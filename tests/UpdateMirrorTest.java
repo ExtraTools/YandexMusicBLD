@@ -35,6 +35,72 @@ final class UpdateMirrorTest {
             }).value;
         },unused->probe);
     }
+    private static void watch(UpdateMirror good,String other)throws Exception{
+        String zero=UpdateMirror.UNKNOWN;
+        String raw="{\"enabled\":true,\"items\":[{\"id\":\"fresh\",\"title\":\"Привет\"}]}\n";
+        String known=UpdateMirror.revision(raw);
+        check(zero.equals("0".repeat(64))&&known.matches("[a-f0-9]{64}"));
+        check(!known.equals(UpdateMirror.revision(raw.trim())));
+        HttpsURLConnection cn=good.open("watch/"+known);
+        try{
+            check(cn.getRequestMethod().equals("GET")&&cn.getReadTimeout()==32000&&cn.getConnectTimeout()==3500);
+            check(!cn.getInstanceFollowRedirects()&&!cn.getUseCaches()&&cn.getRequestProperty("Accept-Encoding").equals("identity"));
+        }finally{cn.disconnect();}
+        UpdateMirror.Parser<Integer> parser=text->{UpdateMirror.document(text,'{');return text.length();};
+        UpdateMirror.Feed<Integer> snapshot=new UpdateMirror.Watch().read(good,zero,parser);
+        check(snapshot.raw.equals(raw)&&snapshot.value==raw.length());
+        check(new UpdateMirror.Watch().read(good,known,s->{throw new AssertionError();})==null);
+        for(String bad:new String[]{"partial","badutf","badjson","redirect","html","oversize","lost","encoded","wrong204","forbidden"}){
+            try{
+                new UpdateMirror.Watch().read(make(bad.equals("forbidden")?other:pair,bad),zero,parser);
+                throw new AssertionError(bad);
+            }catch(IOException expected){}
+        }
+        for(String bad:new String[]{"missing","limited","busy"}){
+            try{
+                new UpdateMirror.Watch().read(make(pair,bad),zero,parser);
+                throw new AssertionError(bad);
+            }catch(UpdateMirror.WatchFailure failure){
+                check(failure.code==(bad.equals("missing")?404:bad.equals("limited")?429:503));
+                UpdateMirror.WatchDelay retry=new UpdateMirror.WatchDelay();
+                retry.failure(500,failure);retry.networkChanged();
+                check(retry.remaining(1000)==(failure.code==404?1199500:36500));
+            }
+        }
+        UpdateMirror.WatchDelay retry=new UpdateMirror.WatchDelay();
+        retry.failure(1,new IOException());check(retry.remaining(1)==5000);
+        retry.failure(5001,new IOException());check(retry.remaining(5001)==10000);
+        for(int i=0;i<20;i++)retry.failure(9000,new IOException());
+        check(retry.remaining(9000)==180000);
+        retry.networkChanged();check(retry.remaining(9000)==0);
+        retry.success(9000,9002,false);check(retry.remaining(9002)==21998);
+        retry.success(10000,32000,false);check(retry.remaining(32000)==200);
+        retry.success(40000,40001,true);check(retry.remaining(40001)==750);
+        retry.failure(41000,new IOException());check(retry.remaining(41000)==5000);
+        UpdateMirror.Watch wait=new UpdateMirror.Watch();
+        wait.cancel(Runnable::run);
+        try{wait.read(make(pair,"forbidden"),zero,parser);throw new AssertionError();}
+        catch(InterruptedIOException expected){}
+
+        // Leave the response body outstanding. A manual fetch must complete
+        // independently. Cancelling the wait invalidates even a late 200.
+        Path pending=Path.of("waiting");
+        java.util.concurrent.ExecutorService jobs=java.util.concurrent.Executors.newFixedThreadPool(2);
+        UpdateMirror.Watch active=new UpdateMirror.Watch();
+        try{
+            java.util.concurrent.Future<Boolean> done=jobs.submit(()->{
+                try{active.read(make(pair,"waiting"),zero,parser);return false;}
+                catch(IOException expected){return true;}
+            });
+            for(int i=0;i<300&&!Files.exists(pending);i++)Thread.sleep(10);
+            check(Files.exists(pending)&&!done.isDone());
+            check(read(good,false,true).equals("mirror"));
+            active.cancel(jobs);
+            Files.write(Path.of("release"),new byte[]{1});
+            check(done.get(4,java.util.concurrent.TimeUnit.SECONDS));
+        }finally{jobs.shutdownNow();}
+        System.out.println("PASS canonical watch 200/204, strict MIME/size/pin, 404/429/503 cooldown, cancellation and parallel manual fetch");
+    }
     public static void main(String[] args)throws Exception{
         Path dir=Path.of(args[0]);port=Integer.parseInt(args[1]);
         pair="BLD1:"+IP+":"+Base64.getEncoder().encodeToString(Files.readAllBytes(dir.resolve("pair.der")));
@@ -47,6 +113,7 @@ final class UpdateMirrorTest {
         check(read(make("broken","ok"),false,true).equals("github"));
         check(read(make(other,"forbidden"),false,true).equals("github"));
         UpdateMirror good=make(pair,"ok");
+        watch(good,other);
         check(read(good,false,true).equals("mirror"));
         check(read(good,true,true).equals("github"));
         check(read(good,true,false).equals("mirror"));
@@ -55,7 +122,9 @@ final class UpdateMirrorTest {
         UpdateMirror.Feed<String> news=UpdateMirror.feed(good.open(UpdateMirror.NEWS),1024,()->false,s->s);
         check(news.raw.equals("{\"enabled\":false}")&&!news.stale(news.modified+86400000L));
         check(news.stale(news.modified+86400001L)&&news.stale(news.modified-1));
-        for(String path:new String[]{"../diagnostics","files/../a.apk",APK+"?x","files/v1/script.exe","releases.json#x"}){
+        for(String path:new String[]{"../diagnostics","files/../a.apk",APK+"?x","files/v1/script.exe","releases.json#x",
+            "watch/","watch/0","watch/"+"a".repeat(63),"watch/"+"a".repeat(65),"watch/"+"A".repeat(64),
+            "watch/"+UpdateMirror.UNKNOWN+"?token=0","watch/../"+UpdateMirror.UNKNOWN}){
             try{good.open(path);throw new AssertionError();}catch(IOException expected){}
         }
         byte[] body=Files.readAllBytes(dir.resolve("sample"));

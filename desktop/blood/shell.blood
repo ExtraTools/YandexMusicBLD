@@ -123,7 +123,7 @@ fn welcome(s:PcState) needs { Host } {
     let bw=clampPc(w*26/100,300,370)
     button(s,"sign","Войти через Яндекс","",left,mid+42,bw,54,true)
     button(s,"folderPick","Музыка с компьютера","folder",left,mid+109,bw,54,false)
-    put("BLD   /   0.2.0",left+2,h-48,160,14,1,s.c.faded)
+    put("BLD   /   0.2.0 FIX",left+2,h-48,160,14,1,s.c.faded)
     let color=if Host.hot("updates")>0 {s.c.text} else {s.c.quiet}
     put("Что нового",left+126,h-48,106,14,1,color)
     glyph("right",left+218,h-48,16,color)

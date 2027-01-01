@@ -34,7 +34,7 @@ final class ReleaseImages {
     private static final Target WARM=ignored->{};
     static void warm(){
         String target=Updates.ready()?Updates.verifiedVersion:Updates.next==null?Updates.version:Updates.next.version;
-        long bits=ReleaseDigits.bits(Updates.titleTiles(ReleaseDigits.base(target),true));
+        long bits=ReleaseDigits.bits(Updates.titleTiles(ReleaseDigits.titleNumber(target),true));
         if(bits!=0)request(WARM,bits);
     }
     static ReleaseImages cached(long bits){

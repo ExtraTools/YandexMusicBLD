@@ -19,7 +19,8 @@ fn profileReceived(mut s:PcState,body:str) needs { Host } {
 fn cloudAnswer(mut s:PcState,action:str,id:u64,status:u64,body:str) needs { Host } {
     match action {
         "scan"=>scanResult(mut s,id,status,body),
-        "updates" | "updatesGit" | "news" | "newsGit"=>publicPc(mut s,action,status,body),
+        "updates" | "updatesGit"=>publicPc(mut s,action,status,body),
+        "news" | "newsGit" | "watch"=>if id>0 && id==s.newsId {publicPc(mut s,action,status,body)},
         "fetch"=>finishCatalog(mut s,id,status,body),
         "extend"=>extendDone(mut s,id,status,body),
         "continue"=>finishTailPc(mut s,id,status,body),

@@ -55,7 +55,7 @@ final class RsReleases {
         String version=ready?Updates.verifiedVersion.split("cbt",2)[0]:plan[1];
         String full=ready?Updates.verifiedVersion:available?version:Updates.version;
         art.badge(version,state,available||ready);
-        art.setContentDescription("BLD Alpha "+full+". "+state);
+        art.setContentDescription("BLD Alpha "+ReleaseDigits.label(full)+". "+state);
         m.alpha=art;
         m.layer(canvas,m.header,F,56,0,0,0);
         ((FrameLayout.LayoutParams)m.header.getLayoutParams()).topMargin=top;
@@ -198,7 +198,7 @@ final class RsReleases {
         boolean compact=span<330;
         float textSize=Math.max(top?20:18,Math.min(top?25:23,span/(top?14f:15f)));
         String suffix=ReleaseDigits.suffix(version);
-        String display=suffix.isEmpty()?version:ReleaseDigits.base(version)+" "+suffix;
+        String display=suffix.isEmpty()?version:ReleaseDigits.titleNumber(version)+" "+suffix;
         TextView id=m.one(display,textSize,800,!top&&!light?0xffe4e3e7:PAPER);
         if(!suffix.isEmpty()){
             android.text.SpannableString styled=new android.text.SpannableString(display);
@@ -249,7 +249,7 @@ final class RsReleases {
         row.setSelected(top);
         String details=newer?", доступна сборка "+Updates.next.code:
             Updates.version.equals(version)?", установлена сборка "+Updates.build():"";
-        row.setContentDescription("Версия "+version+", "+caption+details);
+        row.setContentDescription("Версия "+ReleaseDigits.label(version)+", "+caption+details);
         row.setOnClickListener(v->{
             // A feed can have 100 entries with 25 notes each. Only bind
             // the note views for releases the reader actually expands.

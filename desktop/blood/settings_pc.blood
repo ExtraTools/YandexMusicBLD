@@ -72,53 +72,100 @@ fn settingsPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     solid(box,t+573,content,173,16,s.c.surface)
     flipSetting(s,"motion","Жидкий металл и анимации","bolt",s.animations,box+5,t+605,content-10)
     flipSetting(s,"notify","Показывать уведомления","info",s.notices,box+5,t+659,content-10)
-    preference(s,"updates","Обновления","refresh","0.2.0",box+5,t+713,content-10)
+    preference(s,"updates","Обновления","refresh","0.2.0 FIX   ·   Сборка 19",box+5,t+713,content-10)
     Host.clip(0,0,s.width,s.height)
+    versionPc(s,x+w-196,y+23,130,32,true)
+    click("updates",x+w-201,y+16,141,46)
     circleBtn(s,"updates","refresh",x+w-40,y+39,37,21,2)
     scrollBar(s,start,bottom-16,x+w-12)
 }
-fn versionPc(s:PcState,x:i32,y:i32,maxWidth:i32) needs { Host } {
-    let version=if s.updateName=="" {"0.2.0"} else {s.updateName.clone()}
-    let before=if s.updateName=="" {"0.1.3"} else {"0.2.0"}
+// The fourth field remains in the release identifier. Render it as FIX only
+// for this build, both in the settings shortcut and in the full-size title.
+fn fixPc(x:i32,y:i32,h:i32,light:bool,outline:bool) needs { Host } {
+    let w=h*12/5
+    if outline {
+        let _edge=Host.image("@icons/fix",x-1,y+2,w+2,h,0,0x08070b,225)
+    }
+    let ink=if light {0xbe1530u32} else {0xff4658u32}
+    let _mark=Host.image("@icons/fix",x,y,w,h,0,ink,255)
+}
+fn versionPc(s:PcState,x:i32,y:i32,maxWidth:i32,h:i32,small:bool) needs { Host } {
+    let pending=!small && s.updateName!="" && s.updateName!="0.2.0.1"
+    let version=if pending {s.updateName.clone()} else {"0.2.0"}
+    let before=if pending {"0.2.0.1"} else {"0.1.3"}
     let fields=version.split(".")
     let prior=before.split(".")
-    let scale=clampPc((maxWidth-56)*9/(version.len().to_i32()*5+12),62,155)
-    let ink=if s.updateName!="" {"-pulse"} else {""}
+    // Budget the star, suffix and gaps together so long releases also fit.
+    let units=if small {0i32} else {274i32}
+    if !pending {units=units+166}
+    for i in 0..version.len() {
+        let b=version.byte(i)
+        units=units+if b==46 {48i32} else if b==49 {75i32} else {124i32}
+    }
+    let scale=clampPc((maxWidth-version.len().to_i32()*2)*176/units,16,h)
+    let ink=if pending {"-pulse"} else {""}
     let pos=x
+    let top=y+(h-scale)/2
     for i in 0..fields.len() {
         let changed=i>=prior.len() || fields[i]!=prior[i]
         let kind=if i==0 {if changed {"red$ink"} else {"red"}} else if changed {"green$ink"} else {"yellow"}
         if i>0 {
-            let _ok=pic("@digits/dot",pos,y,scale*48/176,scale,0)
-            pos=pos+scale*48/176+3
+            let _ok=pic("@digits/dot",pos,top,scale*48/176,scale,0)
+            pos=pos+scale*48/176+2
         }
         let digits=fields[i]
         for j in 0..digits.len() {
             if digits.byte(j)<48 || digits.byte(j)>57 {
-                put(digits[j..].clone(),pos,y+scale*4/5,101,scale/4,2,0xff524b)
-                pos=pos+scale/2
+                let suffix=digits[j..].clone()
+                let size=scale/4
+                let span=measure(suffix,size,2)+4
+                put(suffix,pos,top+scale*7/10,span,size,2,0xff4658)
+                pos=pos+span
                 break
             }
             let ch=digits[j..j+1]
             let w=scale*if ch=="1" {75} else {124}/176
-            let _ok=pic("@digits/$kind-$ch",pos,y,w,scale,0)
+            let _ok=pic("@digits/$kind-$ch",pos,top,w,scale,0)
             pos=pos+w+2
         }
     }
-    if pos+scale*3/2<x+maxWidth+6 {
-        let _ok=pic("@digits/alpha-star",pos+8,y,scale*3/2,scale,0)
+    if !pending {
+        let high=scale*66/176
+        fixPc(pos+scale/22,top+scale*80/176,high,small && s.c.light,!small)
+        pos=pos+scale/22+high*12/5
     }
+    if !small {
+        let _ok=pic("@digits/alpha-star",pos+scale/18,top,scale*3/2,scale,0)
+    }
+}
+fn releaseRowPc(s:PcState,x:i32,y:i32,w:i32,current:bool) needs { Host } {
+    let key=if current {"fold"} else {"foldPrior"}
+    let open=if current {!s.folded} else {s.priorOpen}
+    if Host.hot(key)>0 {solid(x,y,w,42,14,s.c.hover)}
+    solid(x+4,y+14,14,14,7,if current {s.c.mark} else {s.c.faded})
+    put("0.2.0",x+35,y+21,84,22,2,s.c.text)
+    if current {fixPc(x+98,y+14,15,s.c.light,false)}
+    let start=if current {x+148} else {x+111}
+    let width=if current {136i32} else {112i32}
+    let label=if current {"Android и ПК"} else {"Только ПК"}
+    let color=if current {s.c.mark} else if s.c.light {0x104e91u32} else {0x9ccaffu32}
+    Host.box(start,y+6,width,30,15,if current {s.c.tint} else {0x448efau32},if s.c.light {48} else {36})
+    center(label,start,y+21,width,14,1,color)
+    glyph(if open {"up"} else {"down"},x+w-16,y+21,19,s.c.quiet)
+    click(key,x,y,w,42)
 }
 fn updatesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     let left=x+37
     let area=w-74
-    let compact=bottom-y<600
-    let banner=if compact {176i32} else {217i32}
     let view=y+76
     let by=bottom-50
     let end=by-44
     let visible=end-view
-    let total=banner+66+if s.folded {58i32} else {185i32}
+    let compact=visible<390
+    let heading=if compact {52i32} else {66i32}
+    let banner=if compact {clampPc(visible-204,88,154)} else {clampPc(visible-266,128,218)}
+    let currentHeight=if s.folded {54i32} else if compact {100i32} else {142i32}
+    let total=banner+heading+currentHeight+if s.priorOpen {174i32} else {46i32}
     s.maxScroll=clampPc(total-visible,0,5000)
     s.scroll=clampPc(s.scroll,0,s.maxScroll)
     let top=view-s.scroll
@@ -126,38 +173,40 @@ fn updatesPc(mut s:PcState,x:i32,y:i32,w:i32,bottom:i32) needs { Host } {
     pageTitle(s,"Обновления",x,y,w)
     Host.clip(left,view,area,visible)
     solid(left,top,area,banner,20,0x0b0b0f)
-    let silkWidth=clampPc(area,320,1090)
-    let cut=clampPc(top+6,view,end)
-    let height=clampPc(top+banner-6-cut,0,end-cut)
-    Host.clip(left+2,cut,area-4,height)
-    let _ok=pic("@silk",left+(area-silkWidth)/2,top+banner/2-silkWidth/4,silkWidth,silkWidth/2,1)
-    let k=if compact {96i32} else {145i32}
-    let natural=clampPc(area*68/100,348,k*4)
-    versionPc(s,left+24,top+14,natural)
-    Host.box(left+22,top+banner-42,174,34,17,0x09090d,207)
-    put("${pcPlatform(s)}   /   Сборка 18",left+34,top+banner-25,area-52,14,1,0xd1d0d5)
-    Host.clip(left,view,area,visible)
-    let hist=top+banner+34
-    put("История версий",left,hist,area-225,22,2,s.c.text)
+    let _silk=pic("@silk",left,top,area,banner,20)
+    let caption=if s.updateName=="" || s.updateName=="0.2.0.1" {"$platform   /   Сборка 19"} else {"Доступно для $platform"}
+    let badge=measure(caption,14,1)+26
+    let bx=if compact {left+area-badge-20} else {left+22}
+    let mid=if compact {top+banner/2} else {top+banner-28}
+    let width=if compact {area-badge-60} else {area-48}
+    let height=if compact {banner-20} else {banner-58}
+    versionPc(s,left+24,top+10,width,height,false)
+    Host.box(bx,mid-16,badge,32,16,0x09090d,223)
+    put(caption,bx+13,mid,badge-22,14,1,0xe5e4e9)
+    let hist=top+banner+heading/2
+    put("История версий",left,hist,area-205,22,2,s.c.text)
     button(s,"releases","Выпуски на GitHub","link",left+area-195,hist,195,39,false)
-    let start=hist+32
-    if !s.folded {Host.box(left+9,start+21,2,133,1,s.c.quiet,105)}
-    solid(left+3,start+13,14,14,7,s.c.mark)
-    put("0.2.0",left+34,start+20,97,23,2,s.c.text)
-    Host.box(left+124,start+4,119,32,16,0x448efa,42)
-    center("Только ПК",left+124,start+20,119,14,1,if s.c.light {0x104e91u32} else {0x9ccaffu32})
-    glyph(if s.folded {"down"} else {"up"},left+area-16,start+19,19,s.c.quiet)
-    click("fold",left,start,area,40)
+    let start=top+banner+heading
+    let prior=start+currentHeight
+    Host.box(left+10,start+31,2,currentHeight-20,1,s.c.quiet,105)
+    releaseRowPc(s,left,start,area,true)
     if !s.folded {
-        put("BLD для Windows и Linux на Blood",left+35,start+62,area-64,16,1,s.c.text)
-        put("Музыка из папок, очередь и эквалайзер",left+35,start+93,area-64,15,0,s.c.quiet)
-        put("Моя волна, поиск и коллекция с Яндекс ID",left+35,start+122,area-64,15,0,s.c.quiet)
-        put("Жидкий металл реагирует на звук",left+35,start+151,area-64,15,0,s.c.quiet)
+        if !compact {put("Новости без ручной проверки",left+35,start+62,area-48,16,1,s.c.text)}
+        let note=if compact {start+54} else {start+90}
+        put("Уведомления о новостях приходят, пока приложение открыто",left+35,note,area-48,15,0,s.c.quiet)
+        put("После сбоя сети лента обновится без повторных оповещений",left+35,note+if compact {23} else {27},area-48,15,0,s.c.quiet)
+    }
+    releaseRowPc(s,left,prior,area,false)
+    if s.priorOpen {
+        put("Первый выпуск для Windows и Linux на Blood",left+35,prior+62,area-48,16,1,s.c.text)
+        put("Музыка из папок, очередь и эквалайзер",left+35,prior+90,area-48,15,0,s.c.quiet)
+        put("Моя волна, поиск и коллекция с Яндекс ID",left+35,prior+117,area-48,15,0,s.c.quiet)
+        put("Жидкий металл реагирует на звук",left+35,prior+144,area-48,15,0,s.c.quiet)
     }
     Host.clip(0,0,s.width,s.height)
     scrollBar(s,view,end,x+w-12)
-    let status=if s.updateState=="" {"BLD 0.2.0 для $platform"} else {s.updateState.clone()}
-    put(status,left,by,area-308,15,1,s.c.quiet)
+    let status=if s.updateState=="" {"BLD 0.2.0 FIX для $platform"} else {s.updateState.clone()}
+    put(status,left,by,area-278,15,1,s.c.quiet)
     if s.updateName!="" {button(s,"releaseOpen","Открыть выпуск","link",left+area-264,by,264,50,true)}
     else {button(s,"releaseCheck",if s.checking {"Проверяем…"} else {"Проверить обновления"},"",left+area-263,by,263,50,true)}
 }

@@ -81,7 +81,13 @@ class Updates extends JobService {
     static Runnable finish;
     static boolean restoringIdle(){return restoringJob==null;}
 JAVA
-sed -n '/^    private static JobParameters restoringJob;/,/^        put("lastCheck",/p' android/java/Updates.java | sed '$d'
+# Keep the scheduler and the guard at the start of check(). The network
+# transport between them is covered separately by the mirror tests.
+sed -n '
+  /^    private static JobParameters restoringJob;/,/^    static void onOpen()/p
+  /^    static void onOpen()/,/^    }$/ { /^    static void onOpen()/!p; }
+  /^    static void check(boolean automatic,Runnable after)/,/^        put("lastCheck",/ { /^        put("lastCheck",/!p; }
+' android/java/Updates.java
 cat <<'JAVA'
         if(automatic)automaticChecks++;else manualChecks++;
         checking=true;

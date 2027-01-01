@@ -11,7 +11,7 @@ test -x "$exe" && test -d "$dist/fixtures" || { echo 'Build the test client firs
 # Xauth can fall back to HOME, preserve its original location for isolated X11.
 if [ -z "${XAUTHORITY:-}" ] && [ -f "$HOME/.Xauthority" ];then export XAUTHORITY="$HOME/.Xauthority";fi
 case "${BLD_GUI_MODE:-normal}" in
- normal|all|pending|deny|locked|fallback|malformed|rate-limit|unavailable|stale|slow|offline|broken) ;;
+ normal|all|pending|deny|locked|fallback|malformed|rate-limit|unavailable|stale|slow|offline|broken|watch) ;;
  *) echo 'Unknown BLD_GUI_MODE' >&2;exit 2;;
 esac
 export BLD_GUI_FILES="$dist/fixtures" BLD_GUI_TEST_ONLY=1

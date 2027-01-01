@@ -8,7 +8,7 @@
 
 const char svc_client_id[]="fixture",svc_client_secret[]="fixture",
            svc_client[]="fixture",svc_mobile[]="fixture",svc_sign[]="fixture",
-           svc_mirror[]="https://updates.invalid",svc_anchor[]="",svc_pin[]="";
+           svc_mirror[]="https://updates.invalid",svc_anchor[]="fixture-only",svc_pin[]="fixture-only";
 static unsigned likes=(1u<<0)|(1u<<1)|(1u<<4)|(1u<<7);
 static char saved_ref[33],saved_text[256];
 static int mode(const char *v){return IS(OPT(getenv("BLD_GUI_MODE")),v);}
@@ -140,20 +140,49 @@ static int list_response(const HttpRequest *r,HttpResult *out,int op){
 done:
     bld_free(&body);return rc;
 }
+static int watch_fixture(BldService *s,const HttpRequest *r,HttpResult *out){
+    if(!mode("watch")){out->code=404;return BLD_OK;}
+    const char *path=getenv("BLD_GUI_FILES");
+    const char *known=strrchr(r->url,'/')+1;
+    if(!path||*path!='/')return BLD_INVALID;
+    char file[4096],hex[65];
+    if(snprintf(file,sizeof file,"%s/news.json",path)>=(int)sizeof file)return BLD_INVALID;
+    trace("watch-start");
+    uint64_t limit=clock_ms()+22000;
+    while(!interrupted(s)){
+        BldText raw={0};
+        if(file_get(file,r->max,&raw))return BLD_IO;
+        int rc=hash_hex(raw.data,hex);
+        if(!rc&&!IS(hex,known)){
+            trace("watch-changed");
+            out->code=200;
+            rc=recv_bytes(r,out,raw.data,raw.len);
+            bld_free(&raw);
+            return rc;
+        }
+        bld_free(&raw);
+        if(rc)return rc;
+        if(clock_ms()>=limit){trace("watch-unchanged");out->code=204;return BLD_OK;}
+        sleep_ms(50);
+    }
+    trace("watch-cancelled");
+    return BLD_CANCELLED;
+}
 int platform_http(BldService *s,const HttpRequest *r,HttpResult *out){
     const char *url=r->url;
     if(interrupted(s))return BLD_CANCELLED;
     if(!allowed_url(r->audience,url))return BLD_INVALID;
     if(r->audience!=MUSIC && (r->token||r->client||r->device))return BLD_INVALID;
     out->code=200;
+    if(r->audience==WATCH)return watch_fixture(s,r,out);
     if(r->audience==PUBLIC||r->audience==MIRROR){
         trace(r->audience==MIRROR?"mirror":"github");
         if(mode("offline") || (r->audience==MIRROR&&mode("fallback")))return BLD_NETWORK;
         if(mode("broken"))DATA("{");
         if(mode("stale") && r->audience==MIRROR && !strstr(url,"announcement")){
             trace("mirror-current");
-            DATA("[{\"tag_name\":\"v0.2.0-build18\",\"draft\":false,\"prerelease\":false,"
-                 "\"assets\":[{\"name\":\"YandexMusicBLD-0.2.0-Linux-x86_64.tar.gz\",\"size\":1000000}]}]");
+            DATA("[{\"tag_name\":\"v0.2.0.1-build19\",\"draft\":false,\"prerelease\":false,"
+                 "\"assets\":[{\"name\":\"YandexMusicBLD-0.2.0.1-Linux-x86_64.tar.gz\",\"size\":1000000}]}]");
         }
         if(r->audience==MIRROR&&mode("malformed"))DATA("{");
         if(strstr(url,"announcement"))FILE_DATA("news.json",0);

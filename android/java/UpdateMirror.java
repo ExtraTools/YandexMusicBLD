@@ -147,13 +147,96 @@ final class UpdateMirror {
             }
         }finally{cn.disconnect();}
     }
+    static final int NEWS_LIMIT=1_550_000;
+    static final String UNKNOWN="0000000000000000000000000000000000000000000000000000000000000000";
+    // A strict UTF-8 decode is reversible. Never digest JSONObject.toString():
+    // order, escapes, spaces and the server's final newline all matter.
+    static String revision(String raw)throws Exception{
+        return hex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));
+    }
+    static final class WatchFailure extends IOException {
+        final int code;
+        final long retry;
+        WatchFailure(int code,long retry){this.code=code;this.retry=retry;}
+    }
+    static final class Watch {
+        private volatile boolean stopped;
+        private volatile HttpsURLConnection connection;
+
+        // Some Android HTTP implementations wait for a socket lock on
+        // disconnect. A cancelled wait must never block the UI thread.
+        void cancel(java.util.concurrent.Executor closer){
+            stopped=true;
+            HttpsURLConnection cn=connection;
+            if(cn!=null)closer.execute(()->{try{cn.disconnect();}catch(RuntimeException ignored){}});
+        }
+        private void guard()throws InterruptedIOException{
+            if(stopped)throw new InterruptedIOException();
+        }
+        <T> Feed<T> read(UpdateMirror mirror,String previous,Parser<T> parser)throws Exception{
+            guard();
+            HttpsURLConnection cn=mirror.open("watch/"+previous);
+            connection=cn;
+            try{
+                guard();
+                int code=cn.getResponseCode();
+                guard();
+                if(code==204){
+                    if(previous.equals(UNKNOWN)||cn.getContentLengthLong()>0)throw new IOException("Missing snapshot");
+                    return null;
+                }
+                if(code!=200){
+                    long retry=0;
+                    if(code==429||code==503){
+                        long seconds=cn.getHeaderFieldLong("Retry-After",-1);
+                        if(seconds>=0)retry=Math.min(seconds,86400)*1000;
+                        else retry=Math.min(86400000L,Math.max(0,cn.getHeaderFieldDate("Retry-After",0)-System.currentTimeMillis()));
+                    }
+                    throw new WatchFailure(code,retry);
+                }
+                String type=cn.getContentType();
+                if(type==null||!"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()))
+                    throw new IOException("Expected news JSON");
+                Feed<T> result=readFeed(cn,NEWS_LIMIT,()->stopped,parser);
+                guard();
+                return result;
+            }finally{connection=null;cn.disconnect();}
+        }
+    }
+
+    /** Keep a cooldown across pause/resume. A missing route is typical
+     * during server rollout. Avoid retrying it on every focus change. */
+    static final class WatchDelay {
+        private long wait=5000;
+        private long until,required;
+        long remaining(long now){return Math.max(0,until-now);}
+        void networkChanged(){until=required;}
+        void success(long start,long now,boolean changed){
+            wait=5000;required=0;
+            // Rate-limit a misconfigured server returning an instant 204.
+            until=changed?now+750:Math.max(now+200,start+22000);
+        }
+        void failure(long now,Exception exception){
+            WatchFailure failure=exception instanceof WatchFailure?(WatchFailure)exception:null;
+            if(failure!=null&&(failure.code==404||failure.code==405)){
+                until=required=now+1200000;
+                return;
+            }
+            long minimum=failure==null?0:failure.retry;
+            until=now+Math.max(wait,minimum);
+            required=failure!=null&&failure.code==429?until:now+minimum;
+            wait=Math.min(wait*2,180000);
+        }
+    }
+    private static <T> Feed<T> readFeed(HttpsURLConnection cn,int maximum,BooleanSupplier stopped,Parser<T> parser)throws Exception{
+        status(cn);
+        long length=cn.getContentLengthLong();
+        byte[] data=BoundedBody.read(cn.getInputStream(),length,maximum,stopped);
+        String raw=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
+        return new Feed<>(raw,parser.read(raw),cn.getLastModified());
+    }
     static <T> Feed<T> feed(HttpsURLConnection cn,int maximum,BooleanSupplier stopped,Parser<T> parser)throws Exception{
-        try{
-            status(cn);
-            long length=cn.getContentLengthLong();
-            byte[] data=BoundedBody.read(cn.getInputStream(),length,maximum,stopped);
-            String raw=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
-            return new Feed<>(raw,parser.read(raw),cn.getLastModified());
-        }finally{cn.disconnect();}
+        try{return readFeed(cn,maximum,stopped,parser);}
+        finally{cn.disconnect();}
     }
 }

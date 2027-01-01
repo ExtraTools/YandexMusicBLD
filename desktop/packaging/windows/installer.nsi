@@ -15,7 +15,7 @@ OutFile "${PACKAGE}"
 InstallDir "$LOCALAPPDATA\Programs\YandexMusicBLD"
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${NUMERIC}"
 VIAddVersionKey /LANG=1049 "ProductName" "YandexMusicBLD"
 VIAddVersionKey /LANG=1049 "FileDescription" "Установка ${PRODUCT}"
 VIAddVersionKey /LANG=1049 "FileVersion" "${VERSION}"
@@ -26,7 +26,7 @@ VIAddVersionKey /LANG=1049 "LegalCopyright" "YandexMusicBLD"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${WORK}\sun.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${WORK}\sun.bmp"
 !define MUI_WELCOMEPAGE_TITLE "Яндекс Музыка BLD"
-!define MUI_WELCOMEPAGE_TEXT "Версия ${VERSION}   ·   Сборка ${BUILD}$\r$\n$\r$\nПриложение установится для текущего пользователя. Ярлык появится в меню «Пуск».$\r$\n$\r$\nЕсли BLD уже установлена, программа обновится. Ваша музыка и настройки сохранятся."
+!define MUI_WELCOMEPAGE_TEXT "Версия ${DISPLAY}   ·   Сборка ${BUILD}$\r$\n$\r$\nПриложение установится для текущего пользователя. Ярлык появится в меню «Пуск».$\r$\n$\r$\nЕсли BLD уже установлена, программа обновится. Ваша музыка и настройки сохранятся."
 !define MUI_WELCOMEPAGE_TITLE_3LINES
 !define MUI_BGCOLOR "121214"
 !define MUI_TEXTCOLOR "FFFFFF"

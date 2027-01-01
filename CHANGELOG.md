@@ -2,6 +2,16 @@
 
 [Актуальный выпуск](https://github.com/ExtraTools/YandexMusicBLD/releases/latest) · [Установка](docs/ANDROID.md) · [Результаты проверок](docs/RESULTS.md)
 
+## [0.2.0.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0.1-build19)
+
+**0.2.0 FIX · Сборка 19 · Android, Windows и Linux**
+
+<!-- bld:all -->
+- Новости приходят в открытое приложение без ручной проверки
+- При восстановлении соединения клиент получает свежую ленту. Прочитанные новости повторно не всплывают
+- В истории видно, какие изменения относятся к ПК и какие доступны на телефоне
+<!-- /bld:all -->
+
 ## [0.2.0](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18)
 
 [![BLD · Теперь на ПК](docs/brand/pc-0.2.0.webp)](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18)
@@ -11,7 +21,7 @@
 [Windows](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) · [Linux](desktop/README.md) · [Android](https://github.com/ExtraTools/YandexMusicBLD/releases/download/v0.2.0-build18/YandexMusicBLD-0.2.0-arm64-v8a.apk)
 
 <!-- bld:pc -->
-- Первый выпуск BLD для Windows и Linux. Войти можно через Яндекс ID или начать с музыки на компьютере
+- Только ПК · Первый выпуск BLD для Windows и Linux. Войди через Яндекс ID или выбери музыку на компьютере
 - Моя волна, поиск, лайки и плейлисты теперь доступны в одном окне
 - Очередь, текст песни и эквалайзер открываются прямо в плеере
 - Жидкий металл на главной реагирует на музыку. Анимацию можно отключить в настройках

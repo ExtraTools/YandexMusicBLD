@@ -40,7 +40,7 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     private float units,markGap,suffixWidth;
     private final Paint accent=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private String suffix="";
-    String displayVersion(){return version+suffix;}
+    String displayVersion(){return suffix.isEmpty()?version:version+" "+suffix;}
     private int[] tiles;
     private Bitmap[] glyphs;
     private String wrapped,firstLine,secondLine;

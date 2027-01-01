@@ -47,6 +47,20 @@ public final class ReleaseDigitsTest {
         tiles(number,mask,false,installed);
         same("restart "+to,mask,ReleaseDigits.mask(to,to,mask));
     }
+    private static void fixLabel(){
+        String name="0.2.0.1";
+        same("technical name unchanged",name,ReleaseDigits.base(name));
+        same("fixed build description","0.2.0 FIX",ReleaseDigits.label(name));
+        same("chrome","0.2.0",ReleaseDigits.titleNumber(name));
+        same("red italic suffix","FIX",ReleaseDigits.suffix(name));
+        same("retains the accent of build 18",6,ReleaseDigits.mask("0.2.0",ReleaseDigits.titleNumber(name),6));
+        same("direct update from 0.1.3",6,ReleaseDigits.changes("0.1.3",ReleaseDigits.titleNumber(name)));
+        tiles(ReleaseDigits.titleNumber(name),6,false,20,50,12,50,10);
+        for(String ordinary:new String[]{"0.2.0","0.2.0.10","0.2.0.1f1","0.2.0.2","0.2.1.1","0.1.2f1"}){
+            same("no alias for "+ordinary,ordinary,ReleaseDigits.label(ordinary));
+            same("ordinary chrome "+ordinary,ReleaseDigits.base(ordinary),ReleaseDigits.titleNumber(ordinary));
+        }
+    }
     private static void artwork(){
         // A 32-bit shift would alias tile 32 with 0. Both dots share one bit.
         int[] ids=ReleaseDigits.tiles("9.2.0",3,true);
@@ -58,6 +72,7 @@ public final class ReleaseDigitsTest {
     }
     public static void main(String[] args){
         versions();
+        fixLabel();
         artwork();
         transition("1.2.3","1.2.3.1",8,new int[]{21,50,2,50,3,50,31},new int[]{21,50,2,50,3,50,11});
         transition("1.2.3.2f3","1.2.4",4,new int[]{21,50,2,50,34},new int[]{21,50,2,50,14});

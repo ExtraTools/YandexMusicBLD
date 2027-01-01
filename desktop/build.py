@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a native Blood executable from the shared BLD modules + desktop UI."""
-import argparse,hashlib,os,shutil,subprocess,sys
+import argparse,hashlib,os,re,shutil,subprocess,sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 here=Path(__file__).resolve().parent
@@ -36,6 +36,10 @@ for old in pkg.glob("*.blood"):
     if old.name not in sources:old.unlink()
 for name,src in sources.items():
     text=src.read_text()
+    if win and name=="package.blood":
+        # Blood requires SemVer for its temporary Windows VERSIONINFO. Only
+        # the staged manifest gets +N. link.py embeds our full x.y.z.N PE resource.
+        text=re.sub(r'(?m)^([ \t]*version:[ \t]*"[0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)"',r'\1+\2"',text,count=1)
     if name=="main.blood":
         anchor='        "request" => plan(s),'
         text=insert_once(text,anchor,'        "pc.read" => pcRead(mut s),\n        "pc.ids" => pcIds(s),\n'+anchor)
@@ -105,7 +109,7 @@ binpath=dist/("YandexMusicBLD.exe" if win else "yamusic-bld")
 cmd=["blood","build","--offline"]
 if win:
     res=build/"rc";res.mkdir(exist_ok=True)
-    run([sys.executable,"packaging/windows/resources.py","0.2.0",str(here/"assets"/"bld.ico"),str(res)])
+    run([sys.executable,"packaging/windows/resources.py","0.2.0.1",str(here/"assets"/"bld.ico"),str(res)])
     env["BLOOD_CC"]=env["BLOOD_RELEASE_CC"]=str(here/"packaging/windows/link.py")
     env["BLD_WINDOWS_RES"]=str(res/"app.res")
     env["BLD_CLANG"]=shutil.which(cc)

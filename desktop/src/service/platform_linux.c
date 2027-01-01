@@ -191,6 +191,8 @@ static int progress(void *arg,curl_off_t down,curl_off_t done,curl_off_t total,c
     return interrupted(arg);
 }
 int platform_http(BldService *s,const HttpRequest *req,HttpResult *res) {
+    if(req->audience==WATCH&&(!*svc_pin||!allowed_url(WATCH,req->url)||req->body||
+       req->token||req->client||req->device||req->sink||req->progress||req->json))return BLD_INVALID;
     int rc=BLD_NETWORK;
     CURL *h=curl_easy_init();
     if(!h)return BLD_MEMORY;
@@ -215,7 +217,7 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res) {
         OPTION(POSTFIELDS,req->body);
         OPTION(POSTFIELDSIZE,(long)strlen(req->body));
     }
-    OPTION(USERAGENT,"YandexMusicBLD/0.2.0");
+    OPTION(USERAGENT,"YandexMusicBLD/0.2.0.1");
     OPTION(HTTPHEADER,list);
     OPTION(URL,req->url);
     OPTION(NOSIGNAL,1L);
@@ -227,10 +229,12 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res) {
         OPTION(TIMEOUT_MS,3600000L);
         OPTION(LOW_SPEED_LIMIT,256L);
         OPTION(LOW_SPEED_TIME,12L);
+    }else if(req->audience==WATCH){
+        OPTION(TIMEOUT_MS,32000L);
     }else{
         OPTION(TIMEOUT_MS,req->audience==MIRROR?6500L:20000L);
     }
-    if(req->audience==MIRROR&&*svc_anchor){
+    if((req->audience==MIRROR||req->audience==WATCH)&&*svc_anchor){
 #if LIBCURL_VERSION_NUM >= 0x074D00
         struct curl_blob ca={(void*)svc_anchor,strlen(svc_anchor),CURL_BLOB_COPY};
         OPTION(CAINFO_BLOB,&ca);
@@ -254,6 +258,14 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res) {
         long code=0;
         if(curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&code)==CURLE_OK) {
             res->code=(int)code;rc=BLD_OK;
+            if(req->audience==WATCH&&code==200){
+                char *type=NULL;
+                curl_off_t size=0;
+                if(curl_easy_getinfo(h,CURLINFO_CONTENT_TYPE,&type)!=CURLE_OK||!type||
+                   strncasecmp(type,"application/json",16)||(type[16]&&type[16]!=';')||
+                   curl_easy_getinfo(h,CURLINFO_CONTENT_LENGTH_DOWNLOAD_T,&size)!=CURLE_OK||
+                   size<=0||(uint64_t)size!=res->received)rc=BLD_FORMAT;
+            }
         }
     }
 done:

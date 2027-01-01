@@ -627,14 +627,17 @@ public final class Smoke extends Instrumentation {
     }
     private boolean betaHistory;
     private View releaseRow(String version){
-        return described(main.body,"Версия "+version+",");
+        return described(main.body,"Версия "+ReleaseDigits.label(version)+",");
     }
     private void betaHistory()throws IOException{
         ui(()->{main.act("profile");main.act("updates");});
         await("history-hero",()->main.alpha!=null&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-        List<String> versions=Arrays.asList("0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
+        List<String> versions=Arrays.asList("0.2.0.1","0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
         ui(()->{
             expect(Updates.next==null&&Updates.entries.size()==versions.size(),"offline release count");
+            expect(Updates.name().equals("0.2.0.1")&&Updates.build()==19,"technical version and build");
+            expect(main.alpha.displayVersion().equals("0.2.0 FIX")&&main.alpha.version.equals("0.2.0")&&
+                main.alpha.getContentDescription().toString().contains("0.2.0 FIX"),"chrome and accessible FIX label");
             int previous=Integer.MAX_VALUE;
             for(int i=0;i<versions.size();i++){
                 Updates.Release item=Updates.entries.get(i);
@@ -642,8 +645,8 @@ public final class Smoke extends Instrumentation {
                 previous=item.code;
                 View row=releaseRow(item.version);
                 expect(row!=null&&row.isSelected()==(i==0),"row for "+item.version);
-                String label=i==0?"Только ПК":"Только Android";
-                expect(item.platform.equals(i==0?"pc":"android")&&includes(row,label)&&
+                String label=i==0?"Общее":i==1?"Только ПК":"Только Android";
+                expect(item.platform.equals(i==0?"all":i==1?"pc":"android")&&includes(row,label)&&
                     row.getContentDescription().toString().contains(label),"platform badge for "+item.version);
             }
             expect(releaseRow("0.1.1cbt5")==null,"unpublished build");
@@ -672,10 +675,10 @@ public final class Smoke extends Instrumentation {
         note("offline-stable-releases-in-order-no-false-update");
     }
     private void platformHistoryCheck()throws IOException {
-        String tag="v0.2.0F2-build19";
+        String tag="v0.2.0.2F2-build20";
         String digest=String.format(Locale.ROOT,"%064d",0);
         String feed="[{\"draft\":false,\"tag_name\":\""+tag+"\",\"html_url\":\"https://github.com/ExtraTools/YandexMusicBLD/releases/tag/"+tag+
-            "\",\"body\":\"<!-- bld:pc -->\\n- Первый запуск\\n<!-- /bld:pc -->\",\"assets\":[{\"name\":\"YandexMusicBLD-0.2.0F2-arm64-v8a.apk\","+
+            "\",\"body\":\"<!-- bld:pc -->\\n- Первый запуск\\n<!-- /bld:pc -->\",\"assets\":[{\"name\":\"YandexMusicBLD-0.2.0.2F2-arm64-v8a.apk\","+
             "\"size\":12345,\"digest\":\"sha256:"+digest+"\"}]}]";
         for(String scope:new String[]{"pc","android","all"}){
             List<Updates.Release> rows=Updates.parse(feed.replace("bld:pc","bld:"+scope));
@@ -760,16 +763,16 @@ public final class Smoke extends Instrumentation {
             ui(()->{main.act("toggle:limit");main.onBackPressed();main.act("storage");});
             shot("storage");
             ui(()->{main.onBackPressed();main.act("updates");});
-            await("rs-update",()->main.alpha instanceof RsUpdateHero&&main.alpha.loaded()&&described(main.body,"Версия "+Updates.name())!=null);
+            await("rs-update",()->main.alpha instanceof RsUpdateHero&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
             ui(()->expect(Updates.entries.stream().filter(r->r.version.equals(Updates.version)).count()==1&&
                 Updates.entries.stream().anyMatch(r->r.version.equals("0.1.0")&&r.code==2)&&
-                includes(main.body,"Исправлен вылет при возврате к лайкам")&&!includes(main.body,"тема Blood")&&Updates.next==null,"bundled release"));
+                includes(main.body,"Новости приходят в открытое приложение")&&!includes(main.body,"тема Blood")&&Updates.next==null,"bundled release"));
             note("offline-version-history");
             preparedVersionCheck();
             shot("updates-dark");
-            ui(()->{described(main.body,"Версия "+Updates.name()).performClick();});
-            await("rs-update-fold",()->!main.body.isLayoutRequested()&&described(main.body,"Версия "+Updates.name())!=null);
-            ui(()->{described(main.body,"Версия "+Updates.name()).performClick();main.onBackPressed();});
+            ui(()->{releaseRow(Updates.name()).performClick();});
+            await("rs-update-fold",()->!main.body.isLayoutRequested()&&releaseRow(Updates.name())!=null);
+            ui(()->{releaseRow(Updates.name()).performClick();main.onBackPressed();});
             ui(()->{main.act("appearance");expect(main.page.equals("appearance"),"appearance");});
             palette("light");
             ui(()->expect(Art.light&&main.page.equals("appearance")&&contains(main.body,"Светлая"),"light theme restored"));
@@ -4393,7 +4396,7 @@ public final class Smoke extends Instrumentation {
         ui(()->{
             PulseChrome.request(null);
             ReleaseImages.requestNews(probe);
-            long bits=ReleaseDigits.bits(Updates.titleTiles(ReleaseDigits.base(Updates.version),false))
+            long bits=ReleaseDigits.bits(Updates.titleTiles(ReleaseDigits.titleNumber(Updates.version),false))
                 |ReleaseDigits.bits(Updates.titleTiles("0.1.0",false))
                 |ReleaseDigits.bits(Updates.titleTiles("0.4.0",true));
             if(releaseArt){

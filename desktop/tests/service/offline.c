@@ -155,6 +155,7 @@ int main(void){
     CHECK(!allowed_url(AUDIO,"https://storage.mds.yandex.net@invalid/track"));
     CHECK(!allowed_url(PUBLIC,"https://api.github.com/other"));
     CHECK(!allowed_url(MIRROR,"https://mirror.example.invalid:8443/v1/other"));
+    CHECK(bld_watch(s,"",&out)==BLD_UNAVAILABLE&&!out.data);
     CHECK(bld_public(s,"http://outside/",&out)==BLD_INVALID);
     puts("PASS public API and mirror allowlists, no auth, no redirect");
     CHECK(bld_login(s,code,s,&out)==BLD_CANCELLED&&oauth_polls==0);

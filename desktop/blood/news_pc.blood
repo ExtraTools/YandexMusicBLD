@@ -72,6 +72,8 @@ fn openPost(mut s:PcState,item:u64) needs { Host } {
     let fields=rows[item].split("\t")
     if fields.len()<5 {return}
     s.noticeId=fields[0].clone()
+    s.presentedNotice=rememberPost(s.presentedNotice,s.noticeId)
+    if s.pendingNotice==s.noticeId {s.pendingNotice=""}
     s.noticeKind=fields[1].clone()
     s.noticeAction=fields[2].clone()
     s.noticeTitle=fields[3].clone()
@@ -81,36 +83,88 @@ fn openPost(mut s:PcState,item:u64) needs { Host } {
     s.selected=false
     s.focus=""
 }
-fn applyNews(mut s:PcState,text:str,cached:bool) needs { Host } {
-    if s.overlay=="notice" {
-        let present=false
+fn applyNews(mut s:PcState,text:str,cached:bool) {
+    // The open article is a snapshot. A replacement feed must not reset its
+    // body, scroll offset or action while the reader has it on screen.
+    let pending=""
+    if !cached && s.notices {
+        let previous="\n${s.newsRows}"
         for line in text.lines() {
-            if line.starts_with("${s.noticeId}\t") {present=true}
+            let (id,rest)=pcPair(line,9)
+            if rest=="" || sawPost(s.readNotice,id) || sawPost(s.presentedNotice,id) {continue}
+            if id==s.pendingNotice || s.newsOffline || !previous.contains("\n$id\t") {
+                pending=id.clone()
+                break
+            }
         }
-        if !present {s.overlay=""
-            s.noticeId=""
-            s.noticeLines=Vec.new<str>()}
     }
+    s.pendingNotice=pending.clone()
     s.newsRows=text.clone()
     s.newsOffline=cached
     s.unread=hasUnread(text,s.readNotice)
-    if cached || !s.notices || !s.unread || s.page=="welcome" || s.page=="news" ||
-        s.mini || s.hidden || s.overlay!="" || s.focus!="" {return}
-    let rows=text.lines()
+}
+fn showPendingPc(mut s:PcState) needs { Host } {
+    if s.pendingNotice=="" || !s.notices || s.hidden || s.mini || s.overlay!="" ||
+        s.focus!="" || s.authPending {return}
+    let next=s.pendingNotice.clone()
+    s.pendingNotice=""
+    if s.page=="news" || sawPost(s.readNotice,next) || sawPost(s.presentedNotice,next) {return}
+    let rows=s.newsRows.lines()
     for i in 0..rows.len() {
         let (id,_info)=pcPair(rows[i],9)
-        if !sawPost(s.readNotice,id) {openPost(mut s,i)
+        if id==next {openPost(mut s,i)
+            s.repaint=true
             break}
     }
 }
+fn resetWatchPc(mut s:PcState) needs { Host } {
+    if s.newsId>0 {emit("job.cancelNews","")}
+    s.newsId=0
+    s.newsBusy=false
+    s.watchDelay=0
+    s.watchAfter=0
+    s.nextCheck=0
+    s.pendingNotice=""
+}
+fn retryWatchPc(mut s:PcState,status:u64) {
+    if s.watchDelay==0 {s.nextCheck=0}
+    let delay=if s.watchDelay==0 {5000u64} else {std.num.min(300000,s.watchDelay*2)}
+    if status==11 {delay=1200000}
+    if status==15 && delay<60000 {delay=60000}
+    s.watchDelay=delay
+    s.watchAfter=s.now+delay
+}
+fn watchTickPc(mut s:PcState) needs { Host } {
+    if !s.notices || s.now<s.began+2000 {return}
+    showPendingPc(mut s)
+    if s.newsId>0 {
+        if s.now<s.newsSent+65000 {return}
+        // A dropped UI message or suspended machine must not leave a
+        // permanent in-flight request. Invalidate its serial before retry.
+        emit("job.cancelNews","")
+        s.newsId=0
+        s.newsBusy=false
+        retryWatchPc(mut s,9)
+    }
+    if s.now>=s.watchAfter {
+        let id=serialPc(mut s)
+        if Host.send("job.watch","$id\t${s.watchRaw}")>0 {
+            s.newsId=id
+            s.newsSent=s.now
+            return
+        }
+        retryWatchPc(mut s,14)
+    }
+    if s.watchDelay>0 && s.now>=s.nextCheck {requestNews(mut s)}
+}
 fn fromCachePc(mut s:PcState,snapshot:str) needs { Host } {
-    if s.newsRows!="" && !s.newsOffline {return}
+    if s.watchRaw!="" || s.newsRows!="" && !s.newsOffline {return}
     let (stamp,body)=pcPair(snapshot,10)
     let now=Host.get(8).to_u64()
     let fetched=pcInt(stamp)
     if fetched==0 || fetched>now || now-fetched>604800 {return}
     let platform=if s.win {"windows"} else {"linux"}
-    let rows=pcNewsForBuild(body,platform,"0.2.0",18,now,"")
+    let rows=pcNewsForBuild(body,platform,"0.2.0.1",19,now,"")
     if rows!="!malformed" {applyNews(mut s,rows,true)}
 }
 fn postHeight(s:PcState) -> i32 {
@@ -156,4 +210,53 @@ test "read items survive reordering, exact ids, cap and duplicates" {
     for i in 1..68 {ids=rememberPost(ids,"b$i")}
     assert ids.split(",").len()==64
     assert sawPost(ids,"b67") && !sawPost(ids,"b1")
+}
+
+test "live news preserves an open article and suppresses duplicate deliveries" {
+    let s=PcState {}
+    let first="one\tnews\tclose\tFirst\tBody"
+    let second="two\tnews\tupdates\tSecond\tBody"
+    applyNews(mut s,first,true)
+    assert s.pendingNotice=="" && s.unread
+    applyNews(mut s,first,false)
+    assert s.pendingNotice=="one"
+    s.pendingNotice=""
+    s.presentedNotice="one"
+    s.noticeId="one"
+    s.noticeOffset=38
+    s.noticeLines.push("Already reading")
+    s.overlay="notice"
+    applyNews(mut s,second,false)
+    assert s.pendingNotice=="two" && s.noticeId=="one" && s.noticeOffset==38
+    assert s.noticeLines[0]=="Already reading" && s.overlay=="notice"
+    s.overlay=""
+    s.focus="query"
+    provide { Host } {
+        showPendingPc(mut s)
+        assert s.pendingNotice=="two" && s.focus=="query" && s.overlay==""
+        s.newsId=9
+        cloudAnswer(mut s,"watch",8,0,"{}")
+        assert s.newsRows==second && s.newsId==9
+    }
+    s.readNotice="two"
+    applyNews(mut s,"$first\n$second",false)
+    assert s.pendingNotice==""
+    s.notices=false
+    applyNews(mut s,"three\tnews\tclose\tNext\tBody",false)
+    assert s.pendingNotice==""
+}
+
+test "watch backoff separates an old server, rate limiting and transport failures" {
+    let s=PcState {}
+    s.now=100
+    retryWatchPc(mut s,14)
+    assert s.watchAfter==5100
+    retryWatchPc(mut s,9)
+    assert s.watchAfter==10100
+    retryWatchPc(mut s,15)
+    assert s.watchAfter==60100
+    for _i in 0..12 {retryWatchPc(mut s,14)}
+    assert s.watchAfter==300100
+    retryWatchPc(mut s,11)
+    assert s.watchAfter==1200100
 }

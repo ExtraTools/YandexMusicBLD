@@ -168,7 +168,7 @@ fn devicePlan(s:Map<str,str>) -> str {
     let volume=if player { "1" } else { "0" }
     let steps=if player { "100" } else { "0" }
     let app=val(s,"version")
-    let appVersion=if validKey(app.replace(".","-")) { app.clone() } else { "0.2.0" }
+    let appVersion=if validKey(app.replace(".","-")) { app.clone() } else { "0.2.0.1" }
     let caps="{\"can_be_player\":$canPlay,\"can_be_remote_controller\":$control,\"volume_granularity\":$steps}"
     let info="{\"device_id\":\"$id\",\"type\":\"ANDROID\",\"title\":\"Музыка\",\"app_name\":\"YandexMusicBLD\",\"app_version\":\"$appVersion\"}"
     let device="{\"info\":$info,\"capabilities\":$caps,\"volume_info\":{\"volume\":$volume,\"version\":$version},\"is_shadow\":$shadow}"

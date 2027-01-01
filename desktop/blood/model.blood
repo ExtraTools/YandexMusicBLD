@@ -178,6 +178,13 @@ struct PcState {
     menuRow:u64=0
     menuQueue:bool=false
     nextCheck:u64=0
+    newsId:u64=0
+    newsSent:u64=0
+    watchAfter:u64=0
+    watchDelay:u64=0
+    watchRaw:str=""
+    pendingNotice:str=""
+    presentedNotice:str=""
     noticeTitle:str=""
     noticeKind:str=""
     noticeLines:Vec<str> = Vec.new<str>()
@@ -193,6 +200,7 @@ struct PcState {
     updateUrl:str=""
     checking:bool=false
     folded:bool=false
+    priorOpen:bool=false
     songs:Vec<Song> = Vec.new<Song>()
     keys:Map<str,u64> = Map.new<str,u64>()
     local:Vec<u64> = Vec.new<u64>()

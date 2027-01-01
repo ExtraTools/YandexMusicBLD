@@ -34,7 +34,7 @@ struct BldService {
     int status;
     void *platform;
 };
-typedef enum { AUTH, MUSIC, AUDIO, IMAGE, LYRICS, PUBLIC, MIRROR } Audience;
+typedef enum { AUTH, MUSIC, AUDIO, IMAGE, LYRICS, PUBLIC, MIRROR, WATCH } Audience;
 typedef struct {
     Audience audience;
     const char *url;

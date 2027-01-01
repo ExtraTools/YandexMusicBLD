@@ -6,7 +6,7 @@ from PIL import Image
 root=Path(__file__).resolve().parent
 version,build=sys.argv[1:3]
 stage,out,rc=map(lambda p:Path(p).resolve(),sys.argv[3:6])
-if not re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}",version) or not re.fullmatch(r"[0-9]+",build):
+if not re.fullmatch(r"(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2,3}",version) or not re.fullmatch(r"[0-9]+",build):
     raise SystemExit("Invalid version or build")
 out.mkdir(parents=True,exist_ok=True)
 exe="YandexMusicBLD.exe"
@@ -59,7 +59,9 @@ with tempfile.TemporaryDirectory(prefix="nsis-",dir=out) as tmp:
         sun=im.convert("RGBA").resize((152,152),Image.Resampling.LANCZOS)
         art.paste(sun,(6,74),sun)
     art.save(work/"sun.bmp")
-    defines=dict(STAGE=stage,WORK=work,PACKAGE=setup,ICON=rc/"bld.ico",VERSION=version,BUILD=build,SIZE_KB=(size+1023)//1024)
+    numeric=version if version.count(".")==3 else version+".0"
+    label="0.2.0 FIX" if version=="0.2.0.1" else version
+    defines=dict(NUMERIC=numeric,DISPLAY=label,STAGE=stage,WORK=work,PACKAGE=setup,ICON=rc/"bld.ico",VERSION=version,BUILD=build,SIZE_KB=(size+1023)//1024)
     subprocess.run(["makensis","-V2","-INPUTCHARSET","UTF8",*[f"-D{k}={v}" for k,v in defines.items()],str(root/"installer.nsi")],check=True)
 pe(setup)
 with zipfile.ZipFile(portable,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:

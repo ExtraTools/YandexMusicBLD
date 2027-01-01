@@ -28,7 +28,7 @@ final class Updates {
     static String message="";
     static volatile boolean checking,staging,cancellable,cancelled,automaticStage;
     private static long networkAt;
-    static String version="0.2.0",verifiedVersion="";
+    static String version="0.2.0.1",verifiedVersion="";
     private static volatile int installedCode;
     private static String installedName;
     private static volatile String verifiedDigest="";
@@ -42,8 +42,8 @@ final class Updates {
     static boolean showDetail(){
         if(staging||message.isEmpty())return false;
         if(failed)return true;
-        if(next!=null&&message.equals("Доступна версия "+next.version))return false;
-        if(ready()&&message.equals("Можно установить "+verifiedVersion))return false;
+        if(next!=null&&message.equals("Доступна версия "+ReleaseDigits.label(next.version)))return false;
+        if(ready()&&message.equals("Можно установить "+ReleaseDigits.label(verifiedVersion)))return false;
         return !message.equals("Установлена последняя версия");
     }
     static boolean ready(){return !verifiedVersion.isEmpty()&&!verifiedDigest.isEmpty()&&(next==null||verifiedCode>=next.code);}
@@ -234,12 +234,12 @@ final class Updates {
     static int[] titleTiles(String number,boolean pending){
         // Never consume the previous version when just checking for an
         // update, opening a downloaded APK, or cancelling an installation.
-        int diff=pending?ReleaseDigits.changes(version,number):0;
+        int diff=pending?ReleaseDigits.changes(ReleaseDigits.titleNumber(version),number):0;
         return ReleaseDigits.tiles(number,diff!=0?diff:installedAccent,diff!=0);
     }
     private static void rememberInstalled(){
         if(installedCode<=0)return;
-        String now=ReleaseDigits.base(version);
+        String now=ReleaseDigits.titleNumber(version);
         if(now.isEmpty())return;
         String prior=get("releaseBase");
         installedAccent=ReleaseDigits.mask(prior,now,number("releaseAccent",0));
@@ -353,7 +353,7 @@ final class Updates {
                     // even if only bundled notes can be kept for offline use.
                     if(raw.length()<=300000)historyFile().edit().putString("releaseRows",raw).apply();
                     else historyFile().edit().remove("releaseRows").apply();
-                    message=next!=null?"Доступна версия "+next.version:list.isEmpty()?"В канале Alpha пока нет сборок":"Установлена последняя версия";
+                    message=next!=null?"Доступна версия "+ReleaseDigits.label(next.version):list.isEmpty()?"В канале Alpha пока нет сборок":"Установлена последняя версия";
 
                     finishCheck(after);
                 });
@@ -400,7 +400,7 @@ final class Updates {
             m.createNotificationChannel(new NotificationChannel("releases","Новые версии Alpha",NotificationManager.IMPORTANCE_DEFAULT));
             PendingIntent show=PendingIntent.getActivity(app,NOTICE,new Intent(app,Main.class).setAction("updates"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             m.notify(NOTICE,new Notification.Builder(app,"releases").setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("YandexMusicBLD "+version).setContentText(ready()?"Обновление загружено. Подтверди установку":"Открой изменения в Alpha").setAutoCancel(true).setContentIntent(show).build());
+                .setContentTitle("YandexMusicBLD "+ReleaseDigits.label(version)).setContentText(ready()?"Обновление загружено. Подтверди установку":"Открой изменения в Alpha").setAutoCancel(true).setContentIntent(show).build());
             put("announcedBuild",version);
         }catch(Exception e){Journal.event("update_notification",0);}
     }
@@ -550,7 +550,7 @@ final class Updates {
                     verifiedCode=code;verifiedDigest=fingerprint;verifiedVersion=version;
                     prefs.edit().putString("verifiedCode",String.valueOf(code)).putString("verifiedDigest",fingerprint).putString("verifiedVersion",version).apply();
                     staging=false;automaticStage=false;Main activity=host.get();
-                    message="Можно установить "+version;updatePart(UI_RELEASES);
+                    message="Можно установить "+ReleaseDigits.label(version);updatePart(UI_RELEASES);
                     if(after!=null){notifyRelease();after.run();}
                     else if(activity!=null&&activity.active&&activity.page.equals("updates"))confirm(activity,staged,version);
                 });
@@ -576,8 +576,8 @@ final class Updates {
         final long code=verifiedCode;
         final String digest=verifiedDigest;
         boolean rebuild=version.equals(name());
-        String target=rebuild?"сборки "+code:version;
-        String installed=rebuild?"Сейчас установлена сборка "+build()+" версии "+version+". ":"";
+        String target=rebuild?"сборки "+code:ReleaseDigits.label(version);
+        String installed=rebuild?"Сейчас установлена сборка "+build()+" версии "+ReleaseDigits.label(version)+". ":"";
         new RsPrompt(activity).setTitle("Обновить BLD до "+target+"?").setMessage(installed+
             "Подпись совпадает. Приложение закроется на время установки. Android может запросить дополнительное подтверждение.")
             .setPositiveButton("Установить",(dialog,i)->{

@@ -14,7 +14,7 @@ from history import current_version, installed_base
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
-    "docs/brand/pc-0.2.0.webp", "docs/brand/cover-0.1.3.webp", "docs/brand/release-0.1.3.webp",
+    "docs/brand/fix-0.2.0.webp", "docs/brand/pc-0.2.0.webp", "docs/brand/cover-0.1.3.webp", "docs/brand/release-0.1.3.webp",
     "docs/brand/cover-0.1.2f1.webp", "docs/brand/release-0.1.2f1.webp",
     "docs/brand/cover-0.1.2.webp", "docs/brand/release-0.1.2.webp", "docs/brand/android-0.1.2.webp",
     "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png",
@@ -38,6 +38,8 @@ GLOBS = [
     "desktop/packaging/**/*.py", "desktop/packaging/**/*.md", "desktop/packaging/**/*.sh",
     "desktop/packaging/linux/PORTABLE.txt", "desktop/packaging/windows/*.rc",
     "desktop/packaging/windows/*.nsi", "desktop/packaging/windows/*.manifest",
+    "server/mcp/*.py", "server/mcp/README.md", "server/mcp/codex.example.toml",
+    "server/recovery/*.py", "server/recovery/README.md",
     "server/updates/*.py", "server/updates/README.md",
     "server/receive.py", "server/test_receive.py", "server/README.md",
     "server/install.py", "server/systemd/*.service", "server/systemd/*.timer", "server/test_install.py",

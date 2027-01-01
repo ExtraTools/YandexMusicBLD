@@ -1,5 +1,5 @@
-/* Three lazy lanes keep media I/O, local indexing and account access
- * independent. A long song must not block search, likes or album covers.
+/* Independent lazy lanes for media, indexing, the account and public news.
+ * Neither a song nor a long poll blocks search, likes or album covers.
  * Only the account thread owns credentials. No worker calls the UI. */
 #include "common.h"
 #include "bld_service.h"
@@ -55,9 +55,9 @@ static struct Lane{
      * the payload. Only read/written under gate. */
     char prefetch[128];
     Thread thread;
-} local,network,media;
+} local,network,media,bulletins;
 static Answer *results,*last;
-static BldService *service,*transfer;
+static BldService *service,*transfer,*reader;
 static int stopping;
 static void complete(const char *name,char *text,unsigned char *tile,int side){
     Answer *a=calloc(1,sizeof *a);
@@ -125,6 +125,19 @@ static void process(Task *task){
         const BldProgress progress={&t,feed_append,feed_finish,lookup_audio,scope};
         if(transfer)status=bld_cache_progress(transfer,track,rest?rest:"normal",&out,&progress);
         if(t.feed)feed_finish(&t,0);
+    }else if(equal(cmd,"watch")){
+        if(reader)status=bld_watch(reader,rest,&out);
+    }else if(equal(cmd,"news")||equal(cmd,"updates")){
+        BldService *source=equal(cmd,"news")?reader:service;
+        if(source){
+            if(!equal(rest,"github"))status=bld_mirror(source,cmd,&out);
+            if(status!=BLD_OK&&status!=BLD_CANCELLED){
+                bld_free(&out);
+                status=bld_public(source,cmd,&out);
+                answer(equal(cmd,"updates")?"updatesGit":"newsGit",id,status,out.data);
+                bld_free(&out);return;
+            }
+        }
     }else if(service){
         if(equal(cmd,"restore"))status=bld_restore(service,&out);
         else if(equal(cmd,"login"))status=bld_login(service,code_callback,NULL,&out);
@@ -139,14 +152,6 @@ static void process(Task *task){
         }else if(equal(cmd,"like")){
             char *track=field(&rest);
             status=bld_like(service,track,rest&&equal(rest,"1"));
-        }else if(equal(cmd,"updates")||equal(cmd,"news")){
-            if(!equal(rest,"github"))status=bld_mirror(service,cmd,&out);
-            if(status!=BLD_OK&&status!=BLD_CANCELLED){
-                bld_free(&out);
-                status=bld_public(service,cmd,&out);
-                answer(equal(cmd,"updates")?"updatesGit":"newsGit",id,status,out.data);
-                bld_free(&out);return;
-            }
         }
     }
     if(equal(cmd,"restore")||equal(cmd,"login"))remember_scope(status);
@@ -161,6 +166,7 @@ static THREAD_RESULT loop_worker(void *arg){
         session=bld_create(&opt);
         LOCK();
         if(lane==&network)service=session;
+        else if(lane==&bulletins)reader=session;
         else transfer=session;
         UNLOCK();
     }
@@ -214,6 +220,12 @@ static void purge(struct Lane *lane,const char *cmd){
     }
 }
 int worker_command(const char *cmd,const char *value){
+    if(equal(cmd,"cancelNews")){
+        LOCK();
+        if(reader)bld_cancel(reader);
+        purge(&bulletins,NULL);
+        UNLOCK();return 1;
+    }
     if(equal(cmd,"device"))return bld_open_device()==BLD_OK;
     if(equal(cmd,"cancelStream")){
         LOCK();
@@ -229,14 +241,21 @@ int worker_command(const char *cmd,const char *value){
         UNLOCK();return 1;
     }
     struct Lane *lane=equal(cmd,"scan")||equal(cmd,"art")||equal(cmd,"lrc")?&local:
+        equal(cmd,"news")||equal(cmd,"watch")?&bulletins:
         equal(cmd,"stream")||equal(cmd,"preload")?&media:&network;
-    if(strlen(cmd)>=sizeof lane->active||strlen(value)>262144)return 0;
+    if(strlen(cmd)>=sizeof lane->active||strlen(value)>(equal(cmd,"watch")?1550050u:262144u))return 0;
     Task *task=calloc(1,sizeof *task);if(!task)return 0;
     put_string(task->cmd,sizeof task->cmd,cmd);
     task->payload=copy_string(value);if(!task->payload){free(task);return 0;}
     task->priority=(equal(cmd,"cover")||equal(cmd,"art"))?1:
         equal(cmd,"news")?2:equal(cmd,"preload")?3:equal(cmd,"stream")?6:equal(cmd,"logout")?7:4;
     LOCK();
+    if(lane==&bulletins){
+        /* Manual refresh supersedes a pending poll. A late reply carries
+         * its original serial and cannot overwrite the user's new request. */
+        if(reader&&lane->active[0])bld_cancel(reader);
+        purge(lane,NULL);
+    }
     if(equal(cmd,"scan")){scan_cancel();purge(lane,"scan");purge(lane,"art");}
     if(equal(cmd,"logout")){
         memset(media_scope,0,sizeof media_scope);
@@ -291,10 +310,12 @@ void worker_shutdown(void){
     int forget=equal(network.active,"logout");
     for(Task *t=network.first;t;t=t->next)if(equal(t->cmd,"logout"))forget=1;
     if(service)bld_cancel(service);
+    if(reader)bld_cancel(reader);
+    purge(&bulletins,NULL);
     cancel_media_locked();
     purge(&network,NULL);purge(&local,NULL);purge(&media,NULL);SIGNAL();UNLOCK();
-    struct Lane *lanes[]={&local,&network,&media};
-    for(int i=0;i<3;++i){
+    struct Lane *lanes[]={&local,&network,&media,&bulletins};
+    for(size_t i=0;i<sizeof lanes/sizeof *lanes;++i){
         struct Lane *p=lanes[i];if(!p->running)continue;
 #ifdef _WIN32
         WaitForSingleObject(p->thread,INFINITE);CloseHandle(p->thread);
@@ -308,5 +329,6 @@ void worker_shutdown(void){
     if(service&&forget)(void)bld_forget_local(service);
     if(service)bld_destroy(service);
     if(transfer)bld_destroy(transfer);
+    if(reader)bld_destroy(reader);
     worker_collect();
 }

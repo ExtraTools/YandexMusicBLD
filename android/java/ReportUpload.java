@@ -109,6 +109,7 @@ final class ReportUpload {
         // Validate the same pinned certificate before opening any GET connection.
         HttpsURLConnection publicUpdate(String path,Opener opener)throws Exception{
             if(der==null||!(path.equals("releases.json")||path.equals("announcement-v2.json")||
+                path.matches("watch/[0-9a-f]{64}")||
                 path.matches("files/v[0-9][a-zA-Z0-9.]{0,22}-build[0-9]{1,9}/YandexMusicBLD-(?:[0-9][a-zA-Z0-9.]{0,22}-arm64-v8a[.]apk|[0-9]{1,9}-to-[0-9]{1,9}[.]ympatch)")))
                 throw new IOException("Unsupported mirror file");
             SSLSocketFactory pin=pinnedSockets();
@@ -119,7 +120,7 @@ final class ReportUpload {
                 cn.setUseCaches(false);
                 cn.setRequestMethod("GET");
                 cn.setConnectTimeout(3500);
-                cn.setReadTimeout(path.startsWith("files/")?12000:5000);
+                cn.setReadTimeout(path.startsWith("watch/")?32000:path.startsWith("files/")?12000:5000);
                 cn.setRequestProperty("Accept-Encoding","identity");
                 return cn;
             }catch(Exception e){cn.disconnect();throw e;}

@@ -1,5 +1,5 @@
 """Only run on isolated loopback. Ephemeral fixture credentials never leave tmpfs."""
-import ssl,sys,tempfile,os,socket,threading,datetime,subprocess,ipaddress
+import ssl,sys,tempfile,os,socket,threading,datetime,subprocess,ipaddress,hashlib
 from pathlib import Path
 from cryptography import x509
 from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID as EKU
@@ -49,6 +49,9 @@ def case(name,peer='valid',anchor=None,host='127.0.0.1',kind='updates',expect=0,
     thread=threading.Thread(target=server,args=(name,s,ctx,status,body,header),daemon=True);thread.start()
     jobs.append(f'{name} {origin} {anchor or peer}.pem {kind}')
     route='announcement-v2.json' if kind=='news' else 'releases.json'
+    if kind.startswith('watch'):
+        digest='0'*64 if kind=='watch0' else hashlib.sha256(b'{"enabled":false}\n').hexdigest()
+        route='watch/'+digest
     req=f'GET /v1/updates/{route} HTTP/1.1\r\nHost: {origin[8:]}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n'.encode()
     planned[name]=(expect,len(body) if not expect else 0,req if send else None)
 with tempfile.TemporaryDirectory(dir=str(Path('runtime').resolve())) as tmp:
@@ -67,6 +70,19 @@ with tempfile.TemporaryDirectory(dir=str(Path('runtime').resolve())) as tmp:
     material('root',ca=True)
     case('release')
     case('news',kind='news',body=b'{"enabled":false}')
+    feed=b'{"enabled":false}\n'
+    json_header=f"Content-Type: application/json; charset=utf-8\r\nContent-Length: {len(feed)}\r\n".encode()
+    case('first',kind='watch0',body=feed,header=json_header)
+    case('changed',kind='watch',body=feed,header=json_header)
+    case('same',kind='watch',status='204 No Content',header=b'',body=b'')
+    case('same-zero',kind='watch',status='204 No Content',body=b'')
+    case('unknown-same',kind='watch0',status='204 No Content',body=b'',expect=6)
+    case('old-server',kind='watch',status='404 Not Found',expect=11)
+    case('slow-down',kind='watch',status='429 Too Many Requests',expect=15)
+    case('wrong-type',kind='watch',body=feed,expect=3)
+    case('wrong-length',kind='watch',status='204 No Content',expect=3)
+    case('wrong-server',kind='watch',peer='other',anchor='valid',expect=14,send=False)
+    case('no-anchor',kind='watch',anchor='unpaired',expect=11,send=False)
     case('dns',host='localhost',kind='news',body=b'{"enabled":false}')
     case('large',body=b'["'+b'x'*680000+b'"]')
     for cert in ['expired','future','ipmismatch','dnsmismatch','cnonly','client','noeku','root']:
@@ -94,4 +110,4 @@ with tempfile.TemporaryDirectory(dir=str(Path('runtime').resolve())) as tmp:
             issues.append((name,int(rc),erc,int(size),esize,seen.get(name)!=req))
     print('Observed HTTP requests:',sorted(seen))
     assert not planned and not issues,(planned,issues)
-    print('PASS 28 tests: exact DER, TLS, IP and DNS SAN, purpose and validity, both public GETs, bounded response, isolated errors')
+    print('PASS',len(jobs),'tests including exact DER, TLS, both public GETs, watch digest and 204')

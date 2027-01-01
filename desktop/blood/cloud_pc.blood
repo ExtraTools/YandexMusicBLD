@@ -14,7 +14,10 @@ fn pcIssue(status:u64) -> str {
 fn requestNews(mut s:PcState) needs { Host } {
     if !s.newsBusy {
         s.nextCheck=s.now+1200000
-        s.newsBusy=Host.send("job.news","0\t")>0
+        let id=serialPc(mut s)
+        s.newsBusy=Host.send("job.news","$id\t")>0
+        if s.newsBusy {s.newsId=id
+            s.newsSent=s.now}
     }
 }
 fn pcCheck(mut s:PcState) needs { Host } {
@@ -77,7 +80,6 @@ fn logoutPc(mut s:PcState) needs { Host } {
     s.likesLoaded=false
     s.likesPending=false
     s.checking=false
-    s.newsBusy=false
     s.updateState=""
     s.mirrorValid=false
     s.extendId=0
@@ -321,7 +323,7 @@ fn finishCatalog(mut s:PcState,id:u64,status:u64,rows:str) needs { Host } {
 fn publicPc(mut s:PcState,action:str,status:u64,data:str) needs { Host } {
     let platform=if s.win {"windows"} else {"linux"}
     if action=="updates" || action=="updatesGit" {
-        let v=if status==0 {pcReleaseInfo(data,platform,"0.2.0",18)} else {"!malformed"}
+        let v=if status==0 {pcReleaseInfo(data,platform,"0.2.0.1",19)} else {"!malformed"}
         if action=="updates" && (v=="current" || v=="!malformed") {
             s.mirrorValid=v=="current"
             emit("job.updates","0\tgithub")
@@ -341,21 +343,40 @@ fn publicPc(mut s:PcState,action:str,status:u64,data:str) needs { Host } {
         return
     }
     let now=Host.get(8).to_u64()
-    let text=if status==0 {pcNewsForBuild(data,platform,"0.2.0",18,now,"")} else {"!malformed"}
+    // A 204 still crosses date boundaries in a scheduled announcement.
+    let unchanged=action=="watch" && status==0 && data==""
+    let feed=if unchanged {s.watchRaw.clone()} else {data.clone()}
+    let text=if status==0 {pcNewsForBuild(feed,platform,"0.2.0.1",19,now,"")} else {"!malformed"}
+    if action=="watch" {
+        s.newsId=0
+        if text=="!malformed" {
+            retryWatchPc(mut s,status)
+            if s.now>=s.nextCheck {requestNews(mut s)}
+            return
+        }
+        s.watchDelay=0
+        // Never spin on an endpoint that immediately repeats a 200 or 204.
+        s.watchAfter=if unchanged && s.now<s.newsSent+5000 {s.newsSent+5000}
+            else if !unchanged && feed==s.watchRaw {s.now+15000}
+            else if unchanged {s.now} else {s.now+350}
+    }
     if text=="!malformed" {
-        if action=="news" {emit("job.news","0\tgithub")
-            return}
+        if action=="news" && Host.send("job.news","${s.newsId}\tgithub")>0 {return}
+        s.newsId=0
         s.nextCheck=s.now+180000
         s.newsBusy=false
         s.newsOffline=true
-        s.newsRows=""
-        s.unread=false
-        emit("newsCache","")
+        if s.newsRows=="" {emit("newsCache","")}
         if s.page=="news" {notifyPc(mut s,"Не удалось загрузить свежие новости")}
         return
     }
+    s.newsId=0
     s.newsBusy=false
-    emit("cacheNews","$now\n$data")
-    if !s.newsOffline && text==s.newsRows && text!="" {return}
+    if !unchanged || s.now>=s.nextCheck {
+        emit("cacheNews","$now\n$feed")
+        s.nextCheck=s.now+1200000
+    }
+    if !unchanged {s.watchRaw=feed.clone()}
+    if !s.newsOffline && text==s.newsRows {return}
     applyNews(mut s,text,false)
 }

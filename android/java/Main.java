@@ -218,10 +218,8 @@ public final class Main extends Activity {
             screenTiming.screen(root,Journal.now(),false);
             refresh(UI_TRANSPORT);
             if("player".equals(page)&&deck!=null){deck.resumeArtwork();details.resume();}
-            if("home".equals(page)){
-                news.entered();
-                warmIfNeeded();
-            }
+            news.entered();
+            if("home".equals(page))warmIfNeeded();
         }else draw();
         if(sleep!=null)sleep.resume();
         if(lyricsPanel!=null)lyricsPanel.positionChanged();
@@ -269,7 +267,7 @@ public final class Main extends Activity {
     Runnable refreshSignal;
     private int signalRevision;
     protected void onDestroy(){words.destroy();details.destroy();browse.invalidate();searchPanel.stop();rsSaved.cancel();if(options!=null)options.dismiss();if(signalPanel!=null)signalPanel.dialog.dismiss();if(mix!=null)mix.dialog.dismiss();if(sleep!=null)sleep.dialog.dismiss();lyricRequest++;closeLyricsRequest();news.destroy();localMusic.destroy();if(signIn!=null)signIn.detach(this);if(lyricsPanel!=null)lyricsPanel.dismiss();h.removeCallbacksAndMessages(null);super.onDestroy();}
-    protected void onPause(){screenTiming.stop();if(sleep!=null)sleep.pause();if(fan!=null)fan.dismiss(false);browse.pages.hide();if(capsule!=null)capsule.dismiss(false);connection.stop();news.cancelDelay();words.stop();transitions.stop();artworkGesture=null;capturedPull=false;root.setTranslationY(0);Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
+    protected void onPause(){screenTiming.stop();if(sleep!=null)sleep.pause();if(fan!=null)fan.dismiss(false);browse.pages.hide();if(capsule!=null)capsule.dismiss(false);connection.stop();news.pause();words.stop();transitions.stop();artworkGesture=null;capturedPull=false;root.setTranslationY(0);Journal.resources("background",isChangingConfigurations()?1:0);lyricRequest++;closeLyricsRequest();Startup.remove(resumeWhenReady);if(active)remember();super.onPause();active=false;listener=null;h.removeCallbacks(tick);}
     CoverView accountPhoto;
     // Menus and album download actions read the current queue on tap.
     // Only these pages include live counters, status or queue actions.
@@ -599,7 +597,8 @@ public final class Main extends Activity {
             case "profile":case "settings":
                 return call("ui","page",page,"theme",get("theme"),"amoled",get("amoled"),"eco",get("eco"),"limit",get("limit"),
                     "fps",on("limit")?RateControl.effective(number("fps",30),RsPreferences.refresh(this)):30,
-                    "available",Updates.next==null?0:1,"version",Updates.version,"nextVersion",Updates.next==null?"":Updates.next.version,
+                    "available",Updates.next==null?0:1,"version",ReleaseDigits.label(Updates.version),
+                    "nextVersion",Updates.next==null?"":ReleaseDigits.label(Updates.next.version),
                     "qualityLabel",qualityLabel(),"saveLabel",call("saveLabel","quality",get("downloadQuality")),
                     "left",Transfers.left(),"errors",Transfers.errors(),"total",Transfers.total());
             case "soundPrefs":
@@ -693,6 +692,7 @@ public final class Main extends Activity {
                 if("shuffle".equals(parts[1]))QueueOrder.toggle();else if(Playback.self!=null)Playback.self.option(parts[1]);if(parts[1].equals("wifi")||parts[1].equals("offline"))Transfers.policyChanged();if(parts[1].equals("checks")||parts[1].equals("updateWifi"))Updates.schedule();
                 if(Arrays.asList("preload","offline","private","family","eco","savePrefetch","wifi").contains(parts[1]))FirstWave.invalidate();
                 if((parts[1].equals("alerts")||parts[1].equals("saveLikes"))&&on(parts[1]))requestNotifications(true);
+                if("announcements".equals(parts[1])||"offline".equals(parts[1]))news.preferencesChanged();
                 if("offline".equals(parts[1])&&on("offline"))ReportPanel.cancel();
                 if(parts[1].equals("offline")&&!on("offline")){Artwork.retry();Profile.fetchRecommendations();Likes.refresh(false);Updates.onOpen();}
                 if(Updates.automaticStage&&(!on("autoStage")||!on("checks")||on("offline")))Updates.cancel();
@@ -1548,7 +1548,12 @@ public final class Main extends Activity {
         stop.setAction(MotionEvent.ACTION_CANCEL);
         try{super.dispatchTouchEvent(stop);}finally{stop.recycle();}
     }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        news.focus(focused);
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
+        news.touch(event.getActionMasked());
         if(fan!=null)return super.dispatchTouchEvent(event);
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){

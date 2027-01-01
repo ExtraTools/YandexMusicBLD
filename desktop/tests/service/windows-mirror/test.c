@@ -4,6 +4,7 @@ static char host_fixture[384],pem_fixture[16385];
 #define svc_anchor pem_fixture
 #include "platform_windows.c"
 #include "transport.c"
+#include "storage.c"
 int interrupted(const BldService *s){return s->current!=atomic_load(&s->cancel);}
 int start(BldService *s,BldText *out){
     if(!s||!out||out->data||out->len)return BLD_INVALID;
@@ -31,6 +32,8 @@ int main(void){
             if(IS(resource,"blockpost"))req.body="post";
             if(IS(resource,"blockpublic"))req.audience=PUBLIC;
             rc=request(&service,req,&out);
+        }else if(!strncmp(resource,"watch",5)){
+            rc=bld_watch(&service,IS(resource,"watch0")?"":"{\"enabled\":false}\n",&out);
         }else rc=bld_mirror(&service,resource,&out);
         printf("%s %d %d %zu\n",name,rc,service.status,out.len);fflush(stdout);
         bld_free(&out);
@@ -38,6 +41,3 @@ int main(void){
     fclose(cases);
     return 0;
 }
-int file_put(const char *p,const void *q,size_t n){(void)p;(void)q;(void)n;abort();}
-int file_get(const char *p,size_t n,BldText *q){(void)p;(void)q;(void)n;abort();}
-int hash_hex(const char *p,char out[65]){(void)p;(void)out;abort();}

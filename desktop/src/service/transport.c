@@ -3,6 +3,7 @@
 #define RELEASES "https://api.github.com/repos/ExtraTools/YandexMusicBLD/releases?per_page=50"
 #define NEWS "https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/main/announcement-v2.json"
 #define API "https://api.music.yandex.net"
+#define WATCH_PATH "/v1/updates/watch/"
 
 static int zone(const char *host,const char *suffix) {
     size_t n=strlen(host),m=strlen(suffix);
@@ -10,6 +11,12 @@ static int zone(const char *host,const char *suffix) {
 }
 int allowed_url(Audience kind,const char *url) {
     if(!ascii_token(url,16384)||strncmp(url,"https://",8)||strpbrk(url,"#\\\"")) return 0;
+    if(kind==WATCH){
+        size_t n=strlen(svc_mirror);
+        if(!n||!*svc_anchor||strncmp(url,svc_mirror,n)||strncmp(url+n,WATCH_PATH,sizeof WATCH_PATH-1))return 0;
+        const char *hex=url+n+sizeof WATCH_PATH-1;
+        return strlen(hex)==64 && strspn(hex,"0123456789abcdef")==64;
+    }
     if(kind==MIRROR){
         size_t n=strlen(svc_mirror);
         return n && !strncmp(url,svc_mirror,n) && (IS(url+n,"/v1/updates/releases.json") ||
@@ -65,6 +72,7 @@ int request(BldService *s,HttpRequest req,BldText *out) {
     if(!req.max || (req.audience!=MUSIC && (req.token||req.client||req.device)) ||
        (req.audience!=MUSIC && req.audience!=AUTH && req.body) ||
        (req.audience==MUSIC && (!ascii_token(req.token,MAX_KEY)||!req.client))) return BLD_INVALID;
+    if(req.audience==WATCH&&(req.sink||req.progress||req.json))return BLD_INVALID;
     int rc=BLD_HTTP;
     BldText next={0};
     for(int redirects=0;redirects<4;redirects++) {
@@ -82,7 +90,8 @@ int request(BldService *s,HttpRequest req,BldText *out) {
             rc=BLD_HTTP;continue;
         }
         if(!rc) {
-            if(res.code==200 || (req.audience==AUTH&&res.code==400) ||
+            if(res.code==200 || (req.audience==WATCH&&res.code==204&&!res.received) ||
+                (req.audience==AUTH&&res.code==400) ||
                 (req.audience==MUSIC&&(res.code==201||res.code==204))) {
                 if(out){ *out=res.body;res.body=(BldText){0}; }
             } else if(res.code==401&&req.audience==MUSIC)rc=BLD_AUTH_REQUIRED;
@@ -222,6 +231,26 @@ done:
     erase(&raw);return rc;
 }
 
+int bld_watch(BldService *s,const char *previous,BldText *out) {
+    int rc=start(s,out);
+    if(rc||!out||!previous||strlen(previous)>1550000)return rc?rc:BLD_INVALID;
+    if(!*svc_mirror||!*svc_anchor)return BLD_UNAVAILABLE;
+    char hex[65];
+    memset(hex,'0',64);hex[64]=0;
+    if(*previous&&(rc=hash_hex(previous,hex)))return rc;
+    BldText url={0};
+    TRY(format(&url,"%s" WATCH_PATH "%s",svc_mirror,hex));
+    HttpRequest req={.audience=WATCH,.url=url.data,.max=1550000};
+    TRY(request(s,req,out));
+    if(s->status==204){
+        if(!*previous)rc=BLD_FORMAT;
+    }else if(!out->len||!checked_utf8((const unsigned char*)out->data,out->len)){
+        bld_free(out);rc=BLD_FORMAT;
+    }
+done:
+    bld_free(&url);
+    return rc;
+}
 int bld_mirror(BldService *s,const char *kind,BldText *out) {
     int rc=start(s,out);
     if(rc||!kind||!out)return rc?rc:BLD_INVALID;

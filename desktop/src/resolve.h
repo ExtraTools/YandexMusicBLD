@@ -12,7 +12,7 @@ static char media_scope[65];
 
 static void yield_background_locked(int playing){
     if(service&&network.active[0]&&(network.priority==1||
-       (playing&&(equal(network.active,"news")||equal(network.active,"updates")))))bld_cancel(service);
+       (playing&&equal(network.active,"updates"))))bld_cancel(service);
 }
 static void remember_scope(int result){
     char ns[65]={0};
