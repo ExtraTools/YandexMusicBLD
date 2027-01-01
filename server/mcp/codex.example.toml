@@ -1,0 +1,6 @@
+# Фрагмент локального ~/.codex/config.toml. Настройте SSH и sudo отдельно.
+[mcp_servers.bld]
+command = "/usr/bin/ssh"
+args = ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "bld-owner", "/usr/bin/sudo", "-n", "-u", "bld-mcp", "--", "/usr/local/lib/bld-mcp/bld_mcp.py"]
+startup_timeout_sec = 20
+tool_timeout_sec = 115

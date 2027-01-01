@@ -2,6 +2,7 @@
 # Managed by BLD updates
 """Publish validated Android and opt-in PC updates on the existing diagnostics Nginx."""
 import argparse
+import asyncio
 import base64
 import contextlib
 import datetime as dt
@@ -21,6 +22,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -251,11 +254,12 @@ class GitHubRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(url, size=None):
-    require(url in (API, FEED) or url.startswith(GH+'/download/'), 'Запрещённый URL')
+    require(url in (API, FEED, GIT_REFS) or url.startswith(GH+'/download/') or
+            re.fullmatch(re.escape(FEED).replace('/main/', '/[0-9a-f]{40}/'),url), 'Запрещённый URL')
     req = urllib.request.Request(url,headers={'User-Agent':'BLD-Updates/1','Accept-Encoding':'identity'})
     # Standard HTTPS transport, no GitHub credentials or cookies.
     opener = urllib.request.build_opener(GitHubRedirect())
-    src = opener.open(req, timeout=30)
+    src = opener.open(req, timeout=10 if url==GIT_REFS or url.startswith('https://raw.') else 30)
     if src.status!=200 or src.headers.get('Content-Encoding','identity')!='identity' or (
             size and 'Content-Length' in src.headers and src.headers['Content-Length']!=str(size)):
         src.close()
@@ -379,6 +383,7 @@ class Store:
         return rows,feed,state
 
     def activate(self,path):
+        source_marker(path)
         tmp = self.path/('.switch-'+secrets.token_hex(8))
         try:
             tmp.symlink_to('snapshots/'+path.name)
@@ -531,14 +536,383 @@ def config_site(site, ip):
     return site
 
 
-def nginx_config():
+LIVE_UNIT = Path('/etc/systemd/system/bld-live.service')
+LIVE_SOCKET = Path('/run/bld-live/events.sock')
+LIVE_CACHE = Path('/var/lib/bld-live/feed.json')
+SERVICE = 'bld-live.service'
+LIVE_MARK = '# Managed by BLD updates live\n'
+WATCH = '/v1/updates/watch/'
+GIT_REFS = f'https://github.com/{REPO}.git/info/refs?service=git-upload-pack'
+WAIT = 22
+MAX_WATCHERS = 192
+LIVE_SERVICE = LIVE_MARK + '''[Unit]
+Description=BLD announcement feed for the local nginx
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=bld-live
+Group=www-data
+RuntimeDirectory=bld-live
+RuntimeDirectoryMode=0750
+StateDirectory=bld-live
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/sbin/bld-updates serve-live
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/bld-diagnostics -/var/lib/bld-diagnostics -/var/lib/private/bld-diagnostics
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=112M
+TasksMax=16
+LimitNOFILE=512
+[Install]
+WantedBy=multi-user.target
+'''
+
+
+def source_marker(path):
+    # state.json stays private. This one flag is outside the public directory.
+    state = load(path/'state.json',1024)
+    require(type(state) is dict and type(state.get('local_news')) is bool, 'Повреждён снимок')
+    marker = path/'news-source'
+    data = b'local\n' if state['local_news'] else b'github\n'
+    if not os.path.lexists(marker) or load_marker(marker)!=data:
+        atomic(marker,data)
+
+
+def load_marker(marker):
+    with regular(marker) as stream:
+        return stream.read(8)
+
+
+def reference(data):
+    """Read the advertised main ref without cloning, executing Git or using tokens."""
+    header = b'001e# service=git-upload-pack\n0000'
+    require(data.startswith(header) and data.endswith(b'0000'),'Неизвестный ответ GitHub')
+    pos = len(header)
+    found = []
+    while pos<len(data)-4:
+        size = data[pos:pos+4]
+        require(re.fullmatch(rb'[a-f0-9]{4}',size),'Некорректный ответ GitHub')
+        end = pos+int(size,16)
+        require(pos+4<end<=len(data)-4,'Неверная длина записи GitHub')
+        line = data[pos+4:end]
+        match = re.fullmatch(rb'([a-f0-9]{40}) refs/heads/main\n',line)
+        if match:
+            found.append(match[1])
+        pos = end
+    require(len(found)==1, 'Нужна единственная ветка main')
+    return found[0].decode('ascii')
+
+
+def latest_feed(known):
+    # The mutable raw /main/ URL can be several minutes behind. Fetch the
+    # advertised revision by immutable SHA, only once for all connected apps.
+    with fetch(GIT_REFS) as response:
+        require(response.headers.get_content_type()=='application/x-git-upload-pack-advertisement')
+        refs = response.read(256*1024+1)
+        require(len(refs)<=256*1024)
+    revision = reference(refs)
+    if revision==known:
+        return revision,None
+    url = FEED.replace('/main/','/'+revision+'/')
+    return revision,news(remote_json(url,MAX_NEWS))
+
+
+class FeedHub:
+    """One bounded, read-only view over snapshots. Never rewrites installed releases."""
+    def __init__(self,store,cache):
+        self.store,self.cache = store,cache
+        self.snapshot = self.revision = self.source = self.sha = ''
+        self.payload = b''
+        self.enabled,self.ids = False,[]
+        self.changed,self.requested = asyncio.Event(),asyncio.Event()
+        self.watchers = self.failures = self.checked_at = 0
+        self.connections = 0
+
+    def replace(self,value):
+        data = encode(news(value),MAX_NEWS)
+        if self.payload==data:
+            return
+        self.payload = data
+        self.sha = hashlib.sha256(data).hexdigest()
+        self.enabled = value['enabled']
+        self.ids = [r['id'] for r in value.get('items',[value] if 'id' in value else [])]
+        self.changed.set()
+        self.changed = asyncio.Event()
+
+    def refresh(self):
+        path = self.store.current()
+        require(path,'Нет снимка для объявлений')
+        if path.name==self.snapshot:
+            return
+        marker = load_marker(path/'news-source')
+        require(marker in (b'local\n',b'github\n'), 'Неизвестный источник объявлений')
+        feed = news(load(path/PUBLIC/NEWS,MAX_NEWS))
+        revision = ''
+        if marker==b'github\n':
+            try:
+                cached = load(self.cache,MAX_NEWS+512)
+                if (type(cached) is dict and cached.get('snapshot')==path.name and
+                        isinstance(cached.get('commit'),str) and re.fullmatch('[a-f0-9]{40}',cached['commit'])):
+                    feed = news(cached.get('feed'))
+                    revision = cached['commit']
+            except (OSError,ValueError,RecursionError):
+                pass
+        self.replace(feed)
+        self.snapshot,self.revision,self.source = path.name,revision,marker.decode().strip()
+        self.failures = self.checked_at = 0
+        if self.watchers:
+            self.requested.set()
+
+    async def monitor(self):
+        # A local publication wins immediately, including while GitHub is slow.
+        while True:
+            await asyncio.sleep(.35)
+            with contextlib.suppress(OSError,ValueError,RecursionError):
+                self.refresh()
+
+    async def check_remote(self):
+        snapshot = self.snapshot
+        delay = 12
+        try:
+            revision,feed = await asyncio.to_thread(latest_feed,self.revision)
+            self.refresh()
+            if snapshot!=self.snapshot or self.source!='github':
+                return 0
+            if feed is not None:
+                self.replace(feed)
+                self.revision = revision
+                value = dict(snapshot=snapshot,commit=revision,feed=feed)
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(atomic,self.cache,encode(value,MAX_NEWS+512),0o600)
+            if snapshot==self.snapshot:
+                self.checked_at,self.failures = int(time.time()),0
+        except (ValueError,OSError,RecursionError,http.client.HTTPException) as exc:
+            if snapshot!=self.snapshot:
+                return 0
+            self.failures = min(self.failures+1,1000000)
+            delay = min(600,15*2**min(6,self.failures))
+            if isinstance(exc,urllib.error.HTTPError):
+                with exc:
+                    if exc.code in (403,429,503):
+                        retry = exc.headers.get('Retry-After','') if exc.headers else ''
+                        delay = max(delay,min(86400,int(retry)) if re.fullmatch('[0-9]{1,8}',retry) else 120)
+        return delay
+
+    async def follow(self):
+        # No polling when there are no readers. A request doesn't bypass a
+        # cooldown, and a single worker shares the result with every watcher.
+        while True:
+            if not self.watchers or self.source!='github':
+                await self.requested.wait()
+            self.requested.clear()
+            if self.source=='github':
+                await asyncio.sleep(await self.check_remote())
+
+    def status(self):
+        return dict(snapshot=self.snapshot,source=self.source,commit=self.revision,sha256=self.sha,
+                    enabled=self.enabled,ids=self.ids,watchers=self.watchers,
+                    failures=self.failures,checked_at=self.checked_at)
+
+    async def wait_change(self,reader):
+        tasks = [asyncio.create_task(self.changed.wait()),asyncio.create_task(reader.read(1))]
+        self.watchers += 1
+        try:
+            done,_ = await asyncio.wait(tasks,timeout=WAIT,return_when=asyncio.FIRST_COMPLETED)
+            return tasks[1] not in done
+        finally:
+            self.watchers -= 1
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
+
+    async def handle(self,reader,writer):
+        self.connections += 1
+        try:
+            if self.connections>MAX_WATCHERS+24:
+                return await respond(writer,503)
+            try:
+                request = await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'),4)
+                method,path,proto = request.split(b'\r\n',1)[0].decode('ascii').split(' ')
+                require(proto in ('HTTP/1.0','HTTP/1.1'))
+            except (ValueError,asyncio.LimitOverrunError):
+                return await respond(writer,400)
+            if path=='/status' and method=='GET':
+                return await respond(writer,200,encode(self.status(),4096))
+            is_feed = path=='/v1/updates/'+NEWS
+            if not is_feed and not re.fullmatch(WATCH+'[0-9a-f]{64}',path):
+                return await respond(writer,404)
+            if method!='GET' and not (is_feed and method=='HEAD'):
+                return await respond(writer,405)
+            if self.source=='github':
+                self.requested.set()
+            if path==WATCH+self.sha:
+                if self.watchers>=MAX_WATCHERS:
+                    return await respond(writer,429)
+                if not await self.wait_change(reader):
+                    return
+                if path==WATCH+self.sha:
+                    return await respond(writer,204)
+            await respond(writer,200,self.payload,method=='HEAD')
+        except (OSError,asyncio.IncompleteReadError,asyncio.TimeoutError):
+            pass
+        finally:
+            self.connections -= 1
+            writer.close()
+            with contextlib.suppress(OSError,asyncio.TimeoutError):
+                await asyncio.wait_for(writer.wait_closed(),1)
+
+    async def serve(self,path):
+        self.refresh()
+        if os.path.lexists(path):
+            require(stat.S_ISSOCK(path.lstat().st_mode),'Путь занят')
+            path.unlink()
+        server = await asyncio.start_unix_server(self.handle,path=str(path),limit=4096,backlog=128)
+        path.chmod(0o660)
+        async with server:
+            await asyncio.gather(server.serve_forever(),self.monitor(),self.follow())
+
+
+async def respond(writer,code,data=b'',head=False):
+    headers = [f'HTTP/1.1 {code} {http.client.responses[code]}','Connection: close']
+    if code!=204:
+        headers.append(f'Content-Length: {len(data)}')
+    if code==200:
+        headers.append('Content-Type: application/json')
+    if code in (429,503):
+        headers.append('Retry-After: 30')
+    writer.write(('\r\n'.join(headers)+'\r\n\r\n').encode('ascii'))
+    if not head:
+        # Keep one copy of the validated poster, including during fan-out.
+        for start in range(0,len(data),32768):
+            writer.write(data[start:start+32768])
+            await asyncio.wait_for(writer.drain(),4)
+    await asyncio.wait_for(writer.drain(),4)
+
+
+def local_status():
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+        conn.settimeout(3)
+        conn.connect(str(LIVE_SOCKET))
+        conn.sendall(b'GET /status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+        with http.client.HTTPResponse(conn) as reply:
+            reply.begin()
+            require(reply.status==200,'Нет статуса BLD Live')
+            result = parse(reply.read(4097))
+    require(isinstance(result,dict) and type(result.get('sha256')) is str and
+            re.fullmatch('[a-f0-9]{64}',result['sha256']), 'Неизвестный статус')
+    return result
+
+
+def display_live():
+    if not live_active():
+        print('BLD Live выключен. Доступна обычная загрузка ленты')
+        return
+    info = local_status()
+    print('BLD Live работает • источник',info['source'],'• подключений',info['watchers'])
+    print('Снимок',info['snapshot'],'• ошибок подряд',info['failures'])
+    print('Лента',info['sha256'])
+    print('Объявления',*info['ids'])
+    if info['commit']:
+        print('GitHub',info['commit'])
+
+
+def live_active():
+    return CONF.is_file() and LIVE_MARK in CONF.read_text()
+
+
+def proxy_locations():
+    proxy = '''    if ($request_uri != $uri) { return 404; }
+    if ($http_transfer_encoding != "") { return 400; }
+    if ($content_length !~ "^(0)?$") { return 400; }
+    gzip off;
+    proxy_http_version 1.1;
+    proxy_pass_request_headers off;
+    proxy_pass_request_body off;
+    proxy_set_header Host localhost;
+    proxy_set_header Connection close;
+    proxy_set_header Content-Length "";
+    proxy_buffering off;
+    proxy_connect_timeout 1s;
+    proxy_read_timeout 30s;
+    proxy_pass http://unix:/run/bld-live/events.sock;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options nosniff always;
+'''
+    return LIVE_MARK + '''location = /v1/updates/announcement-v2.json {
+    if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+    proxy_intercept_errors on;
+    error_page 502 503 504 = @bld_news_backup;
+''' + proxy + '''}
+location @bld_news_backup {
+    root /var/lib/bld-updates/current;
+    disable_symlinks on from=/var/lib/bld-updates/current;
+    open_file_cache off;
+    try_files /v1/updates/announcement-v2.json =404;
+    types { application/json json; }
+    gzip off;
+    etag off;
+    if_modified_since off;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options nosniff always;
+}
+location ~ "^/v1/updates/watch/[0-9a-f]{64}$" {
+    if ($request_method != GET) { return 405; }
+''' + proxy + '''}
+'''
+
+
+def probe_watch(ip,cert,enabled):
+    """Health check through the public nginx locations, without a test broadcast."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.load_verify_locations(cafile=str(cert))
+    pinned = ssl.PEM_cert_to_DER_cert(cert.read_text())
+    with socket.create_connection(('127.0.0.1',8443),timeout=4) as raw:
+        with ctx.wrap_socket(raw,server_hostname=ip) as conn:
+            require(conn.getpeercert(binary_form=True)==pinned, 'Сертификат изменился')
+            route = WATCH+'0'*64
+            conn.sendall(f'GET {route} HTTP/1.1\r\nHost: {ip}\r\nConnection: close\r\n\r\n'.encode())
+            with http.client.HTTPResponse(conn) as reply:
+                reply.begin()
+                require(reply.status==(200 if enabled else 404),'Проверь BLD Live и Nginx')
+                if enabled:
+                    data = reply.read(MAX_NEWS+1)
+                    require(len(data)<=MAX_NEWS and reply.getheader('Content-Length')==str(len(data)) and
+                            reply.getheader('Content-Type')=='application/json' and
+                            encode(news(parse(data)),MAX_NEWS)==data and
+                            local_status()['sha256']==hashlib.sha256(data).hexdigest(),
+                            'Лента BLD Live не совпала с ответом Nginx')
+
+
+def is_service(action):
+    return subprocess.run(['systemctl',action,'--quiet',SERVICE],
+                          env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin'}).returncode==0
+
+
+def nginx_config(live=False):
     version_rx = r'[0-9]{1,4}(?:[.][0-9]{1,4}){2,3}(?:[a-zA-Z][0-9]{0,3})?'
     code = r'[1-9][0-9]{0,8}'
     files = (f'(?:YandexMusicBLD-{version_rx}-(?:arm64-v8a[.]apk|Windows-x64-(?:Setup[.]exe|Portable[.]zip)|'
              f'Linux-x86_64[.]tar[.]gz)|YandexMusicBLD-{code}-to-{code}[.]ympatch|'
              f'yamusic-bld_{version_rx}-{code}_amd64[.]deb)')
     paths = f'(?:releases[.]json|announcement-v2[.]json|files/v{version_rx}-build{code}/{files})'
-    return MARK + '''location ~ "^/v1/updates/@PATHS@$" {
+    return MARK + (proxy_locations() if live else '') + '''location ~ "^/v1/updates/@PATHS@$" {
     if ($request_method !~ ^(GET|HEAD)$) { return 405; }
     if ($request_uri != $uri) { return 404; }
     root /var/lib/bld-updates/current;
@@ -577,9 +951,23 @@ def run(*args):
     subprocess.run(args,check=True,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin'})
 
 
-def commit_site(site,program,check):
-    changes = [(CONF,nginx_config().encode(),0o644),(SITE,site,0o644),(BIN,program,0o755)]
+def commit_site(site,program,check,live=None):
+    changes = [(CONF,nginx_config(bool(live)).encode(),0o644),(SITE,site,0o644),(BIN,program,0o755)]
+    if live is not None:
+        if os.path.lexists(LIVE_UNIT):
+            st = LIVE_UNIT.lstat()
+            require(stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and not st.st_mode&0o022 and
+                    LIVE_UNIT.read_text().startswith(LIVE_MARK), 'Найден чужой bld-live.service')
+        else:
+            require(live and not any((Path(folder)/SERVICE).exists() for folder in
+                    ('/run/systemd/system','/usr/lib/systemd/system','/usr/local/lib/systemd/system')),
+                    'Неизвестная служба bld-live')
+        require(not os.path.lexists(str(LIVE_UNIT)+'.d'), 'Проверь переопределения bld-live.service')
+        was_enabled = is_service('is-enabled')
+        was_active = is_service('is-active')
+        changes.append((LIVE_UNIT,LIVE_SERVICE.encode(),0o644))
     saved = []
+    service_attempted = False
     reload_attempted = False
     try:
         for path, data, mode in changes:
@@ -589,24 +977,42 @@ def commit_site(site,program,check):
             saved.append((path,previous,stat.S_IMODE(path.stat().st_mode) if previous is not None else mode))
             atomic(path,data,mode)
         run('nginx','-t')
+        if live:
+            service_attempted = True
+            run('systemctl','daemon-reload')
+            run('systemctl','enable',SERVICE)
+            run('systemctl','restart',SERVICE)
         # Reload even on a retry after an interrupted installation.
         reload_attempted = True
         run('systemctl','reload','nginx')
         check()
+        if live is False:
+            service_attempted = True
+            run('systemctl','disable','--now',SERVICE)
     except BaseException:
+        if service_attempted and not was_enabled:
+            with contextlib.suppress(subprocess.CalledProcessError):
+                run('systemctl','disable','--now',SERVICE)
         for path,previous,mode in reversed(saved):
             if previous is None:
                 path.unlink(missing_ok=True)
             else:
                 atomic(path,previous,mode)
+        if service_attempted:
+            run('systemctl','daemon-reload')
+            if was_enabled:
+                run('systemctl','enable',SERVICE)
+            if was_active:
+                run('systemctl','restart',SERVICE)
+            elif was_enabled:
+                run('systemctl','stop',SERVICE)
         if reload_attempted:
             run('nginx','-t')
             run('systemctl','reload','nginx')
         raise
 
 
-def install(store):
-    import time
+def install(store,live=None):
     cert = ETC/'server.crt'
     owner = ETC/'receiver-ip'
     require(ETC.is_dir() and not ETC.is_symlink() and SITE.exists() and owner.exists() and cert.exists(),
@@ -622,6 +1028,11 @@ def install(store):
             (not CONF.exists() or CONF.read_text().startswith(MARK)) and
             (not BIN.exists() or BIN.read_text().startswith('#!/usr/bin/python3 -I\n'+MARK)),
             'Уже есть чужие файлы обновлений')
+    if live is None and live_active():
+        live = True
+    if live is False and not live_active():
+        print('BLD Live уже выключен')
+        return
     ip = str(ipaddress.IPv4Address(owner.read_text().strip()))
     site = config_site(SITE.read_text(),ip).encode()
     run('systemctl','is-active','--quiet','nginx')
@@ -630,18 +1041,21 @@ def install(store):
         require(not any(store.revisions.iterdir()), 'Потеряна ссылка current. Выбери снимок для rollback')
         active = store.update([],EMPTY,False)
     store.inspect(active,True)
+    source_marker(active)
     expected = (active/PUBLIC/RELEASES).read_bytes()
 
     def check():
         for attempt in range(20):
             try:
                 probe(ip,cert,expected)
+                if live is not None:
+                    probe_watch(ip,cert,live)
                 return
             except (OSError,ValueError,http.client.HTTPException):
                 if attempt==19:
                     raise
                 time.sleep(.15)
-    commit_site(site,Path(__file__).read_bytes(),check)
+    commit_site(site,Path(__file__).read_bytes(),check,live)
     print('Готово. TLS-сертификат и ответ сервера проверены')
     print(f'https://{ip}:8443/v1/updates/releases.json')
 
@@ -721,6 +1135,10 @@ def main():
     parser = argparse.ArgumentParser(description='Обновления и объявления YandexMusicBLD')
     commands = parser.add_subparsers(dest='command',required=True)
     compose_parser(commands)
+    commands.add_parser('enable-live',help='Включить получение объявлений без ручного обновления')
+    commands.add_parser('disable-live',help='Вернуть статическую ленту объявлений')
+    commands.add_parser('live-status',help='Показать активную ленту и число ожидающих клиентов')
+    commands.add_parser('serve-live',help='Служебная команда для bld-live.service')
     commands.add_parser('install',help='Подключить к серверу BLD diagnostics')
     sync = commands.add_parser('sync',help='Синхронизировать с GitHub')
     sync.add_argument('--count',type=int,default=5,help='Количество последних стабильных релизов')
@@ -739,13 +1157,20 @@ def main():
     args = parser.parse_args()
     if args.command=='compose':
         return compose(args)
+    if args.command=='serve-live':
+        require(sys.platform=='linux' and os.geteuid()!=0,'Служба не должна работать от root')
+        return asyncio.run(FeedHub(Store(ROOT),LIVE_CACHE).serve(LIVE_SOCKET))
     require(sys.platform=='linux' and not os.geteuid(),'Запусти на Ubuntu через sudo')
     require(args.command=='install' or ROOT.is_dir(),'Сначала запусти install')
     store = Store(ROOT)
     with store.lock():
-        if args.command=='install':
-            install(store)
+        if args.command in ('install','enable-live','disable-live'):
+            install(store,{'enable-live':True,'disable-live':False}.get(args.command))
+            if args.command!='install':
+                display_live()
             return
+        if args.command=='live-status':
+            return display_live()
         if args.command=='sync':
             store.sync(args.count,args.desktop,args.replace_news)
         elif args.command=='publish':
