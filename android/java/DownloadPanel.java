@@ -27,7 +27,8 @@ final class DownloadPanel {
         if(bytes<=0){host.toast(all?"Нет скачанных треков":"Загрузка уже удалена");return;}
         if(all&&Transfers.self!=null){host.toast("Сначала приостанови скачивание");return;}
         String what=all?"Скачанная музыка":"«"+track.title+"»";
-        String note=all?"Лайки, файлы из других папок и незавершённые загрузки останутся.":
+        String note=android.os.Build.VERSION.SDK_INT>=29?
+            "Файлы загрузок, включая Music/BLD, будут удалены. Лайки и отдельные копии останутся.":
             "Лайки и копии в других папках останутся.";
         Dialog prompt=new RsPrompt(host).setTitle(all?"Удалить все загрузки?":"Удалить с устройства?")
             .setMessage(what+" · "+size(bytes)+"\n\n"+note)
@@ -82,13 +83,16 @@ final class DownloadPanel {
             }).setNegativeButton("Закрыть",null).show();
     }
     void copies(){
-        if(on("saveCopies")){TreeCopies.disable();host.changed();return;}
+        if(PublicAudio.enabled()){
+            TreeCopies.disable();host.changed();host.toast("Новые загрузки останутся только в BLD");return;
+        }
         if(!Net.signed()){host.login();return;}
         boolean tree=android.os.Build.VERSION.SDK_INT<29;
-        String where=tree?"в выбранной папке":"в папке «Музыка»";
+        String where=tree?"Оставлять копии в выбранной папке?":"Сохранять в Music/BLD?";
         String account=Net.uid();
-        new RsPrompt(host).setTitle("Оставлять копии "+where+"?")
-            .setMessage("Каждая новая загрузка займёт вдвое больше места. Копии в "+PublicAudio.rootName()+" смогут открыть другие плееры. Они останутся после выхода из аккаунта или удаления BLD.")
+        new RsPrompt(host).setTitle(where)
+            .setMessage(tree?"Выбери папку Music. В ней появится папка BLD с копиями треков. Они займут дополнительное место.":
+                "Новые треки смогут открыть другие плееры. Файлы останутся после выхода из аккаунта или удаления приложения.")
             .setPositiveButton(tree?"Выбрать папку":"Включить",(d,i)->{
                 if(!Net.uid().equals(account))return;
                 if(!tree){put("saveCopies","1");host.changed();return;}
@@ -113,16 +117,18 @@ final class DownloadPanel {
             if(!user.equals(Net.uid()))return;
             try{
                 File file=Transfers.file(track,user);
-                if(file.length()<=0){
+                MusicFiles.Entry shared=MusicFiles.find(user,track.id);
+                if(file.length()<=0&&shared==null){
                     Net.ui.post(()->{
                         if(host.active&&user.equals(Net.uid()))host.toast("Трек уже удалён");
                         Offline.refresh();
                     });
                     return;
                 }
-                AudioHeader format=AudioHeader.inspect(file);
+                AudioHeader format=shared==null?AudioHeader.inspect(file):null;
+                String mime=shared==null?format.mime:app.getContentResolver().getType(shared.uri());
                 Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType(format.mime).putExtra(Intent.EXTRA_TITLE,PublicAudio.name(track,format));
+                    .setType(mime==null?"audio/*":mime).putExtra(Intent.EXTRA_TITLE,shared==null?PublicAudio.name(track,format):shared.name);
                 Net.ui.post(()->{
                     if(!host.active||host.isDestroyed()||!user.equals(Net.uid()))return;
                     sourceId=track.id;destinationUser=user;
@@ -139,7 +145,11 @@ final class DownloadPanel {
         PublicAudio.copies.execute(()->{
             if(!user.equals(Net.uid()))return;
             File file=new File(Transfers.folder(user),key+".data");
-            try{PublicAudio.copy(file,result.getData(),user);Net.ui.post(()->host.toast("Копия сохранена"));}
+            try{
+                if(file.length()>0)PublicAudio.copy(file,result.getData(),user);
+                else PublicAudio.export(MusicFiles.find(user,key),result.getData(),user);
+                Net.ui.post(()->host.toast("Копия сохранена"));
+            }
             catch(Exception e){Net.ui.post(()->host.toast("Не удалось сохранить копию"));}
         });
     }

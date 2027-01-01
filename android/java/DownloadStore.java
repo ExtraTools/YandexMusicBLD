@@ -13,18 +13,23 @@ import static app.local.yandexmusicbld.Core.*;
 final class DownloadStore extends SQLiteOpenHelper {
     private static final ExecutorService io=Workers.pool("index",1);
     private static DownloadStore helper;
-    private static DownloadStore helper(){
+    private static synchronized DownloadStore helper(){
         if(helper==null)helper=new DownloadStore();
         return helper;
     }
-    private DownloadStore(){super(app,"downloads.db",null,1);setWriteAheadLoggingEnabled(true);}
+    private DownloadStore(){super(app,"downloads.db",null,2);setWriteAheadLoggingEnabled(true);}
+    static SQLiteDatabase music(){return helper().getWritableDatabase();}
+    private static void createMusic(SQLiteDatabase db){
+        db.execSQL("CREATE TABLE music(owner TEXT NOT NULL,tid TEXT NOT NULL,rowid_audio INTEGER NOT NULL UNIQUE,path TEXT NOT NULL,name TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(owner,tid))");
+    }
     @Override public void onCreate(SQLiteDatabase db){
+        createMusic(db);
         db.execSQL("CREATE TABLE queue(seq INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL,tid TEXT NOT NULL,failed INTEGER NOT NULL,metadata TEXT NOT NULL,UNIQUE(owner,tid))");
         db.execSQL("CREATE TABLE progress(owner TEXT PRIMARY KEY NOT NULL,total INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE formats(owner TEXT NOT NULL,tid TEXT NOT NULL,label TEXT NOT NULL,PRIMARY KEY(owner,tid))");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int before,int after){
-        throw new SQLiteException("Unknown version");
+        if(before==1&&after==2)createMusic(db);else throw new SQLiteException("Unknown version");
     }
     static final class State {
         final LinkedHashMap<String,Track> pending=new LinkedHashMap<>(),errors=new LinkedHashMap<>();

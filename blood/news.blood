@@ -16,11 +16,16 @@ fn notice(s:Map<str,str>) -> str {
     let min=val(s,"minVersion")
     let max=val(s,"maxVersion")
     let installed=val(s,"version")
-    if installedRank(installed)==0 { return "" }
-    let version=alphaVersion(installed.split("cbt")[0])
-    if version==0 { return "" }
-    if min!="" && (alphaVersion(min)==0 || version<alphaVersion(min)) { return "" }
-    if max!="" && (alphaVersion(max)==0 || version>alphaVersion(max)) { return "" }
+    if versionRank(installed,true).base==0 { return "" }
+    let version=versionRank(installed.split("cbt")[0],false)
+    if min!="" {
+        let floor=versionRank(min,false)
+        if floor.base==0 || versionAfter(floor,version) { return "" }
+    }
+    if max!="" {
+        let ceiling=versionRank(max,false)
+        if ceiling.base==0 || versionAfter(version,ceiling) { return "" }
+    }
     let build=n(s,"build")
     if build==0 || build<n(s,"minBuild") || build>n(s,"maxBuild") { return "" }
     let title=val(s,"title").trim()
@@ -38,6 +43,9 @@ test "Alpha news honors dismissed ids, time, build and platform" {
     assert dispatch(a.replace("0.1.0","0.1.1cbt6"))=="close\tПонятно"
     assert dispatch(a.replace("0.1.0","0.1.1cbtX"))==""
     assert dispatch("$a\nminVersion\t0.1.0\naction\tupdates\n").starts_with("updates")
+    let fixed=a.replace("0.1.0","0.1.2f1")
+    assert dispatch("$fixed\nminVersion\t0.1.2F1\nmaxVersion\t0.1.2.1\n")=="close\tПонятно"
+    assert dispatch("$fixed\nmaxVersion\t0.1.2\n")==""
     assert dispatch("$a\nplatform\twindows\n")==""
     assert dispatch("$a\nend\t300\n")==""
     assert dispatch("$a\nhidden\t1\n")==""

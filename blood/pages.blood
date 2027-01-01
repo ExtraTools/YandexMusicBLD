@@ -27,9 +27,9 @@ fn cloud(s:Map<str,str>) -> str {
     ui.push(item("downloads","Скачанные","Доступны без сети","download"))
     if n(s,"publicMusic")>0 {
         let picker=val(s,"publicMusic")=="2"
-        let name=if picker { "Копии в выбранной папке" } else { "Копии в медиатеке Android" }
-        let root=if picker { "YandexMusicBLD" } else { "Music/YandexMusicBLD" }
-        ui.push(item("publicCopies",name,if yes(s,"saveCopies") { root } else { "Выключено" },"folder"))
+        let name=if picker { "Копии в выбранной папке" } else { "Папка загрузок" }
+        let root=if picker { "BLD" } else { "Music/BLD" }
+        ui.push(item("publicCopies",name,if yes(s,"saveCopies") { root } else if picker { "Выключено" } else { "Только в BLD" },"folder"))
     }
     ui.push(item("import","Найти скачанную музыку","Файлы на устройстве","search"))
     ui

@@ -9,26 +9,51 @@ ROOT = Path(__file__).resolve().parents[1]
 GH = 'https://github.com/ExtraTools/YandexMusicBLD/releases/tag/'
 ANDROID = '{http://schemas.android.com/apk/res/android}'
 PART = r'(?:0|[1-9][0-9]{0,3})'
-NUMBER = rf'{PART}\.{PART}\.{PART}'
+TRIPLE = rf'{PART}\.{PART}\.{PART}'
+NUMBER = rf'{TRIPLE}(?:\.{PART})?'
+LETTER = r'[A-Za-z]'
+SERIAL = r'[1-9][0-9]{0,2}'
+STABLE = rf'{NUMBER}(?:{LETTER}(?:{SERIAL})?)?'
+STABLE_PARTS = re.compile(rf'({NUMBER})(?:({LETTER})({SERIAL})?)?')
 BETA = r'cbt[1-9][0-9]?(?:p[1-9][0-9]?)?'
-VERSION = re.compile(rf'^## \[({NUMBER})\]\(([^)]+)\)$')
-TAG = re.compile(rf'v({NUMBER})-build([1-9][0-9]{{0,8}})')
-PREVIEW = re.compile(rf'^### \[({NUMBER})({BETA})\]\(([^)]+)\)$')
+VERSION = re.compile(rf'^## \[({STABLE})\]\(([^)]+)\)$')
+TAG = re.compile(rf'v({STABLE})-build([1-9][0-9]{{0,8}})')
+PREVIEW = re.compile(rf'^### \[({TRIPLE})({BETA})\]\(([^)]+)\)$')
+
+def stable_rank(version):
+    """Match the Android client's numeric comparison and case-insensitive suffix."""
+    match = STABLE_PARTS.fullmatch(version)
+    if not match:
+        raise ValueError(f'Bad version: {version}')
+    number, letter, serial = match.groups()
+    parts = tuple(map(int, number.split('.')))
+    if not any(parts):
+        raise ValueError('All-zero version')
+    return parts + (0,) * (4 - len(parts)) + ((letter or '').lower(), int(serial or 0))
+
+def installed_base(version):
+    preview = re.fullmatch(rf'({TRIPLE}){BETA}', version)
+    base = preview[1] if preview else version
+    stable_rank(base)
+    return base
 
 def records(text):
     rows = []
+    previous_rank = None
     for line in text.splitlines():
         if line.startswith('## '):
             match = VERSION.fullmatch(line)
-            if not match or match.group(1) == '0.0.0':
+            if not match:
                 raise ValueError(f'Bad version heading: {line}')
             version, url = match.groups()
             tag = TAG.fullmatch(url.removeprefix(GH)) if url.startswith(GH) else None
             if not tag or tag.group(1) != version:
                 raise ValueError(f'Wrong channel or tag for {version}')
             code = int(tag.group(2))
-            if rows and (rows[-1][1] <= code or tuple(map(int, rows[-1][0].split('.'))) <= tuple(map(int, version.split('.')))):
+            rank = stable_rank(version)
+            if rows and (rows[-1][1] <= code or previous_rank <= rank):
                 raise ValueError('Versions and build numbers must be unique and newest first')
+            previous_rank = rank
             rows.append((version,code,[]))
         elif line.startswith('- '):
             bullet=line[2:].replace('**','').strip()
@@ -79,8 +104,8 @@ def write(path):
     data = records(text)
     installed, build = current_version()
     # A closed test uses the release's notes, but shows its actual installed
-    # name in the timeline. Public GitHub tags keep their numeric format.
-    base = re.sub(BETA + r'$', '', installed)
+    # name in the timeline. Stable suffixes remain part of the version.
+    base = installed_base(installed)
     if (base, build) != data[0][:2]:
         raise ValueError('Newest release must match AndroidManifest.xml')
     data[0] = (installed, build, data[0][2])

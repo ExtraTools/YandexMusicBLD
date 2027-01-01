@@ -7,22 +7,32 @@ import java.util.regex.Pattern;
  * in a string, determine what changed when 9 becomes 10 or 19 becomes 20. */
 final class ReleaseDigits {
     private static final String FIELD="(?:0|[1-9][0-9]{0,3})";
-    private static final Pattern NAME=Pattern.compile("("+FIELD+"\\."+FIELD+"\\."+FIELD+")(?:cbt[1-9][0-9]?(?:p[1-9][0-9]?)?)?");
+    private static final String THREE=FIELD+"[.]"+FIELD+"[.]"+FIELD;
+    private static final Pattern NAME=Pattern.compile("("+THREE+"(?:[.]"+FIELD+")?)([a-zA-Z](?:[1-9][0-9]{0,2})?)?");
+    private static final Pattern CBT=Pattern.compile("("+THREE+")cbt[1-9][0-9]?(?:p[1-9][0-9]?)?");
     static final int DOT=50;
     private static final String[] MATERIALS={"yellow","green","red","green-pulse","red-pulse"};
     private ReleaseDigits(){}
 
     static String base(String full){
-        if(full==null||full.length()>22)return "";
-        Matcher m=NAME.matcher(full);
-        return m.matches()&&!"0.0.0".equals(m.group(1))?m.group(1):"";
+        if(full==null||full.length()>23)return "";
+        Matcher m=(full.contains("cbt")?CBT:NAME).matcher(full);
+        if(!m.matches())return "";
+        String number=m.group(1);
+        return "0.0.0".equals(number)||"0.0.0.0".equals(number)?"":number;
+    }
+    // Only the drawn label is capitalized. Keep release tags and asset names exact.
+    static String suffix(String full){
+        String number=base(full);
+        if(number.isEmpty()||full.length()==number.length()||full.contains("cbt"))return "";
+        return full.substring(number.length()).toUpperCase(java.util.Locale.ROOT);
     }
     static int changes(String before,String after){
         String from=base(before),to=base(after);
         if(from.isEmpty()||to.isEmpty()||from.equals(to))return 0;
         String[] a=from.split("\\."),b=to.split("\\.");
         int mask=0;
-        for(int i=0;i<3;i++)if(!a[i].equals(b[i]))mask|=1<<i;
+        for(int i=0;i<b.length;i++)if(i>=a.length||!a[i].equals(b[i]))mask|=1<<i;
         return mask;
     }
     // A rebuild or CBT-to-stable install is still the same printed number.
@@ -31,7 +41,7 @@ final class ReleaseDigits {
         String before=base(observed),now=base(current);
         if(now.isEmpty())return 0;
         if(before.isEmpty())return "0.1.1".equals(now)||"0.1.2".equals(now)?4:0;
-        return before.equals(now)?prior&7:changes(before,now);
+        return before.equals(now)?prior&(now.split("[.]").length==4?15:7):changes(before,now);
     }
     static int[] tiles(String numeric,int changed,boolean pending){
         if(numeric==null||numeric.isEmpty()||!numeric.equals(base(numeric)))return new int[0];

@@ -149,7 +149,7 @@ final class Journal {
             }catch(IOException unavailable){latest=files.pinned();}
             build=Updates.build();
             String name=Updates.name();
-            if(name!=null&&name.length()<=24&&name.matches("[0-9]+[.][0-9]+[.][0-9]+(?:cbt[0-9]+(?:p[1-9][0-9]?)?)?"))version=name;
+            if(name!=null&&name.length()<=24&&name.matches(TraceLine.VERSION))version=name;
             if(!enabled())return;
             if(android.os.Build.VERSION.SDK_INT>=30){
                 try{ExitHistory.read();}catch(RuntimeException failure){event("exit_unavailable",1);}

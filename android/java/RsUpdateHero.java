@@ -37,7 +37,10 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     // A check can change the version and require new digit tiles. Retain
     // the existing backdrop underneath them until the worker responds.
     private final Bitmap previousSilk=ReleaseImages.cachedSilk();
-    private float units,markGap;
+    private float units,markGap,suffixWidth;
+    private final Paint accent=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
+    private String suffix="";
+    String displayVersion(){return version+suffix;}
     private int[] tiles;
     private Bitmap[] glyphs;
     private String wrapped,firstLine,secondLine;
@@ -47,6 +50,9 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         moving=RsStrip.animationsAllowed()&&on("motion");
         delay=on("limit")?Math.max(0,1000/Math.max(15,number("fps",30))-7):0;
         brush.setTypeface(type(650));
+        accent.setTypeface(type(800));
+        accent.setTextSkewX(-.21f);
+        accent.setStrokeJoin(Paint.Join.ROUND);
     }
     void topInset(int pixels){top=pixels;}
     void position(int y){
@@ -56,6 +62,7 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
     }
     @Override void badge(String target,String hint,boolean upgrade){
         super.badge(target,hint,upgrade);
+        suffix=ReleaseDigits.suffix(target);
         glyphs=null;readyAt=0;painted=false;
         tiles=Updates.titleTiles(version,upgrade);
         requested=ReleaseDigits.bits(tiles);
@@ -74,7 +81,12 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
             // The new 3:2 mark already includes 33 px of transparent
             // left margin. Keep the optical gap of the BLD Studio title.
             markGap=value.logo.getHeight()*.045f;
-            units=value.logo.getWidth()+markGap;
+            // Measure in atlas coordinates so the red italic label, number
+            // and Alpha mark shrink as a single unit on narrow screens.
+            float size=value.logo.getHeight()*.61f;
+            accent.setTextSize(size);
+            suffixWidth=suffix.isEmpty()?0:accent.measureText(suffix)+size*.20f;
+            units=value.logo.getWidth()+markGap+suffixWidth;
             Bitmap[] ordered=new Bitmap[tiles.length];
             for(int i=0;i<tiles.length;i++){
                 ordered[i]=value.digits[tiles[i]];
@@ -97,7 +109,7 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
         if(!loaded()){
             // A plain label is needed only if decoding failed. Never flash
             // placeholder numerals while the worker is preparing the art.
-            if(image!=null||tiles==null||tiles.length==0)label(c,version+"  α",PAPER,cx-width*.5f,cy,width,height*.8f,opacity);
+            if(image!=null||tiles==null||tiles.length==0)label(c,displayVersion()+"  α",PAPER,cx-width*.5f,cy,width,height*.8f,opacity);
             return;
         }
         float scale=Math.min(width/units,height/image.logo.getHeight());
@@ -108,8 +120,25 @@ final class RsUpdateHero extends Art implements ReleaseImages.Target {
             tile(c,tile,x,cy,scale);
             x+=tile.getWidth()*scale;
         }
+        if(!suffix.isEmpty()){
+            float size=accent.getTextSize();
+            c.save();
+            c.translate(x,cy);c.scale(scale,scale);
+            // The stroke keeps the slanted edge legible across the gold silk.
+            accent.setStyle(Paint.Style.STROKE);
+            accent.setStrokeWidth(size*.055f);
+            accent.setColor(ground);accent.setAlpha(Math.round(225*opacity));
+            float baseline=image.logo.getHeight()*.33f;
+            c.drawText(suffix,size*.025f,baseline,accent);
+            accent.setStyle(Paint.Style.FILL);
+            accent.setColor(suffixColor());accent.setAlpha(Math.round(255*opacity));
+            c.drawText(suffix,size*.025f,baseline,accent);
+            c.restore();
+            x+=suffixWidth*scale;
+        }
         tile(c,image.logo,x+markGap*scale,cy+5*scale,scale);
     }
+    static int suffixColor(){return light?0xffbe1530:0xffff4658;}
     private void label(Canvas c,String text,int color,float x,float y,float width,float size,float opacity){
         brush.setColor(color);brush.setAlpha(Math.round(255*opacity));
         brush.setTextSize(size);

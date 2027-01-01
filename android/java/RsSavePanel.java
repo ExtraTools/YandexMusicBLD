@@ -103,12 +103,13 @@ final class RsSavePanel {
         String[] t=tiers[selected];
         long bytes=Long.parseLong(t[4]);
         String[] plan=call("saveSheet","signed",1,"count",incoming.size(),"quality",t[0],
-            "estimate",available<0?0:on("saveCopies")?bytes*2:bytes,"copies",get("saveCopies"),
+            "estimate",available<0?0:PublicAudio.legacyCopies()?bytes*2:bytes,"copies",PublicAudio.legacyCopies()?1:0,
             "free",available,"offline",get("offline"),
             "wifiOnly",get("wifi"),"wifi",!on("wifi")||Net.transport()==2?1:0).split("\t",-1);
         boolean storage="storage".equals(plan[3]);
-        String path=on("saveCopies")?PublicAudio.rootName()+"/"+call("saveFolder","quality",t[0],"group",group)+"/":
+        String path=PublicAudio.enabled()?PublicAudio.rootName()+"/"+call("saveFolder","quality",t[0],"group",group)+"/":
             "Загрузки · Скачанные";
+        if(PublicAudio.shared())path+="\nФайл будет доступен другим плеерам";
         destination.setText(plan[4].isEmpty()?path:plan[4]+"\n"+path);
         destination.setTextColor(storage?MARK:DIM);
         submit.setText(plan[2]);submit.setAlpha(storage?.55f:1f);

@@ -71,7 +71,7 @@ final class RsReleases {
         percent.setText(value+"%");
         if(m.alpha!=null){
             m.alpha.status="Загрузка · "+value+"%";
-            m.alpha.setContentDescription("BLD Alpha "+m.alpha.version+". "+m.alpha.status);
+            m.alpha.setContentDescription("BLD Alpha "+m.alpha.displayVersion()+". "+m.alpha.status);
             m.alpha.invalidate();
         }
     }
@@ -197,7 +197,16 @@ final class RsReleases {
         LinearLayout shell=m.add(m.body,m.col(),F,W);m.inset(shell,gutter,0);
         boolean compact=span<330;
         float textSize=Math.max(top?20:18,Math.min(top?25:23,span/(top?14f:15f)));
-        TextView id=m.one(version,textSize,800,!top&&!light?0xffe4e3e7:PAPER);
+        String suffix=ReleaseDigits.suffix(version);
+        String display=suffix.isEmpty()?version:ReleaseDigits.base(version)+" "+suffix;
+        TextView id=m.one(display,textSize,800,!top&&!light?0xffe4e3e7:PAPER);
+        if(!suffix.isEmpty()){
+            android.text.SpannableString styled=new android.text.SpannableString(display);
+            int start=display.length()-suffix.length();
+            styled.setSpan(new android.text.style.ForegroundColorSpan(RsUpdateHero.suffixColor()),start,display.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            styled.setSpan(new android.text.style.StyleSpan(Typeface.ITALIC),start,display.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            id.setText(styled);
+        }
         id.setLetterSpacing(0);
         int color=light?0xff006f43:0xff66f3ae;
         LinearLayout platform=m.row();m.inset(platform,compact?8:10,0);
@@ -210,7 +219,8 @@ final class RsReleases {
         label.setGravity(Gravity.CENTER);
         platform.measure(View.MeasureSpec.makeMeasureSpec(dp(span-margin),View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(dp(bh),View.MeasureSpec.EXACTLY));
-        int preferred=(int)Math.ceil(id.getPaint().measureText(version));
+        int preferred=(int)Math.ceil(android.text.Layout.getDesiredWidth(id.getText(),id.getPaint())+
+            (suffix.isEmpty()?0:id.getTextSize()*.18f));
         boolean stack=dp(span-margin-43)<preferred+platform.getMeasuredWidth();
         int centre=stack?22:24;
         Axis group=new Axis(m,newer,top,Updates.version.equals(version),last,centre);

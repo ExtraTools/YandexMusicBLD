@@ -28,7 +28,7 @@ final class Updates {
     static String message="";
     static volatile boolean checking,staging,cancellable,cancelled,automaticStage;
     private static long networkAt;
-    static String version="0.1.2",verifiedVersion="";
+    static String version="0.1.2f1",verifiedVersion="";
     private static volatile int installedCode;
     private static String installedName;
     private static volatile String verifiedDigest="";

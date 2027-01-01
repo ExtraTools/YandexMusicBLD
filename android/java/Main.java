@@ -620,7 +620,7 @@ public final class Main extends Activity {
                     "left",Transfers.left(),"errors",Transfers.errors(),"total",Transfers.total(),
                     "queueLoading",Transfers.loading?1:0,"queueWarning",Transfers.persistenceError?1:0,
                     "downloadPaused",Transfers.paused()?1:0,"transferStatus",Transfers.status,"running",Transfers.self!=null?1:0,
-                    "offline",get("offline"),"publicMusic",Build.VERSION.SDK_INT>=29?1:2,"saveCopies",get("saveCopies"),
+                    "offline",get("offline"),"publicMusic",Build.VERSION.SDK_INT>=29?1:2,"saveCopies",PublicAudio.enabled()?1:0,
                     "saveLabel",call("saveLabel","quality",get("downloadQuality")));
             case "storage":case "opt":
                 int budget=RsPreferences.artBudget();

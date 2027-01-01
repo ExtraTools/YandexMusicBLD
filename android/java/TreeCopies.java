@@ -54,7 +54,7 @@ final class TreeCopies {
         if(key.isEmpty())throw new IOException();
         Uri tree=Uri.parse(key);
         Uri parent=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
-        for(String sub:("YandexMusicBLD/"+location).split("/")){
+        for(String sub:("BLD/"+location).split("/")){
             if(!key.equals(get(KEY))||!on("saveCopies")||!Net.uid().equals(owner))throw new InterruptedIOException();
             parent=folder(resolver,tree,parent,sub);
         }

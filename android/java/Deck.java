@@ -155,10 +155,11 @@ final class Deck {
                     // Resolve by account and track ID even if the wave supplied a new
                     // Track object and the UI has not indexed the download yet.
                     resolving.set(true);
-                    boolean downloaded=Transfers.saved(track);
+                    String download=Transfers.source(track);
+                    boolean downloaded=download!=null;
                     File file=downloaded?null:StreamCache.find(track);
                     // A promotion between the two probes can make both miss.
-                    if(!downloaded&&file==null&&on("musicCache"))downloaded=Transfers.saved(track);
+                    if(!downloaded&&file==null&&on("musicCache")){download=Transfers.source(track);downloaded=download!=null;}
                     String cmd=call("source","local",track.local()?1:0,"signed",Net.signed()?1:0,
                         "offline",get("offline"),"saved",downloaded?1:0,"cached",file!=null?1:0);
                     medium=cmd;
@@ -169,7 +170,7 @@ final class Deck {
                     switch(cmd){
                         case "document":source=track.source;saved=true;break;
                         case "offline":
-                            source=Uri.fromFile(Transfers.file(track)).toString();
+                            source=download;
                             fmt="";saved=true;break;
                         case "cache":
                             if(file==null)throw new IOException();
@@ -212,8 +213,9 @@ final class Deck {
                     // Publish the in-flight stream before the disk probe:
                     // a completion racing the probe can still redirect it.
                     medium="stream";reusedPrefix=false;
-                    if(!directOnly&&Transfers.saved(track)){
-                        source=Uri.fromFile(Transfers.file(track)).toString();
+                    String download=directOnly?null:Transfers.source(track);
+                    if(download!=null){
+                        source=download;
                         medium="offline";fmt="";saved=true;
                         Journal.operation("audio_source",medium,startAt,new TraceLine().n("flow",flow).n("ms",Journal.elapsed(begin)));
                     }else{
@@ -228,6 +230,30 @@ final class Deck {
                 long bindStart=Journal.now();
                 p=new MediaPlayer();p.setAudioAttributes(service.attrs());
                 p.setWakeMode(app,android.os.PowerManager.PARTIAL_WAKE_LOCK);
+                if(source.startsWith("file:")){
+                    RandomAccessFile input=null;
+                    try{input=new RandomAccessFile(new File(Uri.parse(source).getPath()),"r");}
+                    catch(FileNotFoundException missing){
+                        if((!"cache".equals(medium)&&!"offline".equals(medium))||closed||epoch!=Net.epoch)throw missing;
+                        // Promotion may have crossed both private and public storage.
+                        source=Transfers.source(track);
+                        if(source==null)throw missing;
+                        medium="offline";fmt="";
+                        if(source.startsWith("file:")){
+                            try{input=new RandomAccessFile(new File(Uri.parse(source).getPath()),"r");}
+                            catch(FileNotFoundException moved){
+                                source=Transfers.source(track);
+                                if(source==null||!source.startsWith("content:"))throw moved;
+                            }
+                        }
+                    }
+                    if(input!=null)try(RandomAccessFile opened=input){
+                        sizeBytes=opened.length();
+                        try{metadata=AudioHeader.inspect(opened);}catch(IOException ignored){}
+                        p.setDataSource(opened.getFD());
+                    }
+                }
+                if("offline".equals(medium)&&metadata==null)fmt=DownloadStore.label(Net.uid(),track.id);
                 if(source.startsWith("content:")){
                     CancellationSignal request=new CancellationSignal();
                     documentRequest=request;
@@ -242,28 +268,9 @@ final class Deck {
                             p.setDataSource(fd);
                         }
                     }finally{documentRequest=null;}
-                }else if(source.startsWith("file:")){
-                    File file=new File(Uri.parse(source).getPath());
-                    // A cache hit can be renamed to a permanent download
-                    // before its completion callback reaches the looper.
-                    // Pin the file by descriptor and retry only that move.
-                    RandomAccessFile input;
-                    try{input=new RandomAccessFile(file,"r");}
-                    catch(FileNotFoundException missing){
-                        if(!"cache".equals(medium)||closed||epoch!=Net.epoch||!Transfers.saved(track))throw missing;
-                        file=Transfers.file(track);
-                        source=Uri.fromFile(file).toString();fmt="";medium="offline";
-                        input=new RandomAccessFile(file,"r");
-                    }
-                    try(RandomAccessFile opened=input){
-                        sizeBytes=opened.length();
-                        try{metadata=AudioHeader.inspect(opened);}catch(IOException ignored){}
-                        p.setDataSource(opened.getFD());
-                    }
-                    if("offline".equals(medium)&&metadata==null)fmt=DownloadStore.label(Net.uid(),track.id);
                 }
                 else if(data!=null){sizeBytes=data.getSize();p.setDataSource(data);}
-                else p.setDataSource(Net.url(source).toString());
+                else if(!source.startsWith("file:"))p.setDataSource(Net.url(source).toString());
                 MediaPlayer handle=p;StreamCache stream=data;String result=fmt,path=source;boolean fileSource=saved;
                 bindMs=Journal.elapsed(bindStart);
                 if(!saved&&data==null)Journal.event("stream_open_ms",bindMs,new TraceLine().n("flow",flow).n("direct",1).n("prefix",0));

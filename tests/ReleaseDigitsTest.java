@@ -14,15 +14,25 @@ public final class ReleaseDigitsTest {
     }
     private static void versions(){
         same("minimum","0.0.1",ReleaseDigits.base("0.0.1"));
+        same("microfix","0.1.2",ReleaseDigits.base("0.1.2f1"));
+        same("microfix suffix","F1",ReleaseDigits.suffix("0.1.2f1"));
+        same("uppercase suffix","F1",ReleaseDigits.suffix("0.1.2F1"));
+        same("letter only","A",ReleaseDigits.suffix("0.1.2a"));
+        same("fourth","0.0.0.1",ReleaseDigits.base("0.0.0.1"));
+        same("fourth with suffix","9999.9999.9999.9999",ReleaseDigits.base("9999.9999.9999.9999f999"));
+        same("largest suffix","F999",ReleaseDigits.suffix("9999.9999.9999.9999f999"));
+        same("hidden preview","",ReleaseDigits.suffix("1.2.3cbt10p1"));
         same("hotfix","0.1.1",ReleaseDigits.base("0.1.1cbt10p1"));
         same("hotfix upper bound","9999.9999.9999",ReleaseDigits.base("9999.9999.9999cbt99p99"));
         same("first CBT","1.0.0",ReleaseDigits.base("1.0.0cbt1"));
         same("maximum","9999.9999.9999",ReleaseDigits.base("9999.9999.9999cbt99"));
-        for(String bad:new String[]{null,"","0.0.0","0.0.0cbt1","1.2","1.2.","1..3","1.2.3.4",
+        for(String bad:new String[]{null,"","0.0.0","0.0.0cbt1","1.2","1.2.","1..3","1.2.3.4.5","1.2.3.04","0.0.0.0","0.0.0f1",
+                "1.2.3.10000","1.2.3f0","1.2.3f01","1.2.3b1000","1.2.3.4cbt1","1.2.3a5b",
                 "01.2.3","1.02.3","1.2.03","10000.0.0","0.10000.0","0.0.10000",
                 "-1.0.0","1.+2.3","1.2.３"," 1.2.3","1.2.3\n","1.2.3cbt","1.2.3cbt0",
                 "1.2.3cbt06","1.2.3cbt100","1.2.3CBT6","1.2.3cbt1cbt2","1.2.3cbt10p","1.2.3cbt1p0","1.2.3cbt10p01","1.2.3cbt10p1p1"}){
             same("invalid "+bad,"",ReleaseDigits.base(bad));
+            same("invalid suffix "+bad,"",ReleaseDigits.suffix(bad));
             same("invalid source "+bad,0,ReleaseDigits.changes(bad,"2.0.0"));
             same("invalid target "+bad,0,ReleaseDigits.changes("2.0.0",bad));
             tiles(bad,7,true);
@@ -49,6 +59,11 @@ public final class ReleaseDigitsTest {
     public static void main(String[] args){
         versions();
         artwork();
+        transition("1.2.3","1.2.3.1",8,new int[]{21,50,2,50,3,50,31},new int[]{21,50,2,50,3,50,11});
+        transition("1.2.3.2f3","1.2.4",4,new int[]{21,50,2,50,34},new int[]{21,50,2,50,14});
+        same("same digits fix",4,ReleaseDigits.mask("0.1.2","0.1.2f1",4));
+        same("retain fourth",8,ReleaseDigits.mask("1.2.3.4","1.2.3.4f1",8));
+        tiles("0.1.2f1",4,false);
         same("same version",0,ReleaseDigits.changes("2.0.1","2.0.1"));
         same("CBT only",0,ReleaseDigits.changes("2.0.1cbt6","2.0.1cbt7"));
         same("public release",0,ReleaseDigits.changes("2.0.1cbt7","2.0.1"));

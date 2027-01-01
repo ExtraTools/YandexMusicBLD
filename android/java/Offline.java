@@ -114,6 +114,10 @@ final class Offline {
             Snapshot next=new Snapshot();next.owner=user;
             if(!user.isEmpty()){
                 next.scan(Transfers.folder(user),true);next.exports();
+                MusicFiles.scan(user,entry->{
+                    next.put(entry.track,entry.bytes);
+                    next.exports.put(mediaKey(entry.uri().toString()),entry.track);
+                });
                 next.scan(StreamCache.folder(user),false);
             }
             next.art=Artwork.size(Artwork.folder());

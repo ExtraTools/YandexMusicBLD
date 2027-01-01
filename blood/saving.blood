@@ -28,7 +28,7 @@ fn saveProfiles(s:Map<str,str>) -> str {
 fn downloadTitle(s:Map<str,str>) -> str {
     let prefix=val(s,"artist").trim()
     let title=val(s,"track").trim()
-    let base=if prefix=="" { title.clone() } else { "$prefix — $title" }
+    let base=if prefix=="" { title.clone() } else { "$prefix - $title" }
     let name=base.replace("/","-").replace("\\","-").replace(":","-").replace("?","").replace("*","").replace("\"","").replace("|","-").replace(">","").replace("<","").trim()
     if name.is_empty() || name.starts_with(".") { return "Трек" }
     if name.len()>160 { return name[..name.floor_char_boundary(160)].clone() }
@@ -60,7 +60,7 @@ test "duration and quality produce bounded estimates" {
     assert rows[1].ends_with("320 МБ\t320000000")
     assert rows[3].ends_with("96 МБ\t96000000")
     assert dispatch("op\tprofiles\nseconds\t1").contains("1 МБ")
-    assert dispatch("op\tsaveName\nartist\tГость: A/B\ntrack\t*Ночь?..")=="Гость- A-B — Ночь.."
+    assert dispatch("op\tsaveName\nartist\tГость: A/B\ntrack\t*Ночь?..")=="Гость- A-B - Ночь.."
     assert dispatch("op\tsaveName\ntrack\t../root")=="Трек"
 }
 test "queue count does not present unsuccessful tracks as downloaded" {

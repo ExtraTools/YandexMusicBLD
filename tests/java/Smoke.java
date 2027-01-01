@@ -632,7 +632,7 @@ public final class Smoke extends Instrumentation {
     private void betaHistory()throws IOException{
         ui(()->{main.act("profile");main.act("updates");});
         await("history-hero",()->main.alpha!=null&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-        List<String> versions=Arrays.asList("0.1.2","0.1.1","0.1.0");
+        List<String> versions=Arrays.asList("0.1.2f1","0.1.2","0.1.1","0.1.0");
         ui(()->{
             expect(Updates.next==null&&Updates.entries.size()==versions.size(),"offline release count");
             int previous=Integer.MAX_VALUE;
@@ -1518,6 +1518,7 @@ public final class Smoke extends Instrumentation {
             prefixHandoff(PrefetchNetwork.METERED_WIFI);
             return;
         }
+        if(musicCheck){publicMusic();return;}
         if(liveSaveCheck){liveSave();return;}
         if(transportCheck){if(fileHandoff)fileHandoff();else transportChecks();return;}
         if(likesReturn){new MotionChecks(this,main,this::note,this::shot).likesReturn();return;}
@@ -3063,6 +3064,39 @@ public final class Smoke extends Instrumentation {
             if(saved!=null)ui(()->Transfers.erase(song,Net.uid()));
         }
         await("cleanup-repeated-download",()->!Offline.saved(song));
+    }
+    private void publicMusic()throws Exception{
+        expect(Fixtures.user.equals(Net.uid())&&Build.VERSION.SDK_INT>=29&&
+            main.checkSelfPermission("android.permission.INTERNET")!=0,"isolated MediaStore fixture required");
+        Track one=library.lookup("2");
+        String owner=Net.uid();
+        ui(()->{
+            prefs.edit().remove("saveCopies").apply();
+            put("musicCache","0");put("saveLikes","0");put("preload","0");put("autonext","0");
+            Fixtures.network=PrefetchNetwork.WIFI;
+            expect(PublicAudio.shared(),"shared by default");
+            Transfers.enqueue(Collections.singletonList(one),"lossless","likes");
+        });
+        await("public-finished",()->Transfers.left()==0&&Transfers.self==null&&Offline.saved(one));
+        MusicFiles.Entry saved=MusicFiles.find(owner,one.id);
+        expect(saved!=null&&!Transfers.file(one).exists(),"single MediaStore file");
+        expect(saved.path.equals("Music/BLD/Likes/Lossless/")&&saved.name.endsWith(".flac")&&saved.bytes>0,"path and suffix");
+        expect(MusicFiles.find("1234567890123",one.id)==null,"account scope");
+        ArrayList<MusicFiles.Entry> entries=new ArrayList<>();
+        MusicFiles.scan(owner,entries::add);
+        expect(entries.size()==1&&entries.get(0).id==saved.id,"batch lookup");
+        note("shared-index-"+saved.path+saved.bytes);
+        int before=callsTo("/get-file-info");
+        ui(()->{put("offline","1");Core.select(Collections.singletonList(one),0,false);});
+        await("public-offline-playing",()->Playback.playing()&&Playback.elapsed()>250);
+        expect(callsTo("/get-file-info")==before,"offline must not request stream");
+        ui(()->Transfers.erase(one,owner));
+        await("public-removed",()->!Offline.saved(one));
+        expect(MusicFiles.find(owner,one.id)==null,"removed index");
+        try(android.database.Cursor c=app.getContentResolver().query(saved.uri(),null,null,null,null)){
+            expect(c==null||!c.moveToFirst(),"file still present");
+        }
+        note("public-delete-ok");
     }
     private void liveSave()throws Exception{
         expect(Fixtures.user.equals(Net.uid())&&
@@ -4667,7 +4701,7 @@ public final class Smoke extends Instrumentation {
         note("cancelled-both-providers-without-waiting-for-timeout");
     }
     private boolean slowDocuments;
-    private boolean liveSaveCheck,fileHandoff,likesReturn,waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, screenOffPlayer, hardware, uiAudit;
+    private boolean musicCheck,liveSaveCheck,fileHandoff,likesReturn,waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, screenOffPlayer, hardware, uiAudit;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         String mode=b==null?"smoke":b.getString("mode","smoke");
@@ -4678,7 +4712,7 @@ public final class Smoke extends Instrumentation {
         measure="performance".equals(mode);preloadWave="wave-preload".equals(mode);
         longWave=preloadWave||"wave-perf".equals(mode);
         likesReturn="likes-return".equals(mode);
-        liveSaveCheck="live-save".equals(mode);
+        musicCheck="public-music".equals(mode);liveSaveCheck="live-save".equals(mode);
         fileHandoff="file-handoff".equals(mode);
         motionCheck="motion".equals(mode);transportCheck=fileHandoff||"transport".equals(mode);
         waveControls="wave-controls".equals(mode);
@@ -4703,7 +4737,7 @@ public final class Smoke extends Instrumentation {
         parity=releaseArt||controlsArt||"parity".equals(mode)||matrixWidth!=0;focus="focus".equals(mode);deviceCheck="device".equals(mode);
         libraryCheck="library".equals(mode);
         newsCheck="news".equals(mode);catalogCheck="catalog".equals(mode);actionCheck="actions".equals(mode);
-        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=liveSaveCheck||upgradeCheck||waveTiles||preferencesIo||preferenceBinding||playerBinding||likesReturn||waveControls||pulseCheck||removeCheck||smartCheck||largeSearch||uiAudit||hardware||screenOffCheck||transportCheck||motionCheck||longWave||measure||uiCheck||waveCheck||actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
+        quick="fade".equals(mode);searchOnly="search".equals(mode);fixture=musicCheck||liveSaveCheck||upgradeCheck||waveTiles||preferencesIo||preferenceBinding||playerBinding||likesReturn||waveControls||pulseCheck||removeCheck||smartCheck||largeSearch||uiAudit||hardware||screenOffCheck||transportCheck||motionCheck||longWave||measure||uiCheck||waveCheck||actionCheck||catalogCheck||newsCheck||deviceCheck||focus||parity||libraryCheck||searchOnly||"cloud".equals(mode);remote="remote".equals(mode);
         start();
     }
     @Override public void onStart(){

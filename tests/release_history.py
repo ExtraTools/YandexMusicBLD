@@ -18,7 +18,7 @@ class HistoryTests(unittest.TestCase):
             out = Path(tmp) / 'notes'
             history.write(out)
             rows = [line.split('\t') for line in out.read_text(encoding='utf-8').splitlines()]
-        self.assertEqual([(r[0],int(r[1])) for r in rows], [('0.1.2',15),('0.1.1',14),('0.1.0',2)])
+        self.assertEqual([(r[0],int(r[1])) for r in rows], [('0.1.2f1',16),('0.1.2',15),('0.1.1',14),('0.1.0',2)])
         old = history.preview_records(self.text, '0.1.1', '0.1.1', 14)
         self.assertEqual([r[1] for r in old], [13,12,11,10,9,8,6,5,4,3])
         self.assertEqual(old[0][0], '0.1.1cbt10p1')
@@ -40,9 +40,33 @@ class HistoryTests(unittest.TestCase):
             with self.subTest(old=old, new=new), self.assertRaises(ValueError):
                 history.preview_records(self.text.replace(old, new), '0.1.1', '0.1.1', 14)
 
-    def test_not_a_hotfix(self):
-        for version in ('0.1.2cbt10p0', '0.1.2cbt10p01', '0.1.2cbt10p', '0.1.2p1', '0.1.2cbt10p1p2'):
-            with self.subTest(version=version), patch.object(history, 'current_version', return_value=(version, 15)):
+    @staticmethod
+    def changelog(*versions):
+        return ''.join(f'## [{v}]({history.GH}v{v}-build{len(versions)-i})\n- Test\n'
+                       for i, v in enumerate(versions))
+
+    def test_four_parts_and_stable_suffixes(self):
+        names = ('9999.9999.9999.9999z999', '0.1.3', '0.1.2.10', '0.1.2.2a1',
+                 '0.1.2.1', '0.1.2F10', '0.1.2f2', '0.1.2f1', '0.1.2f', '0.1.2', '0.0.0.1')
+        self.assertEqual([r[0] for r in history.records(self.changelog(*names))], list(names))
+        for name in names:
+            self.assertEqual(history.installed_base(name), name)
+        self.assertEqual(history.installed_base('0.1.2cbt10p1'), '0.1.2')
+
+    def test_duplicate_and_reversed_order(self):
+        for names in [('0.1.2', '0.1.2.0'), ('0.1.2F1', '0.1.2f1'), ('0.1.2f2', '0.1.2f10')]:
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                history.records(self.changelog(*names))
+
+    def test_invalid_stable_versions(self):
+        for name in ('0.0.0f1', '0.0.0.0', '0.1.2.01', '0.1.2.10000', '0.1.2.1.1',
+                     '0.1.2f0', '0.1.2f01', '0.1.2ff1', '0.1.2f1000', '0.1.2cbt1'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                history.records(self.changelog(name))
+
+    def test_bad_installed_suffix(self):
+        for version in ('0.1.2cbt10p0', '0.1.2cbt10p01', '0.1.2cbt10p', '0.1.2f1cbt1', '0.1.2.1cbt1', '0.1.2cbt10p1p2'):
+            with self.subTest(version=version), patch.object(history, 'current_version', return_value=(version, 16)):
                 with self.assertRaises(ValueError):
                     history.write(None)
 

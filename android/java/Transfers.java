@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 import java.net.HttpURLConnection;
 import static app.local.yandexmusicbld.Core.*;
 
-// Only app-private, account-scoped, complete downloads are eligible for playback.
+// Both legacy private files and published MediaStore tracks are scoped to an account.
 public final class Transfers extends Service {
     private static LinkedHashMap<String,Track> pending=new LinkedHashMap<>(),failed=new LinkedHashMap<>();
     private static final ArrayList<Runnable> waiting=new ArrayList<>();
@@ -51,6 +51,7 @@ public final class Transfers extends Service {
             int failed;
             try{
                 failed=session==Net.epoch&&account.equals(Net.uid())?CacheFiles.clearDownloads(folder(account)):1;
+                if(failed==0)failed=MusicFiles.clear(account);
                 if(failed==0){
                     DownloadStore.forget(account,"");
                     // Remove legacy format hints only for this account.
@@ -115,7 +116,7 @@ public final class Transfers extends Service {
             try{
                 if(session==Net.epoch&&user.equals(Net.uid())){
                     File saved=file(track,user);
-                    deleted=saved.delete()||!saved.exists();
+                    deleted=(saved.delete()||!saved.exists())&&MusicFiles.erase(user,track.id);
                     if(deleted){
                         DownloadStore.forget(user,track.id);
                         prefs.edit().remove("fmt."+user+"."+track.id).apply();
@@ -132,7 +133,15 @@ public final class Transfers extends Service {
             });
         });
     }
-    static boolean saved(Track t){return !t.local()&&Net.signed()&&file(t).length()>0;}
+    static String source(Track t){
+        if(t.local()||!Net.signed())return null;
+        String user=Net.uid();
+        File privateFile=file(t,user);
+        if(privateFile.length()>0)return android.net.Uri.fromFile(privateFile).toString();
+        MusicFiles.Entry song=MusicFiles.find(user,t.id);
+        return song==null?null:song.uri().toString();
+    }
+    static boolean saved(Track t){return source(t)!=null;}
     // Main looper only. The worker may already have unlinked the file
     // while the offline index still advertises it to a repeat command.
     static boolean removing(String user,Track t){
@@ -227,7 +236,7 @@ public final class Transfers extends Service {
             Track entry;
             if(t.format.startsWith("save:"))entry=t.atRank(t.queueRank);
             else{
-                entry=new Track(t.id,t.title,t.artist,t.source,t.cover,"save:"+mode,t.ms,t.albumId,t.artistId,t.type,destination,-1,t.explicit?1:0,t.style);
+                entry=new Track(t.id,t.title,t.artist,t.source,t.cover,"save:"+mode,t.ms,t.albumId,t.artistId,t.type,PublicAudio.shared()?"public:"+destination:destination,-1,t.explicit?1:0,t.style);
                 added.add(t);
             }
             pending.put(entry.id,entry);records.add(entry);
@@ -331,7 +340,11 @@ public final class Transfers extends Service {
             Track head=first();
             worker.execute(()->{
                 File f=file(head,user);
-                long length=f.length(),space=app.getFilesDir().getUsableSpace();
+                long count=f.length(),space=app.getFilesDir().getUsableSpace();
+                MusicFiles.Entry song=MusicFiles.find(user,head.id);
+                if(song!=null)count=song.bytes;
+                else if(count>0&&stamp==Net.epoch)PublicAudio.publish(head,f,user);
+                long length=count;
                 h.post(()->{
                     if(self!=this)return;
                     inspecting=false;
@@ -431,6 +444,7 @@ public final class Transfers extends Service {
                 Journal.error("download_error","transfer",error,began);
             }
             String result=label,recovery=policy,hint=reason;long bytes=target.length(),requested=delay;
+            if(!result.isEmpty()&&e==Net.epoch&&gen==generation)PublicAudio.publish(t,target,user);
             // finish() drops all service callbacks. Post disk results on the
             // same handler as erase/clear, in the single worker's FIFO order.
             Net.ui.post(()->{
@@ -460,7 +474,7 @@ public final class Transfers extends Service {
                     }
                     Journal.event("download_bytes",bytes,Journal.span(began).n("attempt",attempt+1)
                         .n("left",pending.size()).n("errors",failed.size()).n("total",total));
-                    if(keep&&on("saveCopies"))PublicAudio.automatic(t,target,owner);
+                    if(keep&&PublicAudio.legacyCopies())PublicAudio.automatic(t,target,owner);
                 }
                 attempts=0;
                 String[] advance=call("saveAdvance","success",result.isEmpty()?0:1,"streak",failureStreak,"left",pending.size()).split("\t");

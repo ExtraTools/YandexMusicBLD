@@ -9,11 +9,12 @@ import stat
 import sys
 import tempfile
 import zipfile
-from history import BETA, NUMBER, current_version
+from history import current_version, installed_base
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
     ".gitattributes", ".gitignore", "LICENSE", "announcement-v2.json", "build.sh", "README.md", "PARITY.md", "CHANGELOG.md",
+    "docs/brand/cover-0.1.2f1.webp", "docs/brand/release-0.1.2f1.webp",
     "docs/brand/cover-0.1.2.webp", "docs/brand/release-0.1.2.webp", "docs/brand/android-0.1.2.webp",
     "docs/screens/home.png", "docs/screens/player.png", "docs/screens/signal.png",
     "android/AndroidManifest.xml", "android/bridge.c", "android/pulse.c", "android/res/drawable-nodpi/bld_sun.webp", "android/res/drawable-nodpi/bld_logo.png",
@@ -42,8 +43,7 @@ def check_path(file):
 # Validate the manifest before history.current_version opens it.
 check_path(ROOT/"android/AndroidManifest.xml")
 version=current_version()[0]
-if not re.fullmatch(NUMBER+rf"(?:{BETA})?",version or ""):
-    raise ValueError("Invalid archive version")
+installed_base(version or "")
 NAME="YandexMusicBLD-"+version
 PRIVATE_KEY=re.compile(rb"-----BEGIN (?:[A-Z0-9-]+ )*PRIVATE KEY")
 
