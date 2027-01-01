@@ -1,4 +1,16 @@
-# Яндекс Музыка BLD 0.1.3 · Android
+# Яндекс Музыка BLD 0.2.0 · Windows, Linux и Android
+
+**Сборка 18.** Первый выпуск для ПК. На Android обнови приложение поверх предыдущей версии.
+
+| Платформа | Файлы |
+|---|---|
+| Windows 10 и 11 · x64 | [Установщик](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/desktop/YandexMusicBLD-0.2.0-Windows-x64-Setup.exe) · [Переносимая версия](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/desktop/YandexMusicBLD-0.2.0-Windows-x64-Portable.zip) |
+| Linux · x86_64 | [Пакет DEB](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/desktop/yamusic-bld_0.2.0-18_amd64.deb) · [Архив tar.gz](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/desktop/YandexMusicBLD-0.2.0-Linux-x86_64.tar.gz) |
+| Android 8+ · ARM64 | [APK](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.2.0-arm64-v8a.apk) |
+
+[Описание и установка](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.0-build18) · [Исходники](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.2.0-source.zip) · [Исходники заставки](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.2.0-artwork-source.zip) · [Контрольные суммы выпуска](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/checksums/0.2.0/SHA256SUMS) · [Суммы всех версий](SHA256SUMS)
+
+## Предыдущая версия
 
 [Скачать APK для ARM64](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/apk/YandexMusicBLD-0.1.3-arm64-v8a.apk) · [Исходники](https://raw.githubusercontent.com/ExtraTools/YandexMusicBLD/refs/heads/releases/sources/YandexMusicBLD-0.1.3-source.zip) · [Что изменилось](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.1.3-build17) · [Контрольные суммы](SHA256SUMS)
 
