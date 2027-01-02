@@ -50,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
         for key in ('Authorization','Cookie','Content-Encoding','Transfer-Encoding','X-Yandex-Music-Device'):
             assert key not in self.headers
         version=self.headers['X-BLD-Version']
-        assert version=='0.2.1.1-linux-22'
+        assert version=='0.2.1.2-linux-23'
         data=self.rfile.read(int(self.headers['Content-Length']))
         assert gzip.decompress(data)==original
         status=[];url=None

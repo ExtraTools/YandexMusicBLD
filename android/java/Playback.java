@@ -268,7 +268,8 @@ public final class Playback extends Service {
             if(f<1)h.postDelayed(this,34);
         }
     };
-    private final Runnable fadeComplete=()->{endOverlap();considerNext();};
+    private long overlapAt;
+    private final Runnable fadeComplete=this::finishOverlap;
     private long monitoredAt;
     private final Runnable checkpoint=new Runnable(){public void run(){
         if(ready()&&wants){
@@ -453,7 +454,7 @@ public final class Playback extends Service {
     boolean route(){
         try{
             if(ready()&&!Devices.route(front.media))return false;
-            if(tail!=null&&!Devices.route(tail.media))endOverlap();
+            if(tail!=null&&!Devices.route(tail.media))finishOverlap();
             return true;
         }catch(Exception ignored){return false;}
     }
@@ -610,8 +611,21 @@ public final class Playback extends Service {
     private void endOverlap(){
         h.removeCallbacks(fadeComplete);h.removeCallbacks(manualFade);
         manualStart=-1;
-        if(tail!=null){tail.close();tail=null;}
+        if(tail!=null){
+            Journal.event("fade_ended_ms",Journal.elapsed(overlapAt),new TraceLine()
+                .n("flow",front==null?0:front.flow).n("planned_ms",lastOverlapMs));
+            tail.close();tail=null;
+        }
         if(front!=null){front.unshape();front.volume(duck?.25f:1f);}
+    }
+    // Completion, loss of the old output, and a late error from the outgoing
+    // decoder all leave the foreground song playing. Removing fadeComplete
+    // removes the only pending callback that could arm the following song.
+    // Explicit pause, cancellation and seek still use endOverlap() alone.
+    private void finishOverlap(){
+        if(tail==null)return;
+        endOverlap();
+        considerNext();
     }
     private final Runnable expireNext=()->{
         if(!wants&&next!=null){next.close();next=null;}
@@ -859,7 +873,7 @@ public final class Playback extends Service {
             timing.started(successor,successor.lastPosition);
         }
         report("finish");
-        if(ms>0){tail=front;h.postDelayed(fadeComplete,ms+75);}
+        if(ms>0){tail=front;overlapAt=handoff;h.postDelayed(fadeComplete,ms+75);}
         else front.close();
         front=successor;next=null;failedPrime=false;seeking=false;
         index=to;rememberSelection(0);actualFormat=front.label;remember(front);
@@ -917,7 +931,7 @@ public final class Playback extends Service {
         if(wants)resume();else progressChanged();
     }
     void complete(Deck deck){
-        if(deck==tail){endOverlap();considerNext();return;}
+        if(deck==tail){finishOverlap();return;}
         if(deck==front&&wants&&deck.track==current()&&activeRevision==playRevision)step("end");
     }
     void buffered(Deck deck){
@@ -1239,7 +1253,7 @@ public final class Playback extends Service {
         deckError(deck,"Не удалось воспроизвести трек");
     }
     void deckError(Deck deck,String reason){
-        if(deck==tail){endOverlap();return;}
+        if(deck==tail){finishOverlap();return;}
         if(deck==next){next.close();next=null;failedPrime=true;return;}
         if(deck!=front||released)return;
         if(deck.cache!=null&&deck.cache.refusal()!=null){failed(deck.cache.refusal().hint);return;}

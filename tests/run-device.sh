@@ -27,7 +27,7 @@ case "$suite" in
     device) shots=(device-all device-zero device-result device-wide);;
     focus) shots=(focus-devices focus-queue focus-inline focus-full focus-related focus-prompt);;
     fade) shots=(playback);;
-    live-save|flac-cache|eco-fade|cache-recovery) shots=();;
+    live-save|flac-cache|eco-fade|cache-recovery|wave-fade) shots=();;
     release-art|controls-art|parity|narrow|landscape|tablet|phone|sections) shots=();;
     upgrade-check|wave-tiles|prefs-io|file-handoff|cancel-io|likes-return|search-big|wave-perf|wave-preload|performance|cold-service|wave-controls|pulse-audio|pulse-stream|pulse-eco|remove-downloads|smart-preload|transport|screen-off|screen-off-player|ui-cost|remote|library|news|catalog|actions) shots=();;
     logs) shots=(journal journal-issues journal-crash);;

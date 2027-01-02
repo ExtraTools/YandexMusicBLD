@@ -652,10 +652,10 @@ public final class Smoke extends Instrumentation {
         note("manual-check-newest-compatible");
         ui(()->{main.act("profile");main.act("updates");});
         await("history-hero",()->main.alpha!=null&&main.alpha.loaded()&&releaseRow(Updates.name())!=null);
-        List<String> versions=Arrays.asList("0.2.1.1","0.2.1","0.2.0.2","0.2.0.1","0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
+        List<String> versions=Arrays.asList("0.2.1.2","0.2.1.1","0.2.1","0.2.0.2","0.2.0.1","0.2.0","0.1.3","0.1.2f1","0.1.2","0.1.1","0.1.0");
         ui(()->{
             expect(Updates.next==null&&Updates.entries.size()==versions.size(),"offline release count");
-            expect(Updates.name().equals("0.2.1.1")&&Updates.build()==22,"technical version and build");
+            expect(Updates.name().equals("0.2.1.2")&&Updates.build()==23,"technical version and build");
             expect(main.alpha.displayVersion().equals("0.2.1")&&main.alpha.version.equals("0.2.1")&&
                 main.alpha.getContentDescription().toString().contains("0.2.1"),"numeric header and accessible label");
             int previous=Integer.MAX_VALUE;
@@ -665,8 +665,8 @@ public final class Smoke extends Instrumentation {
                 previous=item.code;
                 View row=releaseRow(item.version);
                 expect(row!=null&&row.isSelected()==(i==0),"row for "+item.version);
-                String label=i==1||i==3?"Общее":i==4?"Только ПК":"Только Android";
-                expect(item.platform.equals(i==1||i==3?"all":i==4?"pc":"android")&&includes(row,label)&&
+                String label=i==2||i==4?"Общее":i==5?"Только ПК":"Только Android";
+                expect(item.platform.equals(i==2||i==4?"all":i==5?"pc":"android")&&includes(row,label)&&
                     row.getContentDescription().toString().contains(label),"platform badge for "+item.version);
             }
             expect(releaseRow("0.1.1cbt5")==null,"unpublished build");
@@ -695,7 +695,7 @@ public final class Smoke extends Instrumentation {
         note("offline-stable-releases-in-order-no-false-update");
     }
     private void platformHistoryCheck()throws IOException {
-        String tag="v0.2.2F2-build23";
+        String tag="v0.2.2F2-build24";
         String digest=String.format(Locale.ROOT,"%064d",0);
         String feed="[{\"draft\":false,\"tag_name\":\""+tag+"\",\"html_url\":\"https://github.com/ExtraTools/YandexMusicBLD/releases/tag/"+tag+
             "\",\"body\":\"<!-- bld:pc -->\\n- Первый запуск\\n<!-- /bld:pc -->\",\"assets\":[{\"name\":\"YandexMusicBLD-0.2.2F2-arm64-v8a.apk\","+
@@ -2798,6 +2798,59 @@ public final class Smoke extends Instrumentation {
             Fixtures.dnsFailure="";
             copy.delete();StreamCache.forget(copy);
         }
+    }
+    // The following two items come from a new radio page. An outgoing
+    // stream can still report a late read error during the fade. It must
+    // neither stop the new song nor drop the next transition alarm.
+    private void waveFade()throws Exception{
+        java.lang.reflect.Field next=Playback.class.getDeclaredField("next");
+        java.lang.reflect.Field front=Playback.class.getDeclaredField("front");
+        java.lang.reflect.Field tail=Playback.class.getDeclaredField("tail");
+        java.lang.reflect.Field h=Playback.class.getDeclaredField("h");
+        java.lang.reflect.Field prime=Playback.class.getDeclaredField("prime");
+        next.setAccessible(true);front.setAccessible(true);tail.setAccessible(true);
+        h.setAccessible(true);prime.setAccessible(true);
+        String page="/rotor/session/test-session/tracks";
+        int calls=callsTo(page);
+        long seed=850000000L+System.currentTimeMillis()%50000000L;
+        Track start=new Track(String.valueOf(seed),"Последний","Тест","remote:","","",45000);
+        Fixtures.network=2;Fixtures.savedWave=seed+1;
+        try{
+            ui(()->{
+                put("quality","lossless");put("musicCache","0");put("preload","1");put("wifi","1");
+                put("eco","1");put("savePrefetch","0");put("private","0");put("fade","6");
+                put("offline","0");put("autonext","1");put("shuffle","0");put("repeat","off");
+                put("session","test-session");put("station","");put("family","0");
+                Core.select(Collections.singletonList(start),0,true);
+            });
+            await("eco-wave-start",()->current()==start&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>500);
+            ui(()->{
+                expect(index==0&&callsTo(page)==calls&&deck(next)==null,"speculative wave page at start");
+                Playback.seek(29200);
+            });
+            await("eco-wave-page",()->queue.size()==5&&current()==start&&Playback.playing()&&!Playback.waiting());
+            expect(callsTo(page)==calls+1,"duplicate wave page");
+            await("eco-wave-ready",()->deck(next)!=null&&deck(next).track==queue.get(1)&&deck(next).ready);
+            await("eco-wave-blend",()->index==1&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            Runnable alarm=(Runnable)prime.get(Playback.self);
+            Handler handler=(Handler)h.get(Playback.self);
+            ui(()->{
+                Playback service=Playback.self;
+                Deck prior=deck(tail),currentDeck=deck(front);
+                expect(prior!=null&&prior.track==start&&currentDeck.track==current()&&currentDeck.media.isPlaying()
+                    &&prior.media.isPlaying()&&service.lastOverlapMs>0,"gap at wave page boundary");
+                service.decoderError(prior,android.media.MediaPlayer.MEDIA_ERROR_UNKNOWN,android.media.MediaPlayer.MEDIA_ERROR_IO);
+                expect(deck(tail)==null&&deck(front)==currentDeck&&Playback.playing()&&currentDeck.media.isPlaying()
+                    &&service.lastOverlapMs>0&&Playback.error.isEmpty(),"outgoing error stopped incoming audio");
+                if(Build.VERSION.SDK_INT>=29)
+                    expect(handler.hasCallbacks(alarm)||deck(next)!=null,"outgoing error dropped next transition");
+            });
+            await("eco-wave-after-error",()->index==2&&Playback.playing()&&!Playback.waiting()&&Playback.elapsed()>0);
+            ui(()->expect(deck(tail)!=null&&deck(tail).track==queue.get(1)&&deck(front).track==queue.get(2)
+                &&deck(front).media.isPlaying()&&deck(tail).media.isPlaying()&&callsTo(page)==calls+1,
+                "missing follow-up overlap"));
+            note("eco-wave-single-page-and-overlap-recovery");
+        }finally{Fixtures.savedWave=0;Fixtures.network=2;}
     }
     private void ecoFade()throws Exception{
         java.lang.reflect.Field next=Playback.class.getDeclaredField("next");
@@ -4943,13 +4996,14 @@ public final class Smoke extends Instrumentation {
     }
     private boolean slowDocuments;
     private boolean musicCheck,liveSaveCheck,fileHandoff,likesReturn,waveControls,pulseCheck,pulseStream,pulseEco,removeCheck,smartCheck, notificationCheck, measure, longWave, preloadWave, motionCheck, transportCheck, screenOffCheck, screenOffPlayer, hardware, uiAudit;
-    private boolean flacCache,ecoFade,cacheRecovery;
+    private boolean flacCache,ecoFade,cacheRecovery,waveFade;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         String mode=b==null?"smoke":b.getString("mode","smoke");
         runId=b==null?"":b.getString("runId","");
         flacCache="flac-cache".equals(mode);
         ecoFade="eco-fade".equals(mode);
+        waveFade="wave-fade".equals(mode);
         cacheRecovery="cache-recovery".equals(mode);
         notificationCheck="cold-service".equals(mode);
         upgradeCheck="upgrade-check".equals(mode);waveTiles="wave-tiles".equals(mode);preferencesIo="prefs-io".equals(mode);preferenceBinding="settings-rebind".equals(mode);playerBinding="player-rebind".equals(mode);
@@ -5010,10 +5064,10 @@ public final class Smoke extends Instrumentation {
                 queue.clear();index=-1;library.clear();history.clear();likes.clear();
                 put("fade","0");put("speed","100");put("limit","0");put("motion","0");put("eco","0");put("offline","0");main.switchTab("home");
             });
-            if(ecoFade||cacheRecovery){
+            if(ecoFade||cacheRecovery||waveFade){
                 ui(()->main.login());
                 await("test-login",()->Net.signed()&&Net.uid().equals(Fixtures.user));
-                if(ecoFade)ecoFade();else cacheRecovery();
+                if(ecoFade)ecoFade();else if(waveFade)waveFade();else cacheRecovery();
                 note("PASS");success=true;return;
             }
             if(flacCache){

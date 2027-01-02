@@ -2,6 +2,18 @@
 
 [Актуальный выпуск](https://github.com/ExtraTools/YandexMusicBLD/releases/latest) · [Установка](docs/ANDROID.md) · [Результаты проверок](docs/RESULTS.md)
 
+## [0.2.1.2](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.1.2-build23)
+
+**0.2.1 FIX2 · Сборка 23 · Android**
+
+<!-- bld:android -->
+- Если затихающий трек прервётся, текущая песня продолжит играть и BLD подготовит следующий плавный переход
+- При смене устройства вывода BLD сохраняет плавные переходы, даже если предыдущий трек уже нельзя перенаправить
+- В журнале отдельно видны запланированная длительность перехода и время до отключения первого трека
+<!-- /bld:android -->
+
+Для Windows и Linux обновлены номер сборки и история версий.
+
 ## [0.2.1.1](https://github.com/ExtraTools/YandexMusicBLD/releases/tag/v0.2.1.1-build22)
 
 **0.2.1 FIX · Сборка 22 · Android**

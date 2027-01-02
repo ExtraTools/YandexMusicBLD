@@ -248,6 +248,7 @@ struct PcState {
     updateUrl:str=""
     checking:bool=false
     folded:bool=false
+    soundFixOpen:bool=false
     soundOpen:bool=false
     fixOpen:bool=false
     priorOpen:bool=false

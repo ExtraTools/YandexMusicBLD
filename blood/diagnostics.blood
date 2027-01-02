@@ -212,7 +212,8 @@ fn logLabel(tag:str,op:str,value:str) -> str {
         "audio_unplug" => "Звук · Устройство отключено",
         "audio_focus" => "Звук · Аудиофокус $value",
         "timer_minutes" => if value=="-1" {"Таймер · До конца трека"} else if value=="0" {"Таймер · Выключен"} else {"Таймер · $value мин"},
-        "transition_ms" => if value=="0" { "Переход без наложения" } else { "Плавный переход · $value мс" },
+        "transition_ms" => if value=="0" { "Переход без наложения" } else { "Плавный переход · План $value мс" },
+        "fade_ended_ms" => "До отключения первого трека · $value мс",
         "fade_prepare" => "Подготовка перехода · Осталось $value мс",
         "fade_deferred" => "Переход отложен · Проверь сеть и настройки Wi-Fi",
         "fade_software" => "Программный плавный переход · $value мс",
@@ -266,8 +267,9 @@ fn journalLabels(raw:str) -> str {
     out
 }
 test "journal screen and localized events preserve errors without raw arguments" {
-    let fade=dispatch("op\tlogLabels\n18:33:59 transition_ms 5970\n18:34:00 play_stalled resume 3507\n")
-    assert fade.contains("Плавный переход · 5970 мс") && fade.contains("Ожидание запуска")
+    let fade=dispatch("op\tlogLabels\n18:33:59 transition_ms 5970\n18:34:00 play_stalled resume 3507\n18:34:01 fade_ended_ms 1920\n")
+    assert fade.contains("Плавный переход · План 5970 мс") && fade.contains("Ожидание запуска")
+    assert fade.contains("До отключения первого трека · 1920 мс")
     assert dispatch("op\tlogLabels\n18:33:59 signal_flac 38\n18:34:00 audio_header stream 96000\n").contains("Определён FLAC · 38 мс")
     let labels=dispatch("op\tlogLabels\n18:34:12 api_error tracks 403\n18:34:51 paused 1\n18:35:12 timer_minutes -1\n")
     assert labels.contains("18:34:12   Сеть · Треки · HTTP 403") && labels.contains("Плеер · Пауза")

@@ -220,7 +220,7 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res) {
     if(req->audience==IMAGE)HEADER("Accept: ","image/jpeg, image/png");
     if(req->audience==REPORT){
         HEADER("Content-Type: ","application/gzip");
-        HEADER("X-BLD-Version: ","0.2.1.1-linux-22");
+        HEADER("X-BLD-Version: ","0.2.1.2-linux-23");
         HEADER("Expect:","");
         OPTION(POSTFIELDSIZE_LARGE,(curl_off_t)req->upload_len);
         OPTION(POSTFIELDS,req->upload);
@@ -230,7 +230,7 @@ int platform_http(BldService *s,const HttpRequest *req,HttpResult *res) {
         OPTION(POSTFIELDS,req->body);
         OPTION(POSTFIELDSIZE,(long)strlen(req->body));
     }
-    OPTION(USERAGENT,"YandexMusicBLD/0.2.1.1");
+    OPTION(USERAGENT,"YandexMusicBLD/0.2.1.2");
     OPTION(HTTPHEADER,list);
     OPTION(URL,req->url);
     OPTION(NOSIGNAL,1L);

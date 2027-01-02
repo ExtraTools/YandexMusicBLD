@@ -164,7 +164,7 @@ fn fromCachePc(mut s:PcState,snapshot:str) needs { Host } {
     let fetched=pcInt(stamp)
     if fetched==0 || fetched>now || now-fetched>604800 {return}
     let platform=if s.win {"windows"} else {"linux"}
-    let rows=pcNewsForBuild(body,platform,"0.2.1.1",22,now,"")
+    let rows=pcNewsForBuild(body,platform,"0.2.1.2",23,now,"")
     if rows!="!malformed" {applyNews(mut s,rows,true)}
 }
 fn postHeight(s:PcState) -> i32 {

@@ -62,7 +62,7 @@ def case(name,peer='valid',anchor=None,host='127.0.0.1',kind='updates',expect=0,
     req=f'GET /v1/updates/{route} HTTP/1.1\r\nHost: {origin[8:]}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n'.encode()
     if kind=='report':
         req=(f'POST /v1/diagnostics HTTP/1.1\r\nHost: {origin[8:]}\r\nContent-Type: application/gzip\r\n'
-             'X-BLD-Version: 0.2.1.1-windows-22\r\nContent-Length: 50000\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n').encode()
+             'X-BLD-Version: 0.2.1.2-windows-23\r\nContent-Length: 50000\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n').encode()
         req+=b'\x1f\x8b\x08'+bytes(i%256 for i in range(3,50000))
     planned[name]=(expect,len(body) if not expect else 0,req if send else None)
 with tempfile.TemporaryDirectory(dir=str(Path('runtime').resolve())) as tmp:

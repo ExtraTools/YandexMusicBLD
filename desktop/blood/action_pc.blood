@@ -271,6 +271,7 @@ fn actionPc(mut s:PcState,key:str,value:str) needs { Host } {
         },
         "fold"=>s.folded=!s.folded,
         "foldAvailable"=>s.updateFolded=!s.updateFolded,
+        "foldSoundFix"=>s.soundFixOpen=!s.soundFixOpen,
         "foldSound"=>s.soundOpen=!s.soundOpen,
         "foldFix2"=>s.fix2Open=!s.fix2Open,
         "foldFix"=>s.fixOpen=!s.fixOpen,
